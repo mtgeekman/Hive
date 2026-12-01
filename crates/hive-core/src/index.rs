@@ -195,6 +195,11 @@ impl Index {
             let names = codex::names(codex);
             let names_read = names.is_some();
             let names = names.unwrap_or_default();
+            // What each listed rollout gives, in the list's order. One to read is read after
+            // the loop with the others, on a few threads (7b.43): read one by one, Codex's 69
+            // rollouts took four times as long as Claude's 537 sessions, at every launch.
+            let mut given: Vec<Option<Result<codex::Read, String>>> = Vec::new();
+            let mut to_read = Vec::new();
             for file in codex::list(codex, &mut problems) {
                 let same = |s: &Session| s.size == file.size && s.modified_ms == file.modified_ms;
                 // A name taken away in Codex leaves the title it gave: read again, the first
@@ -214,18 +219,25 @@ impl Index {
                         session.title = Some(name.clone());
                         session.title_from = TitleFrom::AiTitle;
                     }
-                    codex_sessions.push(session);
+                    given.push(Some(Ok(codex::Read::Session(session))));
                     continue;
                 }
                 if let Some(c) = known_children
                     .get(file.path.as_path())
                     .filter(|c| same(&c.session))
                 {
-                    child_threads.push((*c).clone());
+                    given.push(Some(Ok(codex::Read::Child((*c).clone()))));
                     continue;
                 }
                 reread += 1;
-                match codex::read_session(file, &names) {
+                to_read.push((given.len(), file));
+                given.push(None);
+            }
+            for (at, read) in codex::read_all(to_read, &names) {
+                given[at] = Some(read);
+            }
+            for read in given.into_iter().flatten() {
+                match read {
                     Ok(codex::Read::Session(session)) => codex_sessions.push(session),
                     Ok(codex::Read::Child(child)) => child_threads.push(child),
                     Err(problem) => problems.push(problem),

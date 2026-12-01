@@ -79,6 +79,44 @@ pub(super) enum Read {
     Child(ChildThread),
 }
 
+/// Reads every rollout of `to_read` on a few threads, each answered with the place it came
+/// with. A reader that panicked answers nothing for its share, and says so once.
+pub(super) fn read_all(
+    to_read: Vec<(usize, Listed)>,
+    names: &HashMap<String, String>,
+) -> Vec<(usize, Result<Read, String>)> {
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(16));
+    let per = to_read.len().div_ceil(workers).max(1);
+    let mut work: Vec<Vec<(usize, Listed)>> = Vec::new();
+    let mut iter = to_read.into_iter().peekable();
+    while iter.peek().is_some() {
+        work.push(iter.by_ref().take(per).collect());
+    }
+    std::thread::scope(|scope| {
+        let handles: Vec<_> = work
+            .into_iter()
+            .map(|batch| {
+                let first = batch.first().map_or(0, |(at, _)| *at);
+                let reader = scope.spawn(move || {
+                    batch
+                        .into_iter()
+                        .map(|(at, listed)| (at, read_session(listed, names)))
+                        .collect::<Vec<_>>()
+                });
+                (first, reader)
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|(first, reader)| {
+                reader.join().unwrap_or_else(|_| {
+                    vec![(first, Err("a Codex rollout reader panicked".to_owned()))]
+                })
+            })
+            .collect()
+    })
+}
+
 /// What a rollout's start says.
 pub(super) fn read_session(
     listed: Listed,
