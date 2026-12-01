@@ -33,7 +33,11 @@ pub fn find_agent(transcript: &Path, tool_use_id: &str) -> io::Result<Option<(St
         Err(e) => return Err(e),
     };
     for entry in entries {
-        let path = entry?.path();
+        // An entry that does not list is passed over, as a meta file that does not read is.
+        let Ok(entry) = entry else {
+            continue;
+        };
+        let path = entry.path();
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
             continue;
         };
@@ -43,8 +47,12 @@ pub fn find_agent(transcript: &Path, tool_use_id: &str) -> io::Result<Option<(St
         else {
             continue;
         };
-        // A meta file that does not read names no call; the others are still looked at.
-        let Ok(meta) = serde_json::from_slice::<Meta>(&fs::read(&path)?) else {
+        // A meta file that does not read, or cannot be opened at all (locked, a folder of that
+        // name: 7b.43), names no call; the others are still looked at.
+        let Ok(bytes) = fs::read(&path) else {
+            continue;
+        };
+        let Ok(meta) = serde_json::from_slice::<Meta>(&bytes) else {
             continue;
         };
         if meta.tool_use_id.as_deref() == Some(tool_use_id) {
@@ -173,6 +181,9 @@ mod tests {
         )
         .unwrap();
         fs::write(agents.join("agent-a2.jsonl"), "").unwrap();
+        // 7b.43: a meta file that cannot be read at all (here a folder of that name) names no
+        // call either, and the others are still looked at. It ended the whole search.
+        fs::create_dir(agents.join("agent-a0.meta.json")).unwrap();
         assert_eq!(
             find_agent(&transcript, "toolu_2").unwrap(),
             Some(("a2".into(), agents.join("agent-a2.jsonl")))
