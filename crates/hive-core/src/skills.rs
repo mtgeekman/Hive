@@ -285,7 +285,34 @@ fn gits(name: &str) -> bool {
     name.eq_ignore_ascii_case(".git")
 }
 
+/// How much of a file a listing reads for its description: its front matter is at its start,
+/// and a listing reads every skill's and every agent's file, whatever a folder not the user's
+/// own put there (7b.43).
+const HEAD_BYTES: u64 = 64 * 1024;
+
+/// The start of the file at `path` as text, at most [`HEAD_BYTES`] of it; a character cut at
+/// the end is replaced. `None` when it does not open or read.
+pub(crate) fn head_of(path: &Path) -> Option<String> {
+    let mut head = Vec::new();
+    io::Read::read_to_end(
+        &mut io::Read::take(fs::File::open(path).ok()?, HEAD_BYTES),
+        &mut head,
+    )
+    .ok()?;
+    Some(String::from_utf8_lossy(&head).into_owned())
+}
+
+/// How many folders deep a skill's files are listed: past any skill's own layout, and short of
+/// what a folder tree made to be deep would cost the walk (7b.43).
+const DEPTH_MAX: usize = 16;
+
 fn walk(folder: &Path, relative: &str, files: &mut Vec<String>, more: &mut bool) {
+    // Too deep: nothing here or below is listed, and the list says there is more.
+    let depth = relative.split('/').filter(|part| !part.is_empty()).count();
+    if depth > DEPTH_MAX {
+        *more = true;
+        return;
+    }
     let Ok(entries) = fs::read_dir(folder) else {
         return;
     };
@@ -331,9 +358,7 @@ fn skills_in(found: &mut Vec<Skill>, scope: SkillScope, folder: &Path, prefix: &
         let mut more = false;
         walk(&dir, "", &mut files, &mut more);
         files.sort_by_key(|f| f != SKILL_MD);
-        let description = fs::read_to_string(dir.join(SKILL_MD))
-            .ok()
-            .and_then(|text| description_in(&text));
+        let description = head_of(&dir.join(SKILL_MD)).and_then(|text| description_in(&text));
         found.push(Skill {
             scope,
             name: format!("{prefix}{name}"),
@@ -1235,6 +1260,50 @@ mod tests {
         )
         .unwrap();
         assert!(read_in(&global("big.md"), None, &p.data).is_err());
+    }
+
+    /// 7b.43: a skill's files are listed to a depth, and a tree deeper than that says it has
+    /// more; a listing reads a file's start for its description, not the whole file.
+    #[test]
+    fn a_listing_stops_at_a_depth_and_reads_only_a_files_start() {
+        let p = place();
+        let style = p.data.join("skills").join("style");
+        let mut deep = style.clone();
+        for level in 0..=DEPTH_MAX + 1 {
+            deep.push(format!("d{level}"));
+        }
+        fs::create_dir_all(&deep).unwrap();
+        fs::write(deep.join("far.md"), "far").unwrap();
+        let at_limit = deep.ancestors().nth(2).unwrap().join("near.md");
+        fs::write(&at_limit, "near").unwrap();
+        let listed = list_in(None, &p.data);
+        let style = listed.iter().find(|s| s.name == "style").unwrap();
+        assert!(style.more, "the tree goes deeper than the list");
+        assert!(
+            style.files.iter().any(|f| f.ends_with("/near.md")),
+            "{:?}",
+            style.files
+        );
+        assert!(style.files.iter().all(|f| !f.ends_with("far.md")));
+        // A description past the start that is read is not found; the usual one is.
+        let padded = p.data.join("skills").join("padded");
+        fs::create_dir_all(&padded).unwrap();
+        let text = format!(
+            "---\nname: padded\nnote: {}\ndescription: Far down\n---\nbody\n",
+            "x".repeat(HEAD_BYTES as usize)
+        );
+        fs::write(padded.join("SKILL.md"), text).unwrap();
+        let listed = list_in(None, &p.data);
+        let description = |name: &str| {
+            listed
+                .iter()
+                .find(|s| s.name == name)
+                .unwrap()
+                .description
+                .clone()
+        };
+        assert_eq!(description("padded"), None);
+        assert_eq!(description("style").as_deref(), Some("How to write"));
     }
 
     /// 7b.43: a save past what the editor opens is refused, by its bytes, and the file stays.

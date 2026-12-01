@@ -169,9 +169,7 @@ fn agents_in(found: &mut Vec<AgentEntry>, scope: SkillScope, folder: &Path, pref
         .collect();
     agents.sort();
     for (stem, path) in agents {
-        let description = fs::read_to_string(&path)
-            .ok()
-            .and_then(|text| description_in(&text));
+        let description = crate::skills::head_of(&path).and_then(|text| description_in(&text));
         found.push(AgentEntry {
             scope,
             name: format!("{prefix}{stem}"),
