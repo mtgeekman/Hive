@@ -11,11 +11,15 @@ use crate::preview::MAIN;
 /// `http://tauri.localhost`, and `tauri://localhost` elsewhere), or in development the address
 /// `devUrl` names.
 fn may_show(url: &Url, dev: Option<&Url>) -> bool {
-    let bundled = match url.scheme() {
-        "http" | "https" => url.host_str() == Some("tauri.localhost"),
-        "tauri" => url.host_str() == Some("localhost"),
-        _ => false,
-    };
+    // The bundle's own address has no port and names no user (7b.43): with either, the name is
+    // some server's of the user's own, not Hive's page.
+    let plain = url.port().is_none() && url.username().is_empty() && url.password().is_none();
+    let bundled = plain
+        && match url.scheme() {
+            "http" | "https" => url.host_str() == Some("tauri.localhost"),
+            "tauri" => url.host_str() == Some("localhost"),
+            _ => false,
+        };
     bundled
         || dev.is_some_and(|dev| {
             url.scheme() == dev.scheme()
@@ -82,6 +86,11 @@ mod tests {
         for refused in [
             web("https", "docs.example/guide"),
             web("http", "tauri.localhost.docs.example/"),
+            // The bundle is served at no port and to no named user: a server of the user's own
+            // on that name is not Hive's page (7b.43).
+            web("http", "tauri.localhost:8080/"),
+            web("http", "someone@tauri.localhost/"),
+            web("tauri", "localhost:8080/"),
             web("tauri", "docs.example/"),
             url("file:///C:/Users/me/notes.txt"),
             url("about:blank"),
