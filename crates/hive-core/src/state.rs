@@ -245,6 +245,9 @@ pub struct State {
     root: ClaudeRoot,
     /// Codex's data directory, whose threads the index lists too (7b.28); `None` leaves them out.
     codex: Option<crate::codex_paths::CodexRoot>,
+    /// Antigravity's data directory (7b.38), which no session's preview tools open and the file
+    /// pane never writes; `None` until the shell names it ([`State::closing_antigravity`]).
+    antigravity: Option<crate::antigravity_paths::AntigravityRoot>,
     index: Index,
     layout: LayoutStore,
     /// What loading the layout file reported.
@@ -308,6 +311,7 @@ impl State {
             picked: HashSet::new(),
             root,
             codex,
+            antigravity: None,
             index,
             layout: store,
             load_notice: notice,
@@ -1579,6 +1583,15 @@ impl State {
         }
     }
 
+    /// The state with Antigravity's data directory closed (7b.38, the spec's amendment of
+    /// 2026-11-27): no session's preview tools open a file in it (it holds `agy`'s sign-in), and
+    /// the file pane writes nothing there.
+    pub fn closing_antigravity(mut self, root: crate::antigravity_paths::AntigravityRoot) -> Self {
+        crate::preview_tools::close_path(root.dir());
+        self.antigravity = Some(root);
+        self
+    }
+
     /// Where the file pane may write for project folder `root` (item 220): refused unless `root` is
     /// the folder of a project Hive lists, so the UI cannot name another folder to write in. Each
     /// path written is then checked inside it and outside the Claude data directory.
@@ -1590,12 +1603,14 @@ impl State {
         if self.chat_folders().is_folder(root) {
             return Err(format!("{root} is a chat folder, not a project's"));
         }
-        // Codex's folder and the CLI's own config file are no more Hive's to write (7b.42).
+        // Codex's folder and the CLI's own config file are no more Hive's to write (7b.42), nor
+        // Antigravity's folder (7b.38).
         let config = self.root.config_file();
         let also: Vec<&Path> = config
             .as_deref()
             .into_iter()
             .chain(self.codex.as_ref().map(|codex| codex.dir()))
+            .chain(self.antigravity.as_ref().map(|a| a.dir()))
             .collect();
         crate::project_files::Writable::new(Path::new(root), self.root.dir())
             .map(|w| w.closing(&also))

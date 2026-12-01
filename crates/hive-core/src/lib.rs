@@ -15,6 +15,7 @@
 
 pub mod agent_runs;
 pub mod agents;
+pub mod antigravity_paths;
 pub mod cache;
 pub mod chat;
 pub mod claude_md;

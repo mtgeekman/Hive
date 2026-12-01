@@ -6,12 +6,14 @@
 //! |---|---|
 //! | `pillar-1-claude-paths` | Only a `claude_paths.rs` file names the Claude data directory |
 //! | `pillar-1-codex-paths` | Only a `codex_paths.rs` file names Codex's data directory |
+//! | `pillar-1-antigravity-paths` | Only an `antigravity_paths.rs` file names Antigravity's data directory |
 //! | `pillar-3-csp` | The Tauri CSP, window URLs and dev URL allow no remote origin |
 //! | `pillar-3-http-deps` | No HTTP client crate in a product crate's resolved dependencies |
 //! | `pillar-3-frontend-network` | No remote URL in the frontend's source or assets, the shell's Rust sources or its capability files |
 //! | `headless-core` | Windows code only in `hive-platform`; no Tauri in `crates/` |
 //! | `licence-notices` | `THIRD-PARTY-NOTICES.md` lists what ships, under licences someone has read |
 
+mod antigravity_paths;
 mod claude_paths;
 mod codex_paths;
 mod csp;
@@ -46,6 +48,7 @@ type Gate = fn(&Path) -> Result<Vec<Violation>, String>;
 const GATES: &[(&str, Gate)] = &[
     (claude_paths::GATE, claude_paths::check),
     (codex_paths::GATE, codex_paths::check),
+    (antigravity_paths::GATE, antigravity_paths::check),
     (csp::GATE, csp::check),
     (deps::GATE, deps::check),
     (frontend::GATE, frontend::check),
