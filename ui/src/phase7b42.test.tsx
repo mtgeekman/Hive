@@ -246,6 +246,24 @@ describe("item 18: the line that resumes a Code Mode session in the terminal", (
   });
 });
 
+describe("7b.43: the Hive view's keys under a dialog", () => {
+  const world = () => document.querySelector<HTMLElement>(".world")!.style.transform;
+
+  test("Ctrl + = zooms the hive, and not while a dialog is open over it", async () => {
+    render(<App />);
+    const tile = await findTile("cinder");
+    const before = world();
+    // A dialog over the view: the key is the dialog's, not the hive's.
+    act(() => useHive.setState({ projectDialog: { kind: "rename", key: tile.dataset.key ?? "cinder" } }));
+    fireEvent.keyDown(window, { key: "=", ctrlKey: true });
+    expect(world()).toBe(before);
+    act(() => useHive.setState({ projectDialog: null }));
+    // With nothing over it, the key zooms as before.
+    fireEvent.keyDown(window, { key: "=", ctrlKey: true });
+    await waitFor(() => expect(world()).not.toBe(before));
+  });
+});
+
 describe("7b.43: Esc in the palette", () => {
   const palette = () => screen.queryByRole("dialog", { name: "Jump to a project or session" });
 

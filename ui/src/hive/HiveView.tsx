@@ -10,7 +10,7 @@ import {
 } from "react";
 import type { Cell, Region, Tile as TileData } from "../generated/core";
 import { useNow } from "../clock";
-import { useHive } from "../store";
+import { previewCovered, useHive } from "../store";
 import { type Camera, fit, toScreen, toWorld, visible, zoomAt, ZOOM_STEP } from "./camera";
 import {
   bounds,
@@ -387,6 +387,9 @@ export function HiveView({ active }: { active: boolean }) {
       setCamera(zoomAt(cam, { x: width / 2, y: height / 2 }, factor));
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      // A dialog or a menu drawn over the window has the keys while it is open (7b.43): Ctrl +
+      // = zoomed the hive under a project's dialog, and Esc there stopped a painting.
+      if (previewCovered(useHive.getState())) return;
       const typing = e.target instanceof HTMLInputElement;
       if (e.key === " " && latest.current.paint && !typing) {
         e.preventDefault();
