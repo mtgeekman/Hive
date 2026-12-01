@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
 import { ago } from "../hive/fade";
 import { useHive } from "../store";
@@ -31,6 +31,19 @@ function optionId(index: number): string {
 export function Palette() {
   const overview = useHive((s) => s.overview);
   const close = useHive((s) => s.setPaletteOpen);
+  // Esc closes the palette wherever the focus is while it is open (7b.43): its input closed it,
+  // and with the focus anywhere else in the dialog the key did nothing, since every other
+  // handler stands back while the palette is open. The input's own handler runs first and
+  // marks the key taken.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      e.preventDefault();
+      close(false);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [close]);
   const revealProject = useHive((s) => s.revealProject);
   const openSession = useHive((s) => s.openSession);
   const openFocus = useHive((s) => s.openFocus);

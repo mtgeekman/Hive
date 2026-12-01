@@ -246,6 +246,31 @@ describe("item 18: the line that resumes a Code Mode session in the terminal", (
   });
 });
 
+describe("7b.43: Esc in the palette", () => {
+  const palette = () => screen.queryByRole("dialog", { name: "Jump to a project or session" });
+
+  test("closes it when the focus has left its input", async () => {
+    render(<App />);
+    await findTile("cinder");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await waitFor(() => expect(palette()).not.toBeNull());
+    // The focus is elsewhere in the dialog (a Tab, a press on its edge): the key reaches no input.
+    (document.activeElement as HTMLElement | null)?.blur();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    await waitFor(() => expect(palette()).toBeNull());
+  });
+
+  test("closes it from its input too, as before, and once", async () => {
+    render(<App />);
+    await findTile("cinder");
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await waitFor(() => expect(palette()).not.toBeNull());
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Search projects and sessions" }), { key: "Escape" });
+    await waitFor(() => expect(palette()).toBeNull());
+    expect(useHive.getState().view.kind).toBe("hive");
+  });
+});
+
 describe("item 2: the file editor while a save is pending", () => {
   const ROOT = "E:/dev/atlas";
 
