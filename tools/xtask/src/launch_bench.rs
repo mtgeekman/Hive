@@ -395,8 +395,8 @@ fn renderers(memory: &Value) -> Vec<f64> {
 }
 
 /// Every run's renderers at memory-ten as one line, `103 | 102 + 25 | ...`, or `None` when no
-/// run named any. A run that says V8's heap adds it in brackets, in use of reserved:
-/// `103 (15 of 22)`.
+/// run named any. A run that says V8's heap adds it in brackets, in use of reserved, beside the
+/// largest renderer, which is the page's own: `103 (15 of 22) + 25`.
 pub fn renderers_line(runs: &[Run]) -> Option<String> {
     if runs.iter().all(|r| r.renderers_ten.is_empty()) {
         return None;
@@ -404,7 +404,7 @@ pub fn renderers_line(runs: &[Run]) -> Option<String> {
     let each: Vec<String> = runs
         .iter()
         .map(|r| {
-            let one: Vec<String> = r
+            let mut one: Vec<String> = r
                 .renderers_ten
                 .iter()
                 .map(|mb| format!("{mb:.0}"))
@@ -413,11 +413,11 @@ pub fn renderers_line(runs: &[Run]) -> Option<String> {
                 (Some(used), Some(total)) => format!(" ({used:.0} of {total:.0})"),
                 _ => String::new(),
             };
-            if one.is_empty() {
-                "-".to_owned()
-            } else {
-                format!("{}{heap}", one.join(" + "))
+            match one.first_mut() {
+                Some(page) => page.push_str(&heap),
+                None => one.push(format!("-{heap}")),
             }
+            one.join(" + ")
         })
         .collect();
     Some(each.join(" | "))
@@ -790,13 +790,25 @@ mod tests {
             renderers_line(&[unnamed, with_two]).as_deref(),
             Some("- | 102 + 25")
         );
-        let heap = Run {
+        let heap_run = || Run {
             renderers_ten: vec![103.0],
             js_heap_ten_mb: Some(15.3),
             js_heap_total_ten_mb: Some(22.0),
             ..Run::default()
         };
-        assert_eq!(renderers_line(&[heap]).as_deref(), Some("103 (15 of 22)"));
+        let heap = heap_run();
+        let unnamed_heap = Run {
+            renderers_ten: Vec::new(),
+            ..heap_run()
+        };
+        let two = Run {
+            renderers_ten: vec![103.0, 25.0],
+            ..heap_run()
+        };
+        assert_eq!(
+            renderers_line(&[heap, unnamed_heap, two]).as_deref(),
+            Some("103 (15 of 22) | - (15 of 22) | 103 (15 of 22) + 25")
+        );
         assert_eq!(renderers_line(&[Run::default()]), None);
     }
 
