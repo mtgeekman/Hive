@@ -16,6 +16,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
@@ -196,16 +197,77 @@ fn git_at(dir: &Path) -> Command {
     cmd
 }
 
+/// How long a run of git may take before Hive stops it (7b.43, decided with the user
+/// 2026-12-01): a run had no limit, so one that stalled held its thread until Hive closed.
+/// A read answers in well under a second; an act on the repository itself may walk a large
+/// tree; an act that reaches origin waits on a network and may move a great deal.
+const READ_LIMIT: Duration = Duration::from_secs(30);
+const LOCAL_LIMIT: Duration = Duration::from_secs(120);
+const NETWORK_LIMIT: Duration = Duration::from_secs(600);
+
+/// The limit of the run `args` asks for, by git's own command name.
+fn limit_of(args: &[&str]) -> Duration {
+    match args.first().copied() {
+        Some("fetch" | "pull" | "push") => NETWORK_LIMIT,
+        Some("add" | "restore" | "rm" | "commit" | "switch" | "tag") => LOCAL_LIMIT,
+        _ => READ_LIMIT,
+    }
+}
+
 fn run(dir: &Path, args: &[&str]) -> Result<Run, String> {
-    let out = git_at(dir)
+    run_within(dir, args, limit_of(args))
+}
+
+/// Runs git, stopping it when it has not ended within `limit`: the pane is then told so, as it
+/// is told any other failure.
+fn run_within(dir: &Path, args: &[&str], limit: Duration) -> Result<Run, String> {
+    let mut child = git_at(dir)
         .args(args)
-        .output()
+        .spawn()
         .map_err(|e| format!("Hive could not run git: {e}. Is git installed and on PATH?"))?;
+    // Both pipes are read as git writes, or a long answer would fill one and stop it.
+    let stdout = read_pipe(child.stdout.take());
+    let stderr = read_pipe(child.stderr.take());
+    let started = Instant::now();
+    let mut pause = Duration::from_millis(1);
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if started.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                // The pipes are not waited on: a helper git started may still hold them.
+                return Err(format!(
+                    "git {} did not finish in {} seconds, so Hive stopped it.",
+                    args.first().copied().unwrap_or_default(),
+                    limit.as_secs()
+                ));
+            }
+            Ok(None) => {
+                std::thread::sleep(pause);
+                pause = (pause * 2).min(Duration::from_millis(10));
+            }
+            Err(e) => return Err(format!("Hive lost git's run: {e}")),
+        }
+    };
     Ok(Run {
-        ok: out.status.success(),
-        code: out.status.code(),
-        stdout: out.stdout,
-        stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+        ok: status.success(),
+        code: status.code(),
+        stdout: stdout.join().unwrap_or_default(),
+        stderr: String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned(),
+    })
+}
+
+/// Reads a pipe of git's to its end, on a thread of its own.
+fn read_pipe(
+    pipe: Option<impl std::io::Read + Send + 'static>,
+) -> std::thread::JoinHandle<Vec<u8>> {
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        bytes
     })
 }
 
@@ -964,5 +1026,39 @@ mod tests {
         assert!(checked_sha("--all").is_err());
         assert!(checked_sha("HEAD~1").is_err());
         assert!(checked_sha("abc1234").is_ok());
+    }
+
+    /// 7b.43: each run of git has a limit by what it does, and one still going at its limit is
+    /// stopped and said, in about the limit's time and not the run's.
+    #[test]
+    fn a_run_of_git_past_its_limit_is_stopped_and_said() {
+        assert_eq!(limit_of(&["push", "origin", "main"]), NETWORK_LIMIT);
+        assert_eq!(limit_of(&["fetch"]), NETWORK_LIMIT);
+        assert_eq!(limit_of(&["pull", "--ff-only"]), NETWORK_LIMIT);
+        assert_eq!(limit_of(&["commit", "-m", "x"]), LOCAL_LIMIT);
+        assert_eq!(limit_of(&["add", "--", "a"]), LOCAL_LIMIT);
+        assert_eq!(limit_of(&["status"]), READ_LIMIT);
+        assert_eq!(limit_of(&[]), READ_LIMIT);
+        let dir = std::env::temp_dir();
+        // An alias git runs through its shell: a run that takes five seconds, whatever it is.
+        let slow = ["-c", "alias.wait=!sleep 5", "wait"];
+        let started = Instant::now();
+        let said = match run_within(&dir, &slow, Duration::from_millis(300)) {
+            Err(said) => said,
+            Ok(run) => panic!("it ended by itself: {}", run.said()),
+        };
+        assert!(said.contains("so Hive stopped it"), "{said}");
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        // A run inside its limit answers as before.
+        let version = run_within(&dir, &["--version"], READ_LIMIT).unwrap();
+        assert!(
+            version.ok && version.text().starts_with("git version"),
+            "{}",
+            version.said()
+        );
     }
 }
