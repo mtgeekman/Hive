@@ -3,6 +3,29 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.19.0 (2026-12-01)
+
+Hive 0.19.0 starts faster and fixes the defects two outside reviews of 0.18.1 found, among them the file browser's Delete, which failed on every file.
+
+- **A quicker start**: a typical launch takes about 480 ms, from about 640. Hive begins reading your projects before its window is up, so the hive is ready when the page asks for it
+- **The file browser's Delete works**: it failed on every file with "Windows could not move them to the Recycle Bin". Text typed while a file was being saved is no longer lost either
+- **The git pane**: a staged rename shows as a rename, with its diff, and unstages whole. A git whose hook leaves something running no longer holds the pane until that ends
+- **Clean up sessions** has a Pick all button beside Pick none, and the pressed age button always says what is picked
+- **Questions and editors**: two questions of the same words from a Codex session are answered apart, and unsaved edits to an agent are no longer lost when its pane closes
+- **Tighter bounds for sessions' preview tools**: Hive's own window and file addresses that name no drive and no server are closed to them, and a session asking for a closed file is told it is closed, not that you will be asked. A link to a network share in a reply is not previewed
+- **Tighter bounds for the file browser and the editors**: they keep out of Codex's folder, the CLI's config file and links that lead into Claude Code's data
+- **Safer saves**: Hive's own files are flushed to disk when written, so a power loss is less likely to leave one half written
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, and Codex sessions need OpenAI's Codex CLI, installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0.
+
 ## 0.18.1 (2026-11-29)
 
 Hive 0.18.1 brings its dependencies up to date, fixing the security advisories in what it ships. Nothing you use changes.
