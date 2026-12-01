@@ -266,7 +266,23 @@ pub fn agent_folder(own: &str, cwd: Option<&str>) -> Result<String, String> {
     if !real.is_dir() || !real.starts_with(&own_real) {
         return Err(refused());
     }
-    Ok(asked.to_string_lossy().into_owned())
+    // Answered as the folder it names (7b.43): spelled with `.` or `..`, the session's own
+    // folder came back as another text, and was taken for a sub-project's.
+    if real == own_real {
+        return Ok(own.to_owned());
+    }
+    let dotted = asked.components().any(|part| {
+        matches!(
+            part,
+            std::path::Component::CurDir | std::path::Component::ParentDir
+        )
+    });
+    if !dotted {
+        return Ok(asked.to_string_lossy().into_owned());
+    }
+    // The folder's own names after the session's folder, as the file system has them.
+    let inside = real.strip_prefix(&own_real).map_err(|_| refused())?;
+    Ok(own_path.join(inside).to_string_lossy().into_owned())
 }
 
 /// The call `name` with `args`, when it is one of the agent tools.
@@ -796,6 +812,17 @@ API error: 500"
             "no way out by .."
         );
         assert!(agent_folder(&own_text, Some("missing")).is_err());
+        // 7b.43: a folder spelled with `.` or `..` is answered as the folder it names, so the
+        // session's own folder by another spelling is not taken for a new one.
+        assert_eq!(agent_folder(&own_text, Some("sub/..")).unwrap(), own_text);
+        assert_eq!(agent_folder(&own_text, Some(".")).unwrap(), own_text);
+        let inner = agent_folder(&own_text, Some("sub/./../sub")).unwrap();
+        assert_eq!(std::path::PathBuf::from(inner), own.join("sub"));
+        // One spelled plainly is answered as it was asked.
+        assert_eq!(
+            agent_folder(&own_text, Some("sub")).unwrap(),
+            own.join("sub").to_string_lossy()
+        );
     }
 
     #[test]
