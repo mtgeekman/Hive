@@ -160,3 +160,43 @@ fn an_mcp_servers_tool_is_called_by_its_prefixed_name_with_its_output() {
     assert_eq!(done.output.as_deref(), Some("ECHO heather"));
     assert!(refused_model, "gemini-3.8-flash is gone on 1.5.21");
 }
+
+/// 1.5.21, a11 (no prompt): session/list lists this folder's sessions only, each folder spelled
+/// `/E:/...`, and session/load of a conversation the Antigravity desktop app saved is refused
+/// upfront with -32002 (since 1.5.20), its message saying why, which Hive shows as it stands.
+#[test]
+fn another_apps_conversation_is_refused_with_minus_32002() {
+    let mut refused = None;
+    let mut listed = Vec::new();
+    for (probe, row) in rows("1.5.21") {
+        if probe != "a11-load-other-app" || row["dir"] != "out" {
+            continue;
+        }
+        match parse(&row["msg"].to_string()) {
+            Message::Response { error: Some(e), .. } => refused = Some(e),
+            Message::Response {
+                result: Some(result),
+                ..
+            } => {
+                for s in result["sessions"].as_array().into_iter().flatten() {
+                    listed.push(s["cwd"].as_str().unwrap_or_default().to_owned());
+                }
+            }
+            _ => {}
+        }
+    }
+    let refused = refused.expect("session/load is refused");
+    assert_eq!(refused.code, -32002);
+    assert!(
+        refused.message.contains("belongs to another app"),
+        "{}",
+        refused.message
+    );
+    assert!(!listed.is_empty());
+    assert!(
+        listed
+            .iter()
+            .all(|c| c.starts_with("/E:/") && c.ends_with("Hive-agy-sandbox")),
+        "{listed:?}"
+    );
+}
