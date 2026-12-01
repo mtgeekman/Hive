@@ -108,6 +108,13 @@ pub struct Run {
     /// Each reading split by the part its processes play; `None` for a build that names no parts.
     pub memory_ten_parts: Option<Parts>,
     pub memory_largest_parts: Option<Parts>,
+    /// Each renderer of the memory-ten reading, in MB, largest first (7b.44): the page's share
+    /// read about 103 or about 128 MB run to run, and the sum alone could not say whether one
+    /// renderer grew or a second one was there.
+    pub renderers_ten: Vec<f64>,
+    /// V8's heap as reserved at memory-ten, in MB: what is in use says nothing of a heap that
+    /// grew and was not handed back.
+    pub js_heap_total_ten_mb: Option<f64>,
     /// V8's heap in use beside each reading, and the document's nodes.
     pub js_heap_ten_mb: Option<f64>,
     pub js_heap_largest_mb: Option<f64>,
@@ -304,6 +311,10 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.memory_largest_each = each(&value["memoryLargest"]);
             run.memory_ten_parts = parts(&value["memoryTen"]);
             run.memory_largest_parts = parts(&value["memoryLargest"]);
+            run.renderers_ten = renderers(&value["memoryTen"]);
+            run.js_heap_total_ten_mb = value["pageTen"]["jsHeapTotal"]
+                .as_f64()
+                .map(|b| b / (1024.0 * 1024.0));
             let heap = |page: &Value| page["jsHeapUsed"].as_f64().map(|b| b / (1024.0 * 1024.0));
             run.js_heap_ten_mb = heap(&value["pageTen"]);
             run.js_heap_largest_mb = heap(&value["pageLargest"]);
@@ -366,6 +377,50 @@ fn parts(memory: &Value) -> Option<Parts> {
         gpu: mb(gpu),
         rest: mb(total - host - page - gpu),
     })
+}
+
+/// Each renderer a reading counted, in MB, largest first; none for a build that names no parts.
+fn renderers(memory: &Value) -> Vec<f64> {
+    let mut found: Vec<f64> = memory["each"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or(&[])
+        .iter()
+        .filter(|p| p["part"].as_str() == Some("renderer"))
+        .filter_map(|p| p["bytes"].as_f64())
+        .map(|bytes| bytes / (1024.0 * 1024.0))
+        .collect();
+    found.sort_by(|a, b| b.total_cmp(a));
+    found
+}
+
+/// Every run's renderers at memory-ten as one line, `103 | 102 + 25 | ...`, or `None` when no
+/// run named any. A run that says V8's heap adds it in brackets, in use of reserved:
+/// `103 (15 of 22)`.
+pub fn renderers_line(runs: &[Run]) -> Option<String> {
+    if runs.iter().all(|r| r.renderers_ten.is_empty()) {
+        return None;
+    }
+    let each: Vec<String> = runs
+        .iter()
+        .map(|r| {
+            let one: Vec<String> = r
+                .renderers_ten
+                .iter()
+                .map(|mb| format!("{mb:.0}"))
+                .collect();
+            let heap = match (r.js_heap_ten_mb, r.js_heap_total_ten_mb) {
+                (Some(used), Some(total)) => format!(" ({used:.0} of {total:.0})"),
+                _ => String::new(),
+            };
+            if one.is_empty() {
+                "-".to_owned()
+            } else {
+                format!("{}{heap}", one.join(" + "))
+            }
+        })
+        .collect();
+    Some(each.join(" | "))
 }
 
 /// One memory reading of a run, with the processes it counted.
@@ -715,6 +770,34 @@ mod tests {
         let mut run = Run::default();
         take(&mut run, &older, 0.0).unwrap();
         assert_eq!(run.memory_ten_parts, None);
+    }
+
+    /// 7b.44: each run's renderers are listed one by one, so a second renderer shows apart from
+    /// a larger one.
+    #[test]
+    fn each_runs_renderers_are_listed_one_by_one() {
+        let two = DONE.replace(
+            r#""memoryTen":{"bytes":209715200,"processes":6,"gone":0}"#,
+            r#""memoryTen":{"bytes":209715200,"rootBytes":41943040,"processes":3,"gone":0,"each":[{"pid":4,"name":"hive-app.exe","bytes":41943040,"part":"host"},{"pid":8,"name":"msedgewebview2.exe","bytes":26214400,"part":"renderer"},{"pid":9,"name":"msedgewebview2.exe","bytes":107374182,"part":"renderer"}]}"#,
+        );
+        let mut with_two = Run::default();
+        take(&mut with_two, &two, 0.0).unwrap();
+        assert_eq!(with_two.renderers_ten.len(), 2);
+        let mut unnamed = Run::default();
+        take(&mut unnamed, DONE, 0.0).unwrap();
+        assert!(unnamed.renderers_ten.is_empty());
+        assert_eq!(
+            renderers_line(&[unnamed, with_two]).as_deref(),
+            Some("- | 102 + 25")
+        );
+        let heap = Run {
+            renderers_ten: vec![103.0],
+            js_heap_ten_mb: Some(15.3),
+            js_heap_total_ten_mb: Some(22.0),
+            ..Run::default()
+        };
+        assert_eq!(renderers_line(&[heap]).as_deref(), Some("103 (15 of 22)"));
+        assert_eq!(renderers_line(&[Run::default()]), None);
     }
 
     /// Deferred from Phase 6: a reading far above the median is printed with its processes, and

@@ -667,6 +667,9 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
             "the largest sessions are all in hidden projects, so the worst-case cold open was not measured"
         );
     }
+    if let Some(line) = launch_bench::renderers_line(&runs) {
+        println!("each run's renderers at memory-ten, MB: {line}");
+    }
     for outlier in launch_bench::outliers(&runs) {
         println!("far from the median: {outlier}");
     }
