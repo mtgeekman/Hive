@@ -336,18 +336,9 @@ fn make(
             LogicalSize::new(at.width.max(1.0), at.height.max(1.0)),
         )
         .map_err(|e| format!("the preview could not be opened: {e}"))?;
-    let displaced = pages(app)
+    pages(app)
         .labels
         .insert((project.to_owned(), tab), label.to_owned());
-    // Two opens of one tab's first page can overlap (the pane showing it as a session's call
-    // opens it): each found no page and made one. The tab keeps this one; the other is closed,
-    // or it would stay loaded with no tab to reach or close it (7b.43).
-    if let Some(other) = displaced.filter(|other| other != label) {
-        pages(app).navs.remove(&other);
-        if let Some(page) = app.get_webview(&other) {
-            let _ = page.close();
-        }
-    }
     if shown {
         pages(app).fits.framed(label, at);
         fit(app, &webview);
