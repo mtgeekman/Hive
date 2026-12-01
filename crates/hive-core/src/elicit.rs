@@ -313,6 +313,12 @@ pub fn content(
                 if minimum.is_some_and(|m| *n < m) || maximum.is_some_and(|m| *n > m) {
                     return Err(format!("{} is out of its range.", field.title));
                 }
+                // A whole number is sent as one only while a float holds it exactly (2^53):
+                // past that every float is whole, and the cast below would send the nearest
+                // i64, another number than the one typed (7b.43).
+                if *integer && n.abs() > WHOLE_MAX {
+                    return Err(format!("{} is out of its range.", field.title));
+                }
                 if *integer {
                     Value::from(*n as i64)
                 } else {
@@ -369,6 +375,9 @@ pub fn content(
     }
     Ok(out)
 }
+
+/// The largest whole number a float holds exactly, 2^53: a form's integer goes no further.
+const WHOLE_MAX: f64 = 9_007_199_254_740_992.0;
 
 /// Whether `text` is in MCP's string `format`: `email`, `uri`, `date` (YYYY-MM-DD) or
 /// `date-time` (a date, `T`, a time). A format MCP does not name is any text.
@@ -747,6 +756,28 @@ mod tests {
                 .unwrap_err()
                 .contains("length")
         );
+    }
+
+    /// 7b.43: an integer past what a float holds exactly is refused, not sent as the nearest
+    /// number the cast gives.
+    #[test]
+    fn a_whole_number_too_large_to_hold_exactly_is_refused() {
+        let schema = json!({"type": "object", "properties": {"count": {"type": "integer"}}});
+        let card = card("e1", &asked(schema, &[]), 5).unwrap();
+        let number = |n: f64| FieldValue {
+            name: "count".into(),
+            value: Value_::Number(n),
+        };
+        for huge in [1e30, -1e30, 9_007_199_254_740_994.0] {
+            let refused = content(&card, &[number(huge)]).unwrap_err();
+            assert!(refused.contains("out of its range"), "{huge}: {refused}");
+        }
+        // The largest that is exact goes as itself, and so does an everyday one.
+        assert_eq!(
+            content(&card, &[number(WHOLE_MAX)]).unwrap()["count"],
+            json!(9_007_199_254_740_992_i64)
+        );
+        assert_eq!(content(&card, &[number(-4.0)]).unwrap()["count"], json!(-4));
     }
 
     /// 7b.42, item 10: a list's `minItems` counts what is ticked, and a list nobody ticked is left
