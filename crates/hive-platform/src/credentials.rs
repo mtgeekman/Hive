@@ -90,10 +90,17 @@ mod imp {
             let secret = if cred.CredentialBlob.is_null() || cred.CredentialBlobSize < 2 {
                 String::new()
             } else {
-                String::from_utf16_lossy(std::slice::from_raw_parts(
-                    cred.CredentialBlob.cast::<u16>(),
-                    cred.CredentialBlobSize as usize / 2,
-                ))
+                // Read as the bytes it is (7b.43): nothing says the blob is aligned for a
+                // u16, and a slice of them made from a pointer that is not is undefined.
+                let bytes = std::slice::from_raw_parts(
+                    cred.CredentialBlob.cast_const(),
+                    cred.CredentialBlobSize as usize,
+                );
+                let units: Vec<u16> = bytes
+                    .chunks_exact(2)
+                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                    .collect();
+                String::from_utf16_lossy(&units)
             };
             CredFree(found.cast());
             secret
