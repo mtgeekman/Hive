@@ -29,7 +29,9 @@ function Dialog({ project, sessions, only }: { project: string; sessions: Sessio
   const close = useHive((s) => s.closeCleanup);
   const deleteSessions = useHive((s) => s.deleteSessions);
   const now = useNow();
-  const [days, setDays] = useState<number>(30);
+  // The age whose button looks pressed: none once the pick is no age's (one session, Pick all,
+  // Pick none), so the pressed button always says what was picked (7b.44).
+  const [days, setDays] = useState<number | null>(only !== null ? null : 30);
   const [picked, setPicked] = useState<Set<string>>(() => new Set(only !== null ? [only] : olderThan(sessions, 30, Date.now())));
   const [moving, setMoving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -69,7 +71,24 @@ function Dialog({ project, sessions, only }: { project: string; sessions: Sessio
               {age} days
             </button>
           ))}
-          <button type="button" className="button bare" onClick={() => setPicked(new Set())}>
+          <button
+            type="button"
+            className="button bare"
+            onClick={() => {
+              setDays(null);
+              setPicked(new Set(known));
+            }}
+          >
+            Pick all
+          </button>
+          <button
+            type="button"
+            className="button bare"
+            onClick={() => {
+              setDays(null);
+              setPicked(new Set());
+            }}
+          >
             Pick none
           </button>
         </div>
