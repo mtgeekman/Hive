@@ -138,6 +138,19 @@ pub(crate) fn read_at(path: &Path) -> io::Result<ClaudeMd> {
 }
 
 pub(crate) fn save_at(path: &Path, text: &str, version: Option<&str>) -> io::Result<ClaudeMd> {
+    save_within(path, text, version, None)
+}
+
+/// [`save_at`], refused when what it would write is more than `most` bytes: a skill's or an
+/// agent's file is opened only up to a size, and one saved past it could not be opened again.
+/// Counted as written, with the file's own line ends and mark put back, not as typed (7b.43
+/// review finding 3).
+pub(crate) fn save_within(
+    path: &Path,
+    text: &str,
+    version: Option<&str>,
+    most: Option<u64>,
+) -> io::Result<ClaudeMd> {
     let current = on_disk(path)?;
     if current.as_deref().map(version_of).as_deref() != version {
         return Err(io::Error::new(
@@ -159,6 +172,16 @@ pub(crate) fn save_at(path: &Path, text: &str, version: Option<&str>) -> io::Res
     } else {
         text
     });
+    if let Some(most) = most.filter(|most| out.len() as u64 > *most) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!(
+                "this text is {} bytes as the file keeps it, past the {most} Hive opens such a \
+                 file at, so it is not saved",
+                out.len()
+            ),
+        ));
+    }
     fs::write(path, out.as_bytes())?;
     shown(path, Some(out.into_bytes()))
 }

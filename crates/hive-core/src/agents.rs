@@ -253,17 +253,6 @@ fn save_in(
             "a plugin's agent is read-only, since an update would overwrite it",
         ));
     }
-    // By its bytes, as the editor opens it: a proposal is capped in characters (7b.43).
-    if text.len() as u64 > FILE_MAX {
-        return Err(refused(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "this text is {} bytes, past the {FILE_MAX} Hive opens an agent's file at, so it \
-                 is not saved",
-                text.len()
-            ),
-        ));
-    }
     let path = path_of(file, project, data)?;
     if version.is_none() {
         if !new_name(&file.name) {
@@ -291,7 +280,8 @@ fn save_in(
             format!("there is no agent {}", file.name),
         ));
     }
-    claude_md::save_at(&path, text, version)
+    // Not past what the editor opens, in bytes as the file keeps them (7b.43).
+    claude_md::save_within(&path, text, version, Some(FILE_MAX))
 }
 
 fn data_dir() -> io::Result<PathBuf> {

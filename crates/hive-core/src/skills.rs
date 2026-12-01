@@ -443,25 +443,15 @@ fn save_in(
             "Hive changes a skill's files that exist, and makes none",
         ));
     }
-    too_large_to_open_again(text)?;
-    claude_md::save_at(&path_of(file, project, data)?, text, version)
-}
-
-/// Refuses text a save would write past what the editor opens ([`FILE_MAX`], in bytes): a
-/// proposal is capped in characters, which can be three bytes each, so an accepted one could
-/// write a file Hive then could not open (7b.43).
-fn too_large_to_open_again(text: &str) -> io::Result<()> {
-    if text.len() as u64 > FILE_MAX {
-        return Err(refused(
-            io::ErrorKind::InvalidInput,
-            format!(
-                "this text is {} bytes, past the {FILE_MAX} Hive opens a skill's file at, so it \
-                 is not saved",
-                text.len()
-            ),
-        ));
-    }
-    Ok(())
+    // Not past what the editor opens ([`FILE_MAX`], in bytes as the file keeps them): a proposal
+    // is capped in characters, which can be three bytes each, so an accepted one could write a
+    // file Hive then could not open (7b.43).
+    claude_md::save_within(
+        &path_of(file, project, data)?,
+        text,
+        version,
+        Some(FILE_MAX),
+    )
 }
 
 fn data_dir() -> io::Result<PathBuf> {
@@ -1324,6 +1314,22 @@ mod tests {
             read_in(&asked, None, &p.data).unwrap().text.len(),
             most.len()
         );
+        // Review finding 3: counted as the file keeps it. The project's own skill has Windows
+        // line ends, which a save puts back: text under the limit as typed is over it written.
+        let local = file(SkillScope::Project, "local", "SKILL.md");
+        let read = read_in(&local, Some(&p.project), &p.data).unwrap();
+        let lines = "x\n".repeat(FILE_MAX as usize / 2 - 8);
+        assert!((lines.len() as u64) < FILE_MAX);
+        let refused = save_in(
+            &local,
+            Some(&p.project),
+            &p.data,
+            &lines,
+            read.version.as_deref(),
+        )
+        .unwrap_err();
+        assert!(refused.to_string().contains("is not saved"), "{refused}");
+        assert!(read_in(&local, Some(&p.project), &p.data).is_ok());
     }
 
     fn with<T>(p: &Place, held: SkillsHeld, then: impl FnOnce(&Scope) -> T) -> T {
