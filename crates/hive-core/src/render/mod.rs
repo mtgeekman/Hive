@@ -13,6 +13,7 @@
 
 mod findings_text;
 pub(crate) use findings_text::report_in_text;
+pub(crate) mod agy;
 mod build;
 pub(crate) mod codex;
 pub(crate) mod foreign;

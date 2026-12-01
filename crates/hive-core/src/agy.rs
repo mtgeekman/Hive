@@ -1,0 +1,116 @@
+//! What Hive keeps of an Antigravity session while it runs (7b.38, plan-antigravity; the user's
+//! choice of 2026-12-01): `agy` keeps the conversation itself, in files Hive cannot read (their
+//! steps are Google's own protobuf), so Hive builds the chat's rows from the session's ACP stream,
+//! or from `session/load`'s replay of it. The engine writes each whole item, as it ends, as one
+//! line of this [`Log`], in memory only: nothing of it is written to disk, and it goes when the
+//! session closes or Hive quits. The render model reads the log as it reads a transcript file, by
+//! byte offset ([`crate::render::agy`]).
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One whole item of an Antigravity session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Entry {
+    /// A prompt the user sent, or one a load replayed; `images` it carried.
+    Prompt {
+        id: String,
+        text: String,
+        #[serde(default)]
+        images: u32,
+    },
+    /// The agent's reply text, whole.
+    Reply { id: String, text: String },
+    /// The agent's thinking, whole.
+    Thought { id: String, text: String },
+    /// A tool call that ended: agy's tool (`name`, as `run_command` or `mcp_<server>_<tool>`),
+    /// ACP's kind of it, its title, its input and its output.
+    Tool {
+        id: String,
+        name: String,
+        title: Option<String>,
+        #[serde(rename = "toolKind")]
+        tool_kind: Option<String>,
+        failed: bool,
+        input: Value,
+        output: Option<String>,
+    },
+    /// Something the session should say in its chat: a refused load, an error.
+    Notice { id: String, text: String },
+}
+
+impl Entry {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Prompt { id, .. }
+            | Self::Reply { id, .. }
+            | Self::Thought { id, .. }
+            | Self::Tool { id, .. }
+            | Self::Notice { id, .. } => id,
+        }
+    }
+}
+
+/// A session's lines, one JSON [`Entry`] each, shared by the engine that writes them and the
+/// transcript that reads them.
+#[derive(Debug, Clone, Default)]
+pub struct Log(Arc<parking_lot::Mutex<Vec<u8>>>);
+
+impl Log {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends `entry` as one line.
+    pub fn push(&self, entry: &Entry) {
+        let mut line = serde_json::to_vec(entry).unwrap_or_default();
+        line.push(b'\n');
+        self.0.lock().extend_from_slice(&line);
+    }
+
+    /// The bytes from `at` to the end.
+    pub fn from(&self, at: u64) -> Vec<u8> {
+        let bytes = self.0.lock();
+        bytes
+            .get(at as usize..)
+            .map(<[u8]>::to_vec)
+            .unwrap_or_default()
+    }
+
+    /// The log's length in bytes.
+    pub fn len(&self) -> u64 {
+        self.0.lock().len() as u64
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_entry_is_one_line_read_back_from_its_offset() {
+        let log = Log::new();
+        log.push(&Entry::Prompt {
+            id: "p1".into(),
+            text: "hi".into(),
+            images: 0,
+        });
+        let first = log.len();
+        log.push(&Entry::Reply {
+            id: "r1".into(),
+            text: "hello\nthere".into(),
+        });
+        let tail = log.from(first);
+        assert_eq!(tail.iter().filter(|b| **b == b'\n').count(), 1);
+        let read: Entry = serde_json::from_slice(tail.strip_suffix(b"\n").unwrap()).unwrap();
+        assert_eq!(read.id(), "r1");
+        assert!(log.from(log.len() + 5).is_empty());
+    }
+}

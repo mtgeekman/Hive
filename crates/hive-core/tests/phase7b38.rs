@@ -57,3 +57,61 @@ fn antigravitys_data_directory_is_closed_to_the_file_pane_and_the_preview() {
         &gemini.join("antigravity-cli").join("settings.json")
     )));
 }
+
+/// An Antigravity session's rows (the user's choice of 2026-12-01): the engine writes each whole
+/// item to a log in memory, which opens as a transcript would, follows what is added, and gives
+/// a tool call's output back from memory; a line not yet ended is not read.
+#[test]
+fn an_antigravity_sessions_log_opens_as_rows_and_grows() {
+    use hive_core::agy::{Entry, Log};
+    use hive_core::render::{Change, ItemBody, ReplyBlock};
+    use hive_core::transcript::open::{OpenTranscript, Payload};
+
+    let log = Log::new();
+    log.push(&Entry::Prompt {
+        id: "p1".into(),
+        text: "Run echo hive".into(),
+        images: 0,
+    });
+    log.push(&Entry::Tool {
+        id: "call_1".into(),
+        name: "run_command".into(),
+        title: Some("echo hive".into()),
+        tool_kind: Some("execute".into()),
+        failed: false,
+        input: serde_json::json!({"CommandLine": "echo hive"}),
+        output: Some("hive\r\n".into()),
+    });
+    let mut open = OpenTranscript::open_agy(log.clone(), "agy:s1");
+    let items = open.model().items();
+    assert_eq!(
+        items.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(),
+        ["agy:p1", "agy:call_1"]
+    );
+    let ItemBody::Reply(reply) = &items[1].body else {
+        panic!("a tool call is a reply's block");
+    };
+    let ReplyBlock::Tool(call) = &reply.blocks[0] else {
+        panic!("its block is the call");
+    };
+    assert_eq!(call.subject.as_deref(), Some("echo hive"));
+    let output = call.result.as_ref().unwrap().text.source;
+    let Payload::Text { text } = open.payload(output).unwrap() else {
+        panic!("the output is text");
+    };
+    assert_eq!(text, "hive\r\n");
+    // Growth: a reply added later is one more row.
+    log.push(&Entry::Reply {
+        id: "r1".into(),
+        text: "It printed hive.".into(),
+    });
+    let changes = open.read_growth().unwrap();
+    assert!(matches!(&changes[..], [Change::Upsert { item }] if item.id == "agy:r1"));
+    assert!(open.read_growth().unwrap().is_empty(), "nothing new");
+    // A tool call is a reply row, as in a Claude session's count.
+    assert_eq!(
+        open.model().messages(),
+        3,
+        "a prompt, the call and the reply"
+    );
+}

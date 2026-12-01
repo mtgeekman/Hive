@@ -1037,13 +1037,14 @@ started: string | null, title: string | null, titleFrom: TitleFrom, lastPrompt: 
  */
 firstUser: string | null, 
 /**
- * Which CLI's session it is (7b.28): a Claude transcript, or a Codex thread's rollout.
+ * Which CLI's session it is (7b.28): a Claude transcript, or a Codex thread's rollout (or,
+ * 7b.38, an Antigravity session, which has no file Hive reads).
  */
 engine: Engine, };
 
 export type TitleFrom = "customTitle" | "sidecar" | "aiTitle" | "firstPrompt" | "none";
 
-export type Engine = "claude" | "codex";
+export type Engine = "claude" | "codex" | "antigravity";
 
 export type Agent = { pid: number, sessionId: string, 
 /**

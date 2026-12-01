@@ -1,0 +1,161 @@
+//! The render model of an Antigravity session (7b.38), built from the lines Hive keeps of its ACP
+//! stream ([`crate::agy::Log`]) into the same items a Claude session's transcript gives. Each line
+//! is one whole item: a prompt, a reply, the agent's thinking, a tool call with its output, or a
+//! notice. Its id is `agy:<id>`, the id the live stream's overlay text goes under, so the row that
+//! lands replaces the text that streamed.
+
+use std::collections::BTreeMap;
+
+use super::foreign::{Added, Foreign};
+use super::{Item, ItemBody, Notice, PayloadRef, Prompt, Reply, ReplyBlock, ToolCall, ToolOutcome};
+use crate::agy::Entry;
+
+/// Which of a tool call's payloads a [`PayloadRef`] names: its input, or its output.
+pub(crate) const INPUT: u32 = 0;
+pub(crate) const OUTPUT: u32 = 1;
+
+/// An Antigravity session's model, by line offset.
+#[derive(Default)]
+pub(crate) struct Agy {
+    items: BTreeMap<u64, Item>,
+    last_reply: Option<(u64, String)>,
+    unknown: Vec<(String, u64)>,
+}
+
+impl Foreign for Agy {
+    fn add(&mut self, bytes: &[u8], pos: u64, len: u64) -> Added {
+        let entry: Entry = match serde_json::from_slice(bytes) {
+            Ok(e) => e,
+            Err(e) => return Added::Unreadable(format!("an Antigravity line Hive kept: {e}")),
+        };
+        if let Entry::Reply { text, .. } = &entry
+            && self.last_reply.as_ref().is_none_or(|(at, _)| *at < pos)
+        {
+            self.last_reply = Some((pos, text.clone()));
+        }
+        self.items.insert(pos, item_of(entry, pos, len));
+        Added::Item {
+            pos,
+            moved_from: None,
+        }
+    }
+
+    fn item(&self, pos: u64) -> Option<&Item> {
+        self.items.get(&pos)
+    }
+
+    fn holds(&self, pos: u64) -> bool {
+        self.items.contains_key(&pos)
+    }
+
+    fn messages(&self) -> usize {
+        self.items
+            .values()
+            .filter(|i| matches!(i.body, ItemBody::Prompt(_) | ItemBody::Reply(_)))
+            .count()
+    }
+
+    fn take_unknown_kinds(&mut self) -> Vec<(String, u64)> {
+        std::mem::take(&mut self.unknown)
+    }
+
+    fn last_reply(&self) -> Option<&str> {
+        self.last_reply.as_ref().map(|(_, r)| r.as_str())
+    }
+
+    fn engine(&self) -> crate::index::Engine {
+        crate::index::Engine::Antigravity
+    }
+}
+
+fn item_of(entry: Entry, pos: u64, len: u64) -> Item {
+    let source = |block| PayloadRef {
+        offset: pos,
+        len,
+        block,
+        part: None,
+    };
+    let reply = |blocks| {
+        ItemBody::Reply(Reply {
+            model: None,
+            blocks,
+            api_error: None,
+            context: None,
+        })
+    };
+    let id = format!("agy:{}", entry.id());
+    let body = match entry {
+        Entry::Prompt { id, text, .. } => ItemBody::Prompt(Prompt {
+            text,
+            attachments: Vec::new(),
+            queued: false,
+            source: Some(id),
+        }),
+        Entry::Reply { text, .. } => reply(vec![ReplyBlock::Text { text }]),
+        Entry::Thought { text, .. } => reply(vec![ReplyBlock::Thinking { text }]),
+        Entry::Tool {
+            id,
+            name,
+            title,
+            failed,
+            input,
+            output,
+            ..
+        } => {
+            let result = output.map(|out| {
+                Box::new(ToolOutcome {
+                    text: super::build::preview(&out, source(OUTPUT)),
+                    is_error: failed,
+                    images: Vec::new(),
+                    time: None,
+                    detail: None,
+                    launched: false,
+                    task: None,
+                    agent: None,
+                    resumed: None,
+                    eval: None,
+                })
+            });
+            reply(vec![ReplyBlock::Tool(Box::new(ToolCall {
+                id,
+                name,
+                subject: title,
+                agent: None,
+                background: false,
+                job: None,
+                job_state: None,
+                time: None,
+                input: super::build::preview(&input.to_string(), source(INPUT)),
+                result,
+                reports: Vec::new(),
+                resumed_call: None,
+                script: None,
+            }))])
+        }
+        Entry::Notice { text, .. } => ItemBody::Notice(Notice {
+            subtype: "antigravity".into(),
+            level: Some("info".into()),
+            text,
+            count: 1,
+        }),
+    };
+    Item {
+        id,
+        pos,
+        time: None,
+        abandoned: false,
+        body,
+    }
+}
+
+/// The text of payload `block` of the line `bytes`: a tool call's input as JSON, or its output.
+pub(crate) fn payload_text(bytes: &[u8], block: u32) -> Option<String> {
+    match serde_json::from_slice::<Entry>(bytes).ok()? {
+        Entry::Tool { input, output, .. } => match block {
+            INPUT => Some(input.to_string()),
+            OUTPUT => output,
+            _ => None,
+        },
+        _ => None,
+    }
+}

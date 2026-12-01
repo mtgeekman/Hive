@@ -92,7 +92,8 @@ pub struct Session {
     /// The first prompt line's uuid, which a fork's copy of it keeps, so a project can tell a fork
     /// from its parent ([`crate::spend`]).
     pub first_user: Option<String>,
-    /// Which CLI's session it is (7b.28): a Claude transcript, or a Codex thread's rollout.
+    /// Which CLI's session it is (7b.28): a Claude transcript, or a Codex thread's rollout (or,
+    /// 7b.38, an Antigravity session, which has no file Hive reads).
     pub engine: Engine,
 }
 
@@ -103,6 +104,8 @@ pub enum Engine {
     #[default]
     Claude,
     Codex,
+    /// Google's Antigravity CLI (7b.38): its rows come from the ACP stream ([`crate::agy`]).
+    Antigravity,
 }
 
 /// Where a session's title came from.

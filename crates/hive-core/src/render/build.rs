@@ -424,6 +424,14 @@ impl Transcript {
         }
     }
 
+    /// An Antigravity session's model, read from the lines Hive keeps of its ACP stream (7b.38).
+    pub fn new_agy() -> Self {
+        Self {
+            foreign: Some(Box::<super::agy::Agy>::default()),
+            ..Self::default()
+        }
+    }
+
     pub fn is_codex(&self) -> bool {
         self.engine() == crate::index::Engine::Codex
     }

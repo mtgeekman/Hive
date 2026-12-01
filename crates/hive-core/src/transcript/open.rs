@@ -33,6 +33,9 @@ pub const TAIL_BYTES: u64 = 4 << 20;
 
 pub struct OpenTranscript {
     path: PathBuf,
+    /// An Antigravity session's lines, in memory (7b.38), and how far they have been read; its
+    /// `path` names no file.
+    log: Option<(crate::agy::Log, u64)>,
     model: Transcript,
     /// `None` once the start of the file has been read.
     history: Option<Backward>,
@@ -121,6 +124,11 @@ impl OpenTranscript {
         match engine {
             crate::index::Engine::Claude => Self::open(path),
             crate::index::Engine::Codex => Self::open_codex(path, CHUNK),
+            // An Antigravity session has no file Hive reads (7b.38): its rows come from its log.
+            crate::index::Engine::Antigravity => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "an Antigravity session has no file to open; it loads through agy",
+            )),
         }
     }
 
@@ -137,6 +145,7 @@ impl OpenTranscript {
             model.set_complete();
             return Ok(Self {
                 path: path.to_owned(),
+                log: None,
                 model,
                 history: None,
                 growth: None,
@@ -152,6 +161,40 @@ impl OpenTranscript {
             TAIL_MESSAGES,
             TAIL_BYTES,
         )
+    }
+
+    /// An Antigravity session's lines (7b.38), read whole from `log` and followed as the engine
+    /// adds to it; `name` stands in for a path, naming no file.
+    pub fn open_agy(log: crate::agy::Log, name: &str) -> Self {
+        let mut open = Self {
+            path: PathBuf::from(name),
+            log: Some((log, 0)),
+            model: Transcript::new_agy(),
+            history: None,
+            growth: None,
+            chunk: CHUNK,
+            tail: (TAIL_MESSAGES, TAIL_BYTES),
+            rebuilds: 0,
+        };
+        open.model.set_complete();
+        let _ = open.read_log();
+        open
+    }
+
+    /// The lines the engine added to the log since the last read, each whole line a row.
+    fn read_log(&mut self) -> Vec<Change> {
+        let Some((log, read)) = &mut self.log else {
+            return Vec::new();
+        };
+        let mut data = log.from(*read);
+        let Some(end) = data.iter().rposition(|b| *b == b'\n') else {
+            return Vec::new();
+        };
+        data.truncate(end + 1);
+        let at = *read;
+        *read += data.len() as u64;
+        self.model
+            .add(&crate::transcript::read::Chunk::split(at, data, MAX_LINE))
     }
 
     /// [`OpenTranscript::open`] with a chosen chunk size and tail (tests use small ones).
@@ -170,6 +213,7 @@ impl OpenTranscript {
         let growth = Forward::new_with(path, history.end(), chunk, MAX_LINE)?;
         let mut open = Self {
             path: path.to_owned(),
+            log: None,
             model,
             history: Some(history),
             growth: Some(growth),
@@ -227,6 +271,9 @@ impl OpenTranscript {
     /// Reads every complete line the CLI appended since the last call. A file found rewritten
     /// is read again from scratch: every old item is removed and the new tail inserted.
     pub fn read_growth(&mut self) -> io::Result<Vec<Change>> {
+        if self.log.is_some() {
+            return Ok(self.read_log());
+        }
         let mut changes = Vec::new();
         loop {
             let Some(growth) = self.growth.as_mut() else {
@@ -265,6 +312,12 @@ impl OpenTranscript {
 
     /// The whole payload a preview or an attachment points at.
     pub fn payload(&self, source: PayloadRef) -> io::Result<Payload> {
+        if self.log.is_some() {
+            let line = self.bytes_at(source)?;
+            return crate::render::agy::payload_text(&line, source.block)
+                .map(|text| Payload::Text { text })
+                .ok_or_else(|| bad("the item has no such payload"));
+        }
         if self.model.is_codex() {
             let line = self.bytes_at(source)?;
             // A generated image's picture, from its line (7b.32).
@@ -425,7 +478,11 @@ impl OpenTranscript {
     /// The bytes of the line `source` points at, read again from disk.
     fn bytes_at(&self, source: PayloadRef) -> io::Result<Vec<u8>> {
         // The line's range leaves out its newline, and a `\r` before it.
-        let mut bytes = if crate::codex_paths::compressed(&self.path) {
+        let mut bytes = if let Some((log, _)) = &self.log {
+            let mut line = log.from(source.offset);
+            line.truncate((source.len + 2) as usize);
+            line
+        } else if crate::codex_paths::compressed(&self.path) {
             let whole = crate::codex_paths::read_rollout(&self.path, None)?;
             let from = (source.offset as usize).min(whole.len());
             let to = (source.offset + source.len + 2).min(whole.len() as u64) as usize;
