@@ -232,3 +232,30 @@ fn item_21_a_closed_file_is_said_to_be_closed_not_to_be_asked_about() {
     let site = closed_said("https://claude.ai/chat", "claude.ai");
     assert!(site.contains("Anthropic account"), "{site}");
 }
+
+/// 7b.43 review finding 6. The page checks know a page's host alone, and told a session the
+/// user would be asked about a closed folder or a share of this machine, which no card opens.
+#[test]
+fn review_6_a_closed_folders_host_is_said_to_be_closed_wherever_it_is_told() {
+    use hive_core::preview_tools::{blocked, close_path, files_host};
+    let tmp = tempfile::tempdir().unwrap();
+    let closed = tmp.path().join("kept-closed");
+    let open = tmp.path().join("open");
+    fs::create_dir_all(closed.join("inner")).unwrap();
+    fs::create_dir_all(&open).unwrap();
+    close_path(&closed);
+    for host in [files_host(&closed), files_host(&closed.join("inner"))] {
+        let said = blocked(&host);
+        assert!(said.contains("the user cannot allow it"), "{said}");
+        assert!(!said.contains("the user is asked"), "{said}");
+    }
+    for share in ["127.0.0.1", "localhost"] {
+        assert!(
+            blocked(share).contains("the user cannot allow it"),
+            "{share}"
+        );
+    }
+    // A folder that is not closed, and a web host, are asked about as before.
+    assert!(blocked(&files_host(&open)).contains("the user is asked"));
+    assert!(blocked("docs.example:8080").contains("the user is asked"));
+}

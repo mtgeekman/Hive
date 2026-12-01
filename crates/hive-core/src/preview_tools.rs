@@ -825,6 +825,31 @@ pub fn blocked(host: &str) -> String {
                 no session may act on. Open the file by its whole path with navigate."
             .to_owned();
     }
+    // A folder of files, or a share's server that is this machine itself: closed ones are said
+    // to be closed here too (7b.43 review finding 6), since the page checks, which know only
+    // the host, told a session the user would be asked about a folder no card opens.
+    let closed_file = || {
+        format!(
+            "{host} is closed to the preview tools: it is Claude's or Codex's own data, or a \
+             share of this machine itself, so no session may open it, and the user cannot \
+             allow it."
+        )
+    };
+    if let Some(folder) = host.strip_prefix(FILES_IN) {
+        let closed = CLOSED_FOLDERS
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if closed.iter().any(|key| within(folder, key)) {
+            return closed_file();
+        }
+        return format!(
+            "The preview's page is in {host}, which this session may not open without the \
+             user's leave: call navigate with the file's path, and the user is asked."
+        );
+    }
+    if this_machine(host) {
+        return closed_file();
+    }
     // The page script says a host with its port.
     let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
     if OWN
