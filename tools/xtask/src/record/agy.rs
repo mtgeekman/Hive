@@ -23,6 +23,9 @@ use serde_json::{Value, json};
 use super::codex::{probes, read_json, record};
 use super::sanitize::{Identity, leaks_in, scrub_text};
 
+/// The stand-in stdio MCP server probe a09 names in `session/new` (its one tool, `echo`).
+const ECHO_MCP: &str = include_str!("../../../probes/assets/hive-echo-mcp.mjs");
+
 /// The arguments every recorded `agy` runs with.
 pub const ACP_ARGS: &[&str] = &["acp", "--disable-telemetry"];
 
@@ -47,6 +50,8 @@ pub fn run(args: &Args) -> Result<(), String> {
     let sandbox = fs::canonicalize(&args.sandbox)
         .map_err(|e| format!("cannot resolve {}: {e}", args.sandbox.display()))?;
     let cwd = plain_path(&sandbox);
+    let echo = sandbox.join("hive-echo-mcp.mjs");
+    fs::write(&echo, ECHO_MCP).map_err(|e| format!("cannot write {}: {e}", echo.display()))?;
     println!(
         "record-agy: agy {version}, {} probes, into {}",
         probes.len(),
@@ -147,10 +152,19 @@ fn plain_path(path: &Path) -> String {
     s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
 }
 
-/// `step` with each `"$cwd"` string replaced by the sandbox's path.
+/// `step` with each `"$cwd"` string replaced by the sandbox's path, and `"$cwd/<file>"` by that
+/// file's path in it.
 fn with_cwd(step: &Value, cwd: &str) -> Value {
     match step {
         Value::String(s) if s == "$cwd" => json!(cwd),
+        Value::String(s) if s.starts_with("$cwd/") => {
+            json!(
+                Path::new(cwd)
+                    .join(&s["$cwd/".len()..])
+                    .display()
+                    .to_string()
+            )
+        }
         Value::Object(m) => Value::Object(
             m.iter()
                 .map(|(k, v)| (k.clone(), with_cwd(v, cwd)))
@@ -222,6 +236,12 @@ mod tests {
     fn the_cwd_placeholder_is_the_sandbox() {
         let step = json!({"method": "session/new", "params": {"cwd": "$cwd", "mcpServers": []}});
         assert_eq!(with_cwd(&step, "E:/sb")["params"]["cwd"], "E:/sb");
+        let file = with_cwd(&json!("$cwd/hive-echo-mcp.mjs"), "E:/sb");
+        assert!(
+            file.as_str().unwrap().ends_with("hive-echo-mcp.mjs"),
+            "{file}"
+        );
+        assert!(file.as_str().unwrap().starts_with("E:/sb"), "{file}");
         assert_eq!(plain_path(Path::new(r"\\?\E:\sb")), r"E:\sb");
     }
 }

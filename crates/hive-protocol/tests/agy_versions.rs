@@ -125,3 +125,38 @@ fn the_probes_show_what_hive_needs() {
     assert_eq!(ids, ["model", "thought_level", "mode"]);
     assert_eq!(setup.tier.as_deref(), Some("Google AI Pro"));
 }
+
+/// 1.5.21, a09: a stdio MCP server named in session/new is started by agy, its tool called as
+/// `mcp_<server>_<tool>` after a permission (Allow or Deny), and its output is in the call's
+/// update (1.5.19 added it); a model 1.5.21 no longer offers is refused with -32602.
+#[test]
+fn an_mcp_servers_tool_is_called_by_its_prefixed_name_with_its_output() {
+    let mut calls = Vec::new();
+    let mut asked = false;
+    let mut refused_model = false;
+    for (probe, row) in rows("1.5.21") {
+        if row["dir"] != "out" {
+            continue;
+        }
+        match parse(&row["msg"].to_string()) {
+            Message::Notification(Notification::Update {
+                update: Update::ToolCall { call, .. },
+                ..
+            }) if probe == "a09-mcp-server" => calls.push(*call),
+            Message::Request {
+                request: AgentRequest::Permission { call, .. },
+                ..
+            } if probe == "a09-mcp-server" => {
+                asked = call.name.as_deref() == Some("mcp_hive-echo_echo")
+            }
+            Message::Response { error: Some(e), .. } if e.code == -32602 => refused_model = true,
+            _ => {}
+        }
+    }
+    assert!(asked, "the tool asks permission");
+    let done = calls.last().expect("the call is reported");
+    assert_eq!(done.name.as_deref(), Some("mcp_hive-echo_echo"));
+    assert!(done.ended());
+    assert_eq!(done.output.as_deref(), Some("ECHO heather"));
+    assert!(refused_model, "gemini-3.8-flash is gone on 1.5.21");
+}
