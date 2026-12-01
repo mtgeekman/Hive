@@ -1953,6 +1953,14 @@ impl Owner {
                     entry.live.changed = true;
                 }
             },
+            // No session runs on agy yet (7b.38 builds them): a line from one is skipped, said.
+            ChildEventKind::Acp(_) => {
+                entry.live.state.notice = Some(
+                    "An Antigravity line reached a session that is not one; Hive skipped it."
+                        .into(),
+                );
+                entry.live.changed = true;
+            }
             ChildEventKind::Exited(exit) => {
                 self.children.remove(&event.child);
                 if let Some(child) = entry.child.take() {

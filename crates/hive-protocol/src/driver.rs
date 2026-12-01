@@ -172,6 +172,8 @@ pub enum ChildEventKind {
     Event(Event),
     /// One stdout line of a `codex app-server` child (Phase 7b.27).
     Codex(crate::codex::Message),
+    /// One stdout line of an `agy acp` child (Phase 7b.38).
+    Acp(crate::acp::Message),
     /// The next `Event` was read only after this many lone-surrogate escapes in its line were
     /// replaced (see [`crate::json`]).
     Repaired(usize),
@@ -238,6 +240,15 @@ impl Driver {
         self.run(cmd, Lines::Codex)
     }
 
+    /// Starts an `agy acp` child (Phase 7b.38), in its own process tree as a `claude` child is,
+    /// its lines read as [`crate::acp::Message`]s; always with telemetry off
+    /// ([`crate::acp::ARGS`], the spec's amendment of 2026-11-27).
+    pub fn spawn_agy(&mut self, options: &AgySpawn) -> io::Result<Child> {
+        let mut cmd = command(&options.program, &options.env);
+        cmd.args(crate::acp::ARGS).current_dir(&options.cwd);
+        self.run(cmd, Lines::Acp)
+    }
+
     fn run(&mut self, mut cmd: Command, kind: Lines) -> io::Result<Child> {
         cmd.stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -296,6 +307,28 @@ enum Lines {
     Claude,
     /// `codex app-server`'s JSON-RPC, every request of which Hive's owner answers.
     Codex,
+    /// `agy acp`'s JSON-RPC (the Agent Client Protocol), every request of which Hive's owner
+    /// answers.
+    Acp,
+}
+
+/// How to start an `agy acp` child (Phase 7b.38): the program, its folder and its environment.
+/// A session's settings go to it as ACP calls, never into its settings file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgySpawn {
+    pub program: OsString,
+    pub cwd: PathBuf,
+    pub env: Vec<(OsString, OsString)>,
+}
+
+impl AgySpawn {
+    pub fn new(program: impl Into<OsString>, cwd: impl Into<PathBuf>) -> Self {
+        Self {
+            program: program.into(),
+            cwd: cwd.into(),
+            env: Vec::new(),
+        }
+    }
 }
 
 /// How to start a `codex app-server` child (Phase 7b.27): the program, its folder, its
@@ -452,6 +485,12 @@ impl Child {
         input.send(message.to_line()).map_err(|_| Closed)
     }
 
+    /// Queues one line for an `agy acp` child's stdin; never waits.
+    pub fn send_acp(&self, message: &crate::acp::Outbound) -> Result<(), Closed> {
+        let input = self.input.as_ref().ok_or(Closed)?;
+        input.send(message.to_line()).map_err(|_| Closed)
+    }
+
     /// Closes stdin once the queued lines are written. The CLI exits when it sees that.
     pub fn close_stdin(&mut self) {
         self.input = None;
@@ -552,6 +591,12 @@ async fn read_stdout<R: AsyncRead + Unpin>(
                 };
                 ChildEventKind::Codex(message)
             }
+            Ok(Line::Complete) if kind == Lines::Acp => {
+                let Some(message) = decode_acp(lines.line()) else {
+                    continue;
+                };
+                ChildEventKind::Acp(message)
+            }
             Ok(Line::Complete) => {
                 let Some((event, repaired)) = decode(lines.line()) else {
                     continue;
@@ -609,6 +654,21 @@ fn decode_codex(bytes: &[u8]) -> Option<crate::codex::Message> {
     Some(match std::str::from_utf8(bytes) {
         Ok(line) => crate::codex::parse(line),
         Err(e) => crate::codex::Message::Unreadable {
+            line: String::from_utf8_lossy(bytes).into_owned(),
+            why: format!("not UTF-8: {e}"),
+        },
+    })
+}
+
+/// One stdout line of an `agy acp` child as a message; `None` for a blank line.
+fn decode_acp(bytes: &[u8]) -> Option<crate::acp::Message> {
+    let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return None;
+    }
+    Some(match std::str::from_utf8(bytes) {
+        Ok(line) => crate::acp::parse(line),
+        Err(e) => crate::acp::Message::Unreadable {
             line: String::from_utf8_lossy(bytes).into_owned(),
             why: format!("not UTF-8: {e}"),
         },

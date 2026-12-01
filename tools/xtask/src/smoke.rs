@@ -734,6 +734,9 @@ impl Session {
                 ChildEventKind::Codex(_) => {
                     self.unknown.push("a Codex line from a claude child".into())
                 }
+                ChildEventKind::Acp(_) => self
+                    .unknown
+                    .push("an Antigravity line from a claude child".into()),
                 ChildEventKind::ReadError(e) => return Err(format!("reading stdout failed: {e}")),
                 ChildEventKind::Exited(exit) => {
                     return Err(format!(
@@ -873,6 +876,9 @@ impl Session {
                 ChildEventKind::Codex(_) => {
                     self.unknown.push("a Codex line from a claude child".into())
                 }
+                ChildEventKind::Acp(_) => self
+                    .unknown
+                    .push("an Antigravity line from a claude child".into()),
                 ChildEventKind::ReadError(e) => return Err(format!("reading stdout failed: {e}")),
             }
         };

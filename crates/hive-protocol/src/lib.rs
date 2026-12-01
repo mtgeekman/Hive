@@ -24,7 +24,8 @@ pub use control::{
     Request, Requests, Resolved, Settings,
 };
 pub use driver::{
-    Child, ChildEvent, ChildEventKind, ChildId, Closed, Driver, Exit, SessionStart, SpawnOptions,
+    AgySpawn, Child, ChildEvent, ChildEventKind, ChildId, Closed, Driver, Exit, SessionStart,
+    SpawnOptions,
 };
 pub use event::{Event, parse, parse_counted};
 pub use outbound::{Attachment, Outbound, UserInput};
