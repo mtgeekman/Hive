@@ -24,6 +24,23 @@ pub const ARGS: &[&str] = &["acp", "--disable-telemetry"];
 /// The ACP protocol version Hive speaks.
 pub const PROTOCOL_VERSION: u64 = 1;
 
+/// A token tying one bridge (`hive-app.exe --mcp-bridge`) to one session: random, given by Hive
+/// to each session it serves its tools to.
+pub fn bridge_token() -> String {
+    uuid::Uuid::new_v4().simple().to_string()
+}
+
+/// One of Hive's tool servers as a stdio MCP server agy starts: Hive's own `program` in bridge
+/// mode, reaching the running Hive over `pipe`, its session named by `token`.
+pub fn bridge_server(server: &str, program: &str, pipe: &str, token: &str) -> Value {
+    json!({
+        "name": server,
+        "command": program,
+        "args": ["--mcp-bridge", pipe, token, server],
+        "env": [],
+    })
+}
+
 /// The version `agy --version` prints on its first line (`1.5.18`), if it reads.
 pub fn version_of(output: &str) -> Option<&str> {
     let line = output.lines().next()?.trim();
@@ -487,21 +504,23 @@ impl Outbound {
         }
     }
 
-    /// `session/new` in `cwd`, with no MCP servers of Hive's (the spec's no-harness rule).
-    pub fn session_new(id: u64, cwd: &str) -> Self {
+    /// `session/new` in `cwd`, given `servers`: Hive's own tool servers as stdio MCP servers
+    /// (the spec's note of 2026-12-01), or none.
+    pub fn session_new(id: u64, cwd: &str, servers: &[Value]) -> Self {
         Self::Request {
             id,
             method: "session/new",
-            params: json!({"cwd": cwd, "mcpServers": []}),
+            params: json!({"cwd": cwd, "mcpServers": servers}),
         }
     }
 
-    /// `session/load`: resumes `session` in a new process; the agent replays it as updates.
-    pub fn session_load(id: u64, session: &str, cwd: &str) -> Self {
+    /// `session/load`: resumes `session` in a new process, given `servers` as a new one is; the
+    /// agent replays it as updates.
+    pub fn session_load(id: u64, session: &str, cwd: &str, servers: &[Value]) -> Self {
         Self::Request {
             id,
             method: "session/load",
-            params: json!({"sessionId": session, "cwd": cwd, "mcpServers": []}),
+            params: json!({"sessionId": session, "cwd": cwd, "mcpServers": servers}),
         }
     }
 
@@ -633,7 +652,7 @@ mod tests {
 
     #[test]
     fn hive_offers_no_tools_and_no_system_prompt() {
-        let new = Outbound::session_new(2, "E:/p").to_value();
+        let new = Outbound::session_new(2, "E:/p", &[]).to_value();
         assert_eq!(new["params"]["mcpServers"], json!([]));
         assert!(new["params"].get("_meta").is_none());
         let init = Outbound::initialize(1, "0.17.1").to_value();

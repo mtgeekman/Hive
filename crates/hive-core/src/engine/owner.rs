@@ -168,6 +168,12 @@ struct Owner {
     /// Agent starts whose key is being read, by parent and call id: a call the CLI cancels, or a
     /// parent that ends, meanwhile starts nothing.
     key_reads: BTreeSet<(String, String)>,
+    /// Each Antigravity session's bridge token (7b.38), to the session it serves.
+    bridge_tokens: HashMap<String, String>,
+    /// The bridge lines waiting on Hive's tool servers' answers, by the request id they run
+    /// under: the bridge to answer, and the JSON-RPC id of its line.
+    bridge_waits: HashMap<String, (u64, serde_json::Value)>,
+    bridge_seq: u64,
     /// Codex's models, as the engine reads them for the picker (7b.30: an agent's models too).
     codex_models: Arc<super::codex_models::Catalog>,
     /// Whether Codex is on this machine, looked for once, the first time a session starts
@@ -252,6 +258,9 @@ impl Owner {
             agent_sessions: BTreeSet::new(),
             runs: HashMap::new(),
             key_reads: BTreeSet::new(),
+            bridge_tokens: HashMap::new(),
+            bridge_waits: HashMap::new(),
+            bridge_seq: 0,
             codex_models,
             codex_here: std::cell::OnceCell::new(),
             codex_starts: HashMap::new(),
@@ -262,6 +271,32 @@ impl Owner {
     fn command(&mut self, command: Command) -> Result<(), String> {
         let now = Instant::now();
         match command {
+            Command::Bridge {
+                token,
+                server,
+                conn,
+                message,
+            } => {
+                let session = self
+                    .bridge_tokens
+                    .get(&token)
+                    .cloned()
+                    .ok_or("No session of Hive's gave that bridge token.")?;
+                let entry = self.entry(&session)?;
+                if entry.child.is_none() {
+                    return Err("The session has no process running.".into());
+                }
+                self.bridge_seq += 1;
+                let request_id = format!("bridge-{conn}-{}", self.bridge_seq);
+                if let Some(id) = message.get("id").filter(|id| !id.is_null()) {
+                    self.bridge_waits
+                        .insert(request_id.clone(), (conn, id.clone()));
+                }
+                let entry = self.entry(&session)?;
+                let effects = entry.live.host_message(&server, &request_id, &message);
+                self.apply(&session, effects);
+                Ok(())
+            }
             Command::Warm(target) => self.ensure(target, now),
             Command::Send(target, message) if target.engine == Some(Engine::Antigravity) => {
                 let session = target.session.clone();
@@ -1075,11 +1110,44 @@ impl Owner {
         self.children.insert(child.id(), session.to_owned());
         self.shared.pids.lock().insert(pid, session.to_owned());
         entry.live.last_used = now;
+        // Hive's tools are served as a Claude session's are: on the project's notes and editors,
+        // the session's own folder's files allowed; reached through the bridge (7b.38). An agent
+        // gets none of them.
         entry.live.is_agent = entry.target.agent_of.is_some();
         entry.live.state.agent_of = entry.target.agent_of.clone();
+        entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
+        entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
         entry.live.chat = entry.target.chat;
+        entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
+            &entry.target.cwd,
+        )));
+        entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
+        let mut servers = Vec::new();
+        if let Some(bridge) = &self.config.bridge
+            && hosted(self.config.host_tools, &entry.target)
+            && !entry.live.is_agent
+        {
+            let token = hive_protocol::acp::bridge_token();
+            self.bridge_tokens.retain(|_, s| s.as_str() != session);
+            self.bridge_tokens.insert(token.clone(), session.to_owned());
+            let mut named = vec![crate::preview_tools::SERVER];
+            if entry.live.notes_at.is_some() {
+                named.push(crate::project_tools::SERVER);
+            }
+            for server in named {
+                servers.push(hive_protocol::acp::bridge_server(
+                    server,
+                    &bridge.program,
+                    &bridge.pipe,
+                    &token,
+                ));
+            }
+        }
         let effects = match entry.agy.as_mut() {
-            Some(agy) => agy.spawned(&mut entry.live, pid),
+            Some(agy) => {
+                agy.set_servers(servers);
+                agy.spawned(&mut entry.live, pid)
+            }
             None => Vec::new(),
         };
         entry.child = Some(child);
@@ -1252,6 +1320,11 @@ impl Owner {
                 *owner = new.to_owned();
             }
         }
+        for owner in self.bridge_tokens.values_mut() {
+            if owner == old {
+                *owner = new.to_owned();
+            }
+        }
         for owner in self.shared.pids.lock().values_mut() {
             if owner == old {
                 *owner = new.to_owned();
@@ -1279,6 +1352,31 @@ impl Owner {
                 Effect::RunCancelled { id } => cancelled.push(id),
                 // A Codex session's line is only ever a tool call's answer, in Codex's terms
                 // (7b.30); anything else is said, never sent to a process that cannot read it.
+                // An Antigravity session's line is only ever a tool server's answer to a bridge
+                // (7b.38), which goes back to that bridge.
+                Effect::Send(line) if entry.agy.is_some() => {
+                    let Outbound::Answer(answer) = &line else {
+                        entry.live.state.notice =
+                            Some("Hive had a Claude line for an Antigravity session.".into());
+                        entry.live.changed = true;
+                        continue;
+                    };
+                    let Some((conn, id)) = self.bridge_waits.remove(&answer.request_id) else {
+                        continue;
+                    };
+                    let message = match &answer.body {
+                        hive_protocol::control::AnswerBody::Mcp(reply) => reply.clone(),
+                        hive_protocol::control::AnswerBody::Error(why) => serde_json::json!({
+                            "jsonrpc": "2.0", "id": id,
+                            "error": {"code": -32603, "message": why},
+                        }),
+                        _ => serde_json::json!({
+                            "jsonrpc": "2.0", "id": id,
+                            "error": {"code": -32603, "message": "Hive had no answer for this line."},
+                        }),
+                    };
+                    let _ = self.updates.send(Update::BridgeReply { conn, message });
+                }
                 Effect::Send(line) if entry.codex.is_some() => {
                     let codex = entry.codex.as_mut().expect("checked");
                     let answer = match &line {
@@ -4111,5 +4209,82 @@ mod agent_tests {
             r.owner.config.codex_models_cache.clone(),
         ));
         assert!(r.owner.agents_to_run_on(), "read once, as the run began");
+    }
+
+    /// 7b.38: an Antigravity session's bridge. Its process is started with Hive's tool servers
+    /// named in bridge mode under a token of its own; a bridge's line under that token is answered
+    /// as the session's tool servers answer (here the preview's tool list), back to that bridge;
+    /// a token Hive did not give is refused.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bridges_line_is_answered_back_to_it() {
+        let deps = std::env::current_exe().unwrap();
+        let dir = deps.parent().unwrap().parent().unwrap();
+        let mut config = EngineConfig::new(fake_claude().into());
+        config.agy_program = dir
+            .join(format!("fake-agy{}", std::env::consts::EXE_SUFFIX))
+            .into_os_string();
+        let stream = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/agy-1.5.21/stream/a02-text.jsonl");
+        config
+            .env
+            .push(("FAKE_AGY_FIXTURE".into(), stream.into_os_string()));
+        config.host_tools = true;
+        config.bridge = Some(super::super::Bridge {
+            program: "hive-app.exe".into(),
+            pipe: r"\\.\pipe\hive-test-mcp".into(),
+        });
+        let (updates, mut updates_rx) = mpsc::unbounded_channel();
+        let (mut owner, _events, _checks) =
+            Owner::new(config, updates, Arc::new(Shared::default()));
+        let tmp = tempfile::tempdir().unwrap();
+        let target = Target {
+            session: "draft".into(),
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            start: Start::New,
+            model: None,
+            effort: None,
+            mode: None,
+            resume_unknown: false,
+            project: None,
+            local: None,
+            local_env: Default::default(),
+            tools: None,
+            agent_of: None,
+            chat: false,
+            engine: Some(Engine::Antigravity),
+        };
+        owner.command(Command::Warm(target)).unwrap();
+        let token = owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| s.as_str() == "draft")
+            .map(|(t, _)| t.clone())
+            .expect("the session has a token");
+        let refused = owner.command(Command::Bridge {
+            token: "not-ours".into(),
+            server: crate::preview_tools::SERVER.into(),
+            conn: 7,
+            message: json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        });
+        assert!(refused.is_err());
+        owner
+            .command(Command::Bridge {
+                token,
+                server: crate::preview_tools::SERVER.into(),
+                conn: 7,
+                message: json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+            })
+            .unwrap();
+        let reply = loop {
+            match updates_rx.try_recv() {
+                Ok(Update::BridgeReply { conn, message }) => break (conn, message),
+                Ok(_) => continue,
+                Err(_) => panic!("no answer reached the bridge"),
+            }
+        };
+        assert_eq!(reply.0, 7);
+        assert_eq!(reply.1["id"], 1);
+        let tools = reply.1["result"]["tools"].as_array().expect("a tool list");
+        assert!(tools.iter().any(|t| t["name"] == "screenshot"), "{tools:?}");
     }
 }

@@ -131,6 +131,16 @@ pub struct EngineConfig {
     pub agy_program: OsString,
     /// The open Antigravity sessions' logs, which the window state opens their rows from.
     pub agy_logs: crate::agy::Logs,
+    /// How an Antigravity session reaches Hive's tools (7b.38): Hive's own program in bridge mode
+    /// and the pipe it connects to. `None` serves it none (tests, development).
+    pub bridge: Option<Bridge>,
+}
+
+/// Hive's own program and its bridge pipe (7b.38), which an Antigravity session's MCP servers name.
+#[derive(Debug, Clone)]
+pub struct Bridge {
+    pub program: String,
+    pub pipe: String,
 }
 
 /// The pids `claude agents --json` may list a process of Hive's under, for a check on `session`,
@@ -178,6 +188,7 @@ impl EngineConfig {
             codex_refresh: false,
             agy_program: OsString::from("agy"),
             agy_logs: crate::agy::Logs::default(),
+            bridge: None,
         }
     }
 }
@@ -896,6 +907,11 @@ pub struct CommandChoice {
 pub enum Update {
     /// A session's live state changed.
     State(Box<LiveState>),
+    /// A line for bridge `conn` (7b.38): an answer of Hive's tool server to an Antigravity session.
+    BridgeReply {
+        conn: u64,
+        message: serde_json::Value,
+    },
     /// An Antigravity session opened or named (7b.38): the shell records it, so its project lists
     /// it across restarts.
     AgySession {
@@ -1289,6 +1305,13 @@ struct Call {
 }
 
 enum Command {
+    /// A bridge's line for an Antigravity session's tool server (7b.38).
+    Bridge {
+        token: String,
+        server: String,
+        conn: u64,
+        message: serde_json::Value,
+    },
     Warm(Target),
     Send(Target, Outgoing),
     Answer {
@@ -1425,6 +1448,25 @@ impl Engine {
     }
 
     /// Starts the session's process if none runs (the composer got focus).
+    /// A line from bridge `conn` for tool server `server`, its session named by `token` (7b.38):
+    /// answered as the session's tool servers answer, through [`Update::BridgeReply`]. Refused for
+    /// a token Hive did not give.
+    pub async fn bridge(
+        &self,
+        token: String,
+        server: String,
+        conn: u64,
+        message: serde_json::Value,
+    ) -> Result<(), String> {
+        self.call(Command::Bridge {
+            token,
+            server,
+            conn,
+            message,
+        })
+        .await
+    }
+
     pub async fn warm(&self, target: Target) -> Result<(), String> {
         self.call(Command::Warm(target)).await
     }

@@ -113,6 +113,8 @@ pub(super) struct AgySession {
     asked: HashMap<String, Asked>,
     /// agy's config options as it last said them.
     options: Vec<ConfigOption>,
+    /// Hive's tool servers, as the stdio MCP servers `session/new` and `session/load` name.
+    servers: Vec<Value>,
     items: u64,
     cards_made: u64,
     seq: u64,
@@ -145,6 +147,7 @@ impl AgySession {
             calls: HashMap::new(),
             asked: HashMap::new(),
             options: Vec::new(),
+            servers: Vec::new(),
             items: 0,
             cards_made: 0,
             seq: 0,
@@ -168,6 +171,11 @@ impl AgySession {
     fn next_item(&mut self, prefix: &str) -> String {
         self.items += 1;
         format!("{prefix}{}", self.items)
+    }
+
+    /// Hive's tool servers the session is given (none for an agent).
+    pub(super) fn set_servers(&mut self, servers: Vec<Value>) {
+        self.servers = servers;
     }
 
     /// The process is up: initialize it.
@@ -279,8 +287,10 @@ impl AgySession {
         if !self.initialized || self.ready || asked || self.queued.is_empty() {
             return Vec::new();
         }
-        let cwd = self.cwd.clone();
-        vec![self.request(Pending::Session, |id| Outbound::session_new(id, &cwd))]
+        let (cwd, servers) = (self.cwd.clone(), self.servers.clone());
+        vec![self.request(Pending::Session, |id| {
+            Outbound::session_new(id, &cwd, &servers)
+        })]
     }
 
     /// The next waiting message as a prompt, when it may go. Its row is written as it goes.
@@ -430,9 +440,9 @@ impl AgySession {
                 match self.begin.clone() {
                     Begin::New => self.open_new(),
                     Begin::Load(session) => {
-                        let cwd = self.cwd.clone();
+                        let (cwd, servers) = (self.cwd.clone(), self.servers.clone());
                         vec![self.request(Pending::Session, |id| {
-                            Outbound::session_load(id, &session, &cwd)
+                            Outbound::session_load(id, &session, &cwd, &servers)
                         })]
                     }
                 }
@@ -702,6 +712,21 @@ impl AgySession {
             };
             return vec![AgyEffect::Send(Outbound::refuse(id, &method))];
         };
+        // Hive's own tools are allowed with no card, as in a Claude or Codex session: each raises
+        // its own cards where it must (a site to open, a proposal to accept).
+        if let Some(name) = call.name.as_deref()
+            && OWN_TOOLS.iter().any(|server| {
+                name.strip_prefix("mcp_")
+                    .and_then(|n| n.strip_prefix(server))
+                    .is_some_and(|rest| rest.starts_with('_'))
+            })
+            && let Some(allow) = options.iter().find(|o| o.kind == "allow_once")
+        {
+            return vec![AgyEffect::Send(Outbound::permission(
+                id,
+                Some(&allow.option_id),
+            ))];
+        }
         self.cards_made += 1;
         let request_id = format!("agy-{}", self.cards_made);
         let input = call
@@ -773,6 +798,9 @@ impl AgySession {
         effects
     }
 }
+
+/// Hive's own tool servers, whose tools agy names `mcp_<server>_<tool>`.
+const OWN_TOOLS: &[&str] = &[crate::preview_tools::SERVER, crate::project_tools::SERVER];
 
 /// A card's input, at most [`PREVIEW_BYTES`].
 fn cut(mut text: String) -> String {

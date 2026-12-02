@@ -267,7 +267,8 @@ impl Rig {
                 | Update::CodexUsage(_)
                 | Update::CodexModels(_)
                 | Update::AgentFolder { .. }
-                | Update::AgySession { .. } => {}
+                | Update::AgySession { .. }
+                | Update::BridgeReply { .. } => {}
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();

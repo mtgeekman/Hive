@@ -238,7 +238,18 @@ pub fn start(app: &AppHandle, early: Option<EarlyScan>) -> Result<(), String> {
     let (signals, received) = mpsc::unbounded_channel();
     // The Antigravity sessions' logs (7b.38): the engine writes them, the state opens their rows.
     let agy_logs = hive_core::agy::Logs::default();
-    let (engine, updates) = crate::engine::start(agy_logs.clone());
+    // How an Antigravity session reaches Hive's tools (7b.38): this program in bridge mode, over a
+    // pipe named after Hive's data folder.
+    let bridge = crate::links::data_folder()
+        .zip(std::env::current_exe().ok())
+        .map(|(data, program)| hive_core::engine::Bridge {
+            program: program.to_string_lossy().into_owned(),
+            pipe: hive_platform::bridge_pipe_name(&data),
+        });
+    let (engine, updates) = crate::engine::start(agy_logs.clone(), bridge.clone());
+    if let Some(bridge) = &bridge {
+        crate::bridge::serve(engine.clone(), &bridge.pipe);
+    }
     let hive = Arc::new(Hive {
         state: Ready::new(),
         login_told: Ready::new(),

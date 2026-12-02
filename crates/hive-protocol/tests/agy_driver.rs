@@ -90,7 +90,7 @@ async fn a_permission_is_answered_and_the_turn_ends() {
     let mut seen = Vec::new();
     run.send(Outbound::initialize(1, "test"));
     run.answer_to(1, &mut seen).await;
-    run.send(Outbound::session_new(2, "E:/sandbox"));
+    run.send(Outbound::session_new(2, "E:/sandbox", &[]));
     let Message::Response {
         result: Some(new), ..
     } = run.answer_to(2, &mut seen).await
@@ -151,7 +151,7 @@ async fn a_cancel_ends_the_turn_cancelled() {
     let mut seen = Vec::new();
     run.send(Outbound::initialize(1, "test"));
     run.answer_to(1, &mut seen).await;
-    run.send(Outbound::session_new(2, "E:/sandbox"));
+    run.send(Outbound::session_new(2, "E:/sandbox", &[]));
     let Message::Response {
         result: Some(new), ..
     } = run.answer_to(2, &mut seen).await

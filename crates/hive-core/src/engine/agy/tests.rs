@@ -305,3 +305,40 @@ fn a_load_into_a_log_that_holds_the_conversation_writes_no_copy() {
     }
     assert_eq!(log.len(), before, "the replay wrote nothing");
 }
+
+/// 7b.38: the session's tool servers are named in session/new, and a permission agy asks for one
+/// of Hive's own tools is allowed with no card, as in a Claude or Codex session; another tool's
+/// still makes one.
+#[test]
+fn hives_own_tools_are_named_and_allowed_with_no_card() {
+    let mut agy = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
+    let server = hive_protocol::acp::bridge_server("hive-preview", "hive-app.exe", "pipe", "tok");
+    agy.set_servers(vec![server.clone()]);
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let _ = agy.on_message(
+        &mut live,
+        parse(r#"{"jsonrpc":"2.0","id":1,"result":{}}"#),
+        now,
+    );
+    let lines = sent(&agy.prompt(&mut live, "u1", vec![PromptBlock::Text("x".into())], now));
+    assert_eq!(lines[0]["method"], "session/new");
+    assert_eq!(lines[0]["params"]["mcpServers"][0], server);
+    let ask = |name: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":"9","method":"session/request_permission","params":{{"sessionId":"s","toolCall":{{"toolCallId":"c","name":"{name}","status":"pending"}},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}},{{"optionId":"deny","name":"Deny","kind":"reject_once"}}]}}}}"#
+        )
+    };
+    let answered =
+        sent(&agy.on_message(&mut live, parse(&ask("mcp_hive-preview_screenshot")), now));
+    assert_eq!(answered[0]["result"]["outcome"]["optionId"], "allow");
+    assert!(live.state.cards.is_empty());
+    let _ = agy.on_message(&mut live, parse(&ask("mcp_hive-previewer_x")), now);
+    let _ = agy.on_message(&mut live, parse(&ask("run_command")), now);
+    assert_eq!(
+        live.state.cards.len(),
+        2,
+        "another server's tool and agy's own each ask"
+    );
+}

@@ -4,6 +4,7 @@
 use tauri::{Emitter, Manager};
 
 mod bench;
+mod bridge;
 mod commands;
 mod engine;
 mod hive;
@@ -19,13 +20,18 @@ mod preview_nav;
 mod ready;
 mod terminal;
 
-fn main() {
+fn main() -> std::process::ExitCode {
+    // Bridge mode (7b.38): an Antigravity session's stdio MCP server, relaying to the Hive
+    // running; no window, and no claim on the data folder.
+    if let Some(code) = bridge::run_if_asked() {
+        return code;
+    }
     bench::mark_start();
     // One Hive per data folder (item 244): a start on a folder a Hive already runs on hands it
     // its link, or asks it to come forward, and ends here.
     let link = hive_core::links::link_argument(std::env::args());
     let later = match links::claim(link.as_deref()) {
-        links::Claim::HandedOver => return,
+        links::Claim::HandedOver => return std::process::ExitCode::SUCCESS,
         links::Claim::Run(later) => later,
     };
     // The scan begins now, beside WebView2's start, not after it (7b.43).
@@ -265,6 +271,7 @@ fn main() {
         })
         .run(context)
         .expect("Tauri failed to start Hive");
+    std::process::ExitCode::SUCCESS
 }
 
 #[cfg(test)]
