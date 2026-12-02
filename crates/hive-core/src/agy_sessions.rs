@@ -12,11 +12,24 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::layout::write_whole;
+use crate::layout::{write_whole, write_whole_bytes};
 use crate::versioned::{self, Words};
 
 const FILE: &str = "antigravity.json";
 const VERSION: u32 = 1;
+/// The folder beside the list holding Hive's copy of each session's rows, `<id>.jsonl`.
+const LOGS: &str = "antigravity";
+
+/// The file Hive's copy of session `id` is kept in: none for an id that is not a plain name
+/// (agy names its sessions by UUID), so no id reaches outside the folder.
+fn log_name(id: &str) -> Option<String> {
+    let plain = !id.is_empty()
+        && id.len() <= 128
+        && id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    plain.then(|| format!("{id}.jsonl"))
+}
 
 /// One Antigravity session Hive started.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,6 +151,28 @@ impl AgySessions {
         saved.map_err(|e| format!("Antigravity's model list was not saved: {e}"))?;
         self.file = file;
         Ok(())
+    }
+
+    /// Hive's copy of session `id`'s rows, if it keeps one.
+    pub fn read_log(&self, id: &str) -> Option<Vec<u8>> {
+        let name = log_name(id)?;
+        std::fs::read(self.dir.join(LOGS).join(name)).ok()
+    }
+
+    /// Keeps `bytes`, session `id`'s rows, as Hive's copy, which a past session opens to (the
+    /// user's choice of 2026-12-02); never for an id that is not a plain name, nor while a newer
+    /// Hive's list is kept here.
+    pub fn save_log(&self, id: &str, bytes: &[u8]) -> Result<(), String> {
+        let Some(name) = log_name(id) else {
+            return Err(format!(
+                "Antigravity named a session {id:?}, which Hive keeps no copy under"
+            ));
+        };
+        if let Some(why) = &self.read_only {
+            return Err(format!("Antigravity's rows were not saved: {why}"));
+        }
+        write_whole_bytes(&self.dir.join(LOGS), &name, bytes)
+            .map_err(|e| format!("Antigravity's rows were not saved: {e}"))
     }
 
     /// Every session listed, in no order.

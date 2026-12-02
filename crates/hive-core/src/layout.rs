@@ -644,6 +644,14 @@ fn group_name(name: &str) -> Result<String, String> {
 /// crash mid-write leaves the old file whole. Refuses a `dir` inside the Claude data directory
 /// (pillar 1). Hive's own files (the layout, the settings) are written only through here.
 pub(crate) fn write_whole(dir: &Path, name: &str, value: &impl Serialize) -> io::Result<()> {
+    let mut text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
+    text.push('\n');
+    write_whole_bytes(dir, name, text.as_bytes())
+}
+
+/// [`write_whole`] for a file that is not one JSON value: an Antigravity session's rows, one JSON
+/// line each (7b.38).
+pub(crate) fn write_whole_bytes(dir: &Path, name: &str, bytes: &[u8]) -> io::Result<()> {
     if let Some(root) = ClaudeRoot::for_current_user()
         && inside(dir, root.dir())
     {
@@ -655,12 +663,10 @@ pub(crate) fn write_whole(dir: &Path, name: &str, value: &impl Serialize) -> io:
     }
     fs::create_dir_all(dir)?;
     let temp = dir.join(format!("{name}.tmp"));
-    let mut text = serde_json::to_string_pretty(value).map_err(io::Error::other)?;
-    text.push('\n');
     // On the disk before it takes the old file's place (7b.43): a rename can outlive a power
     // loss that the text behind it did not, leaving the file there and empty.
     let mut file = fs::File::create(&temp)?;
-    io::Write::write_all(&mut file, text.as_bytes())?;
+    io::Write::write_all(&mut file, bytes)?;
     file.sync_all()?;
     drop(file);
     fs::rename(&temp, dir.join(name))

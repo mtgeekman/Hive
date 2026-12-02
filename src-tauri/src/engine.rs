@@ -261,6 +261,18 @@ pub async fn forward(
                 });
             }
             Update::BridgeReply { conn, message } => crate::bridge::reply(conn, message),
+            Update::AgyLog { session } => {
+                // Saved off the forward, so the session opens to its rows after a restart.
+                let hive = hive.clone();
+                tauri::async_runtime::spawn(async move {
+                    let saved = hive
+                        .with_state(move |state| state.save_agy_log(&session))
+                        .await;
+                    if let Ok(Err(e)) | Err(e) = saved {
+                        eprintln!("hive: {e}");
+                    }
+                });
+            }
             Update::AgyChoices(choices) => {
                 let _ = app.emit(AGY_CHOICES_EVENT, &choices);
                 // Kept off the forward, for the pickers across restarts (7b.38).

@@ -259,3 +259,84 @@ fn an_antigravity_drafts_empty_log_is_no_session_yet() {
     });
     assert!(state.opening("draft-1").is_ok(), "a log with a row opens");
 }
+
+/// The user's choice of 2026-12-02 (option A): Hive keeps its own copy of an Antigravity
+/// session's rows, so after a restart the session opens to them, with no process started and no
+/// Load conversation needed.
+#[test]
+fn a_past_antigravity_session_opens_to_hives_copy_of_its_rows() {
+    use hive_core::agy::{Entry, Log, Logs};
+    use hive_core::render::ItemBody;
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    let open = |logs: Logs| {
+        State::open(
+            ClaudeRoot::at(tmp.path().join("claude")),
+            &tmp.path().join("Hive"),
+        )
+        .with_agy_logs(logs)
+    };
+    let logs = Logs::default();
+    let mut state = open(logs.clone());
+    state.record_agy("agy-1", &cwd, None, 10).unwrap();
+    let log = Log::new();
+    log.push(&Entry::Prompt {
+        id: "u1".into(),
+        text: "hello".into(),
+        images: 0,
+    });
+    log.push(&Entry::Reply {
+        id: "r1".into(),
+        text: "Hello! How can I help?".into(),
+    });
+    logs.insert("agy-1", log);
+    state.save_agy_log("agy-1").unwrap();
+    // A restart: no log in memory.
+    let state = open(Logs::default());
+    let (page, _) = state.open_session("agy-1").unwrap();
+    let kinds: Vec<&str> = page
+        .items
+        .iter()
+        .map(|i| match &i.body {
+            ItemBody::Prompt(_) => "prompt",
+            ItemBody::Reply(_) => "reply",
+            ItemBody::Notice(_) => "notice",
+            _ => "other",
+        })
+        .collect();
+    assert_eq!(kinds, ["prompt", "reply"]);
+    // One with no copy still opens to agy's notice.
+    let mut state = state;
+    state.record_agy("agy-2", &cwd, None, 20).unwrap();
+    let (page, _) = state.open_session("agy-2").unwrap();
+    assert!(matches!(&page.items[0].body, ItemBody::Notice(_)));
+}
+
+/// An id agy names is a file's name only when it is a plain one: none reaches outside the
+/// folder Hive keeps its copies in.
+#[test]
+fn no_copy_is_kept_under_an_id_that_is_not_a_plain_name() {
+    use hive_core::agy::{Entry, Log, Logs};
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let logs = Logs::default();
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(logs.clone());
+    let log = Log::new();
+    log.push(&Entry::Notice {
+        id: "n".into(),
+        text: "x".into(),
+    });
+    for id in ["../escape", "a/b", "c:d", ""] {
+        logs.insert(id, log.clone());
+        assert!(state.save_agy_log(id).is_err(), "{id:?}");
+    }
+    assert!(!tmp.path().join("escape.jsonl").exists());
+    assert!(!tmp.path().join("Hive/escape.jsonl").exists());
+}

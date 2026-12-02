@@ -1622,6 +1622,15 @@ impl State {
         Ok((after != before).then(|| self.stamp(after)))
     }
 
+    /// Keeps Hive's copy of Antigravity session `id`'s rows as they stand (the user's choice of
+    /// 2026-12-02): a past session opens to them, with no process started.
+    pub fn save_agy_log(&self, id: &str) -> Result<(), String> {
+        let Some(log) = self.agy_logs.get(id) else {
+            return Ok(());
+        };
+        self.agy_sessions.save_log(id, &log.from(0))
+    }
+
     /// Antigravity's model, thinking and mode lists as the newest session read them (7b.38).
     pub fn agy_choices(&self) -> crate::agy_sessions::AgyChoices {
         self.agy_sessions.choices()
@@ -2181,10 +2190,16 @@ impl State {
                 cache: self.cache.clone(),
             });
         };
-        // A past Antigravity session (7b.38) opens to a notice in a log of its own: agy keeps the
-        // conversation, and Load conversation replays it into this log. No process starts here.
+        // A past Antigravity session (7b.38) opens to Hive's copy of its rows (the user's choice of
+        // 2026-12-02), else to a notice in a log of its own: agy keeps the conversation, and Load
+        // conversation replays it into this log. No process starts here.
         let log = (session.engine == crate::index::Engine::Antigravity).then(|| {
             self.agy_logs.get(id).unwrap_or_else(|| {
+                if let Some(bytes) = self.agy_sessions.read_log(id) {
+                    let log = crate::agy::Log::from_bytes(bytes);
+                    self.agy_logs.insert(id, log.clone());
+                    return log;
+                }
                 let log = crate::agy::Log::new();
                 log.push(&crate::agy::Entry::Notice {
                     id: "load".into(),

@@ -907,6 +907,9 @@ pub struct CommandChoice {
 pub enum Update {
     /// A session's live state changed.
     State(Box<LiveState>),
+    /// An Antigravity session's rows have settled (7b.38): the shell has the window state keep
+    /// Hive's copy of them, which the session opens to after a restart.
+    AgyLog { session: String },
     /// Antigravity's model, thinking and mode lists as a session read them (7b.38): the shell
     /// keeps them for the pickers.
     AgyChoices(crate::agy_sessions::AgyChoices),

@@ -62,6 +62,7 @@ fn a03_runs_as_recorded() {
     )));
     let mut opened = None;
     let mut lists = None;
+    let mut settled = 0;
     for line in agent_lines("a03-permission-allow") {
         let effects = agy.on_message(&mut live, parse(&line), now);
         for e in &effects {
@@ -70,6 +71,9 @@ fn a03_runs_as_recorded() {
             }
             if let AgyEffect::Options(options) = e {
                 lists = Some(crate::agy_sessions::AgyChoices::read(options));
+            }
+            if matches!(e, AgyEffect::Settled) {
+                settled += 1;
             }
         }
         out.extend(sent(&effects));
@@ -103,6 +107,9 @@ fn a03_runs_as_recorded() {
     assert_eq!(out[5]["result"]["outcome"]["optionId"], "allow");
     assert!(opened.is_some(), "agy named the session");
     // The pickers' lists, as agy said them, go to the shell to keep (7b.38).
+    // The turn's end says the rows have settled, for Hive's copy of them (the user's choice of
+    // 2026-12-02); a new session's opening does not.
+    assert_eq!(settled, 1);
     let lists = lists.expect("agy's options were passed on");
     assert!(
         lists.models.iter().any(|m| m.value == "gemini-4-neon"),
@@ -221,14 +228,19 @@ fn a06_a_load_replays_as_rows() {
     let lines = agent_lines("a06-load");
     // The handshake, the load's replay and its answer.
     let mut fed = 0;
+    let mut settled = false;
     for line in &lines {
-        out.extend(sent(&agy.on_message(&mut live, parse(line), now)));
+        let effects = agy.on_message(&mut live, parse(line), now);
+        settled |= effects.iter().any(|e| matches!(e, AgyEffect::Settled));
+        out.extend(sent(&effects));
         fed += 1;
         if line.contains("\"id\":2") {
             break;
         }
     }
     assert_eq!(out[1]["method"], "session/load");
+    // The load's answer, its replay written, says the rows have settled (2026-12-02).
+    assert!(settled, "the load's rows were not said settled");
     let rows = entries(&log);
     assert!(matches!(&rows[0], Entry::Prompt { text, .. } if text.contains("heather")));
     assert!(matches!(&rows[1], Entry::Reply { .. }));

@@ -1206,6 +1206,11 @@ impl Owner {
                         let _ = self.updates.send(Update::AgyChoices(choices));
                     }
                 }
+                AgyEffect::Settled => {
+                    let _ = self.updates.send(Update::AgyLog {
+                        session: key.clone(),
+                    });
+                }
                 AgyEffect::Title(title) => {
                     let _ = self.updates.send(Update::AgySession {
                         session: key.clone(),

@@ -269,7 +269,8 @@ impl Rig {
                 | Update::AgentFolder { .. }
                 | Update::AgySession { .. }
                 | Update::BridgeReply { .. }
-                | Update::AgyChoices(_) => {}
+                | Update::AgyChoices(_)
+                | Update::AgyLog { .. } => {}
                 Update::Grew { session } => {
                     let window = self.window.clone();
                     let id = session.clone();

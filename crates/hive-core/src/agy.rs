@@ -64,6 +64,11 @@ impl Log {
         Self::default()
     }
 
+    /// A log holding `bytes`, lines as [`Log::push`] wrote them: Hive's copy of a past session.
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self(Arc::new(parking_lot::Mutex::new(bytes)))
+    }
+
     /// Appends `entry` as one line.
     pub fn push(&self, entry: &Entry) {
         let mut line = serde_json::to_vec(entry).unwrap_or_default();

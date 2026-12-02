@@ -59,6 +59,9 @@ pub(super) enum AgyEffect {
     Title(String),
     /// agy's config options as it now says them: the pickers' lists.
     Options(Vec<ConfigOption>),
+    /// The session's rows have settled (a turn ended, a load's replay finished): Hive keeps its
+    /// copy of them now.
+    Settled,
 }
 
 /// The config options a session asks for, sent once it is open.
@@ -475,7 +478,12 @@ impl AgySession {
                 self.session = Some(session.clone());
                 self.ready = true;
                 live.changed = true;
+                // A load answers once its replay is written: the rows are agy's whole session.
+                let loaded = matches!(self.begin, Begin::Load(_));
                 effects.push(AgyEffect::Session(session));
+                if loaded {
+                    effects.push(AgyEffect::Settled);
+                }
                 effects.extend(self.apply_settings());
                 effects.extend(self.flush(live));
                 effects
@@ -504,6 +512,7 @@ impl AgySession {
                 live.keep_sent_until_landed(&uuid, now);
                 live.changed = true;
                 effects.push(AgyEffect::Grew);
+                effects.push(AgyEffect::Settled);
                 effects.extend(self.flush(live));
                 effects
             }
