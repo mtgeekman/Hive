@@ -279,8 +279,9 @@ pub async fn forward(
                 cwd,
                 title,
             } => {
-                // Recorded off the forward, so the project lists it across restarts (7b.38).
-                let hive = hive.clone();
+                // Recorded off the forward, so the project lists it across restarts (7b.38); the
+                // Hive view follows, the UI finding the session's folder there once its draft goes.
+                let (app, hive) = (app.clone(), hive.clone());
                 tauri::async_runtime::spawn(async move {
                     let at = std::time::SystemTime::now()
                         .duration_since(std::time::UNIX_EPOCH)
@@ -290,8 +291,12 @@ pub async fn forward(
                             state.record_agy(&session, &cwd, title.as_deref(), at)
                         })
                         .await;
-                    if let Ok(Err(e)) | Err(e) = saved {
-                        eprintln!("hive: {e}");
+                    match saved {
+                        Ok(Ok(Some(overview))) => {
+                            let _ = app.emit(OVERVIEW_EVENT, overview);
+                        }
+                        Ok(Ok(None)) => {}
+                        Ok(Err(e)) | Err(e) => eprintln!("hive: {e}"),
                     }
                 });
             }

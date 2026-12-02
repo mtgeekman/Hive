@@ -1603,7 +1603,8 @@ impl State {
         cwd: &str,
         title: Option<&str>,
         at: u64,
-    ) -> Result<(), String> {
+    ) -> Result<Option<Overview>, String> {
+        let before = self.model();
         self.agy_sessions.record(id, cwd, title, at)?;
         let session = self
             .agy_sessions
@@ -1615,7 +1616,10 @@ impl State {
         // A new folder's project is placed as a rescan places one.
         self.keep_touched();
         self.settle();
-        Ok(())
+        // Handed back for the shell to send: the UI finds the session's folder in the overview
+        // once it lets go of its draft (the user's report, 2026-12-01).
+        let after = self.model();
+        Ok((after != before).then(|| self.stamp(after)))
     }
 
     /// Antigravity's model, thinking and mode lists as the newest session read them (7b.38).

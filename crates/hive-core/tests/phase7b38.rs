@@ -195,3 +195,36 @@ fn an_antigravity_session_is_listed_across_restarts_and_opens_to_a_notice() {
         matches!(&page.items[0].body, ItemBody::Notice(n) if n.text.contains("Load conversation"))
     );
 }
+
+/// The user's report, 2026-12-01: a new Antigravity session's second message said "Hive does not
+/// know this project's folder". The UI lets go of a draft once its session has rows, and finds the
+/// session's folder in the overview from then on; recording the session must therefore hand back
+/// the overview that lists it, for the shell to send, and nothing when a record changes nothing
+/// shown.
+#[test]
+fn recording_an_antigravity_session_hands_back_the_overview_listing_it() {
+    use hive_core::agy::Logs;
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(Logs::default());
+    let overview = state
+        .record_agy("agy-1", &cwd, None, 10)
+        .unwrap()
+        .expect("the overview changed");
+    let tile = overview
+        .tiles
+        .iter()
+        .find(|t| t.sessions.iter().any(|s| s.id == "agy-1"))
+        .expect("the session is listed");
+    assert_eq!(tile.path.as_deref(), Some(cwd.as_str()));
+    assert!(
+        state.record_agy("agy-1", &cwd, None, 10).unwrap().is_none(),
+        "the same record again changes nothing shown"
+    );
+}
