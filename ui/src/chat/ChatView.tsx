@@ -87,7 +87,7 @@ export function draftSummary(id: string, draft: Draft, now: number): SessionSumm
     modifiedMs: now,
     live: "notLive",
     // A Codex draft's menu offers what a Codex session's does (7b.28 re-review D).
-    ...(draft.engine === "codex" ? { engine: "codex" as const } : {}),
+    ...(draft.engine ? { engine: draft.engine } : {}),
   };
 }
 

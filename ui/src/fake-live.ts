@@ -10,6 +10,7 @@ import type {
   ContextBreakdown,
   PermissionCard,
   PlanUsage,
+  AgyChoices,
   CodexModels,
   CodexUsage,
   Question,
@@ -58,6 +59,7 @@ export type FakeLive = {
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
   onCodexUsage(handler: (usage: CodexUsage) => void): Promise<Unsubscribe>;
   onCodexModels(handler: (models: CodexModels) => void): Promise<Unsubscribe>;
+  onAgyChoices(handler: (choices: AgyChoices) => void): Promise<Unsubscribe>;
   onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
   readContext(session: string): Promise<void>;
   setRemoteControl(session: string, enabled: boolean, name: string | null): Promise<void>;
@@ -100,6 +102,8 @@ export type FakeLive = {
   /** Delivers Codex's limits as the shell's event would (7b.30). */
   emitCodexUsage(usage: CodexUsage): void;
   emitCodexModels(models: CodexModels): void;
+  /** Delivers Antigravity's lists as the shell's event would (7b.38). */
+  emitAgyChoices(choices: AgyChoices): void;
   /** Delivers a context breakdown as the shell's event would. */
   emitContext(breakdown: ContextBreakdown): void;
 };
@@ -176,6 +180,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   const usageHandlers = new Set<(usage: PlanUsage) => void>();
   const codexUsageHandlers = new Set<(usage: CodexUsage) => void>();
   const codexModelsHandlers = new Set<(models: CodexModels) => void>();
+  const agyChoicesHandlers = new Set<(choices: AgyChoices) => void>();
   const contextHandlers = new Set<(breakdown: ContextBreakdown) => void>();
   let revision = 0;
   let serial = 0;
@@ -467,6 +472,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     onPlanUsage: (handler) => listener(usageHandlers, handler),
     onCodexUsage: (handler) => listener(codexUsageHandlers, handler),
     onCodexModels: (handler) => listener(codexModelsHandlers, handler),
+    onAgyChoices: (handler) => listener(agyChoicesHandlers, handler),
     onContext: (handler) => listener(contextHandlers, handler),
 
     // As the engine does: a session with no process is refused, and none is started for it.
@@ -531,6 +537,9 @@ export function createFakeLive(options: LiveOptions): FakeLive {
 
     emitCodexModels(models) {
       for (const handler of codexModelsHandlers) handler(models);
+    },
+    emitAgyChoices(choices) {
+      for (const handler of agyChoicesHandlers) handler(choices);
     },
     emitCodexUsage(usage) {
       for (const handler of codexUsageHandlers) handler(usage);

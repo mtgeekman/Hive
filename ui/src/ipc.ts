@@ -5,6 +5,7 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  AgyChoices,
   CodexModels,
   ModelChoice,
   GitAct,
@@ -206,6 +207,13 @@ export interface Ipc {
   claudeModels(): Promise<ModelChoice[]>;
   /** Whether the `codex` Hive runs is on this machine (7b.30), found as a start would find it. */
   codexInstalled(): Promise<boolean>;
+  /** Whether the `agy` Hive runs is on this machine (7b.38), found as a start would find it. */
+  agyInstalled(): Promise<boolean>;
+  /**
+   * Antigravity's model, thinking and mode lists as the newest session read them (7b.38), kept in
+   * Hive's own file; empty until a session has opened.
+   */
+  agyChoices(): Promise<AgyChoices>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
@@ -462,6 +470,8 @@ export interface Ipc {
   onCodexUsage(handler: (usage: CodexUsage) => void): Promise<Unsubscribe>;
   /** A Codex session's process listed Codex's models (7b.31): the picker's Codex list from now on. */
   onCodexModels(handler: (models: CodexModels) => void): Promise<Unsubscribe>;
+  /** An Antigravity session read agy's lists (7b.38): the pickers' from now on. */
+  onAgyChoices(handler: (choices: AgyChoices) => void): Promise<Unsubscribe>;
   /** A session's process said what fills its context, as `readContext` asked. */
   onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
 }
@@ -540,6 +550,8 @@ export const tauriIpc: Ipc = {
   codexModels: () => invoke("codex_models"),
   claudeModels: () => invoke("claude_models"),
   codexInstalled: () => invoke("codex_installed"),
+  agyInstalled: () => invoke("agy_installed"),
+  agyChoices: () => invoke("agy_choices"),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),
@@ -670,6 +682,7 @@ export const tauriIpc: Ipc = {
   onPlanUsage: (handler) => subscribe("plan-usage", handler),
   onCodexUsage: (handler) => subscribe("codex-usage", handler),
   onCodexModels: (handler) => subscribe("codex-models", handler),
+  onAgyChoices: (handler) => subscribe("agy-choices", handler),
   onContext: (handler) => subscribe("context-usage", handler),
   onText: (handler) => subscribe("live-text", handler),
   onGrew: (handler) => subscribe("session-grew", handler),

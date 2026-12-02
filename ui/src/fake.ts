@@ -9,6 +9,7 @@ import { MODES } from "./chat/live";
 import type {
   CallRecord,
   ElicitReply,
+  AgyChoices,
   CodexModels,
   ModelChoice,
   GitCommit,
@@ -118,6 +119,10 @@ export type Fake = Ipc & {
   claudeCatalog: ModelChoice[] | { failed: string };
   /** What `codexInstalled` answers (7b.30). */
   codexOnMachine: boolean;
+  /** What `agyInstalled` answers (7b.38). */
+  agyOnMachine: boolean;
+  /** What `agyChoices` answers (7b.38): none, as before any Antigravity session has opened. */
+  agyLists: AgyChoices;
   /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
   links: Followed[];
   follow(text: string): void;
@@ -865,6 +870,16 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push("codexInstalled");
       return fake.codexOnMachine;
     },
+    agyOnMachine: true,
+    agyLists: { models: [], thought: [], modes: [] },
+    async agyInstalled() {
+      fake.calls.push("agyInstalled");
+      return fake.agyOnMachine;
+    },
+    async agyChoices() {
+      fake.calls.push("agyChoices");
+      return structuredClone(fake.agyLists);
+    },
     async claudeModels() {
       fake.calls.push("claudeModels");
       const answer = fake.claudeCatalog;
@@ -901,6 +916,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     onPlanUsage: live.onPlanUsage,
     onCodexUsage: live.onCodexUsage,
     onCodexModels: live.onCodexModels,
+    onAgyChoices: live.onAgyChoices,
     onContext: live.onContext,
     readContext: live.readContext,
     setRemoteControl: live.setRemoteControl,

@@ -21,8 +21,9 @@ export function olderThan(sessions: SessionSummary[], days: number, now: number)
 export function CleanupDialog({ project, sessions }: { project: string; sessions: SessionSummary[] }) {
   const asked = useHive((s) => (s.cleanup?.project === project ? s.cleanup : null));
   if (!asked) return null;
-  // A Codex session's rollout is Codex's file, which Hive never moves (pillar 1; 7b.28 review).
-  return <Dialog project={project} sessions={sessions.filter((s) => s.engine !== "codex")} only={asked.session} />;
+  // A Codex session's rollout is Codex's file, which Hive never moves (pillar 1; 7b.28 review),
+  // and an Antigravity conversation is agy's (7b.38).
+  return <Dialog project={project} sessions={sessions.filter((s) => (s.engine ?? "claude") === "claude")} only={asked.session} />;
 }
 
 function Dialog({ project, sessions, only }: { project: string; sessions: SessionSummary[]; only: string | null }) {

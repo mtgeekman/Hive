@@ -132,9 +132,12 @@ export function history(items: Item[], live: LiveState | undefined): string[] {
 /**
  * A session started in Hive and not yet written: a new session or a fork. `engine`: Codex's
  * (7b.29: a new session on a Codex model picked, whose first message starts its thread; then the
- * thread Codex named, until its rollout is read).
+ * thread Codex named, until its rollout is read), or Antigravity's (7b.38, likewise).
  */
-export type Draft = { project: string; cwd: string; start: Start; engine?: "codex" };
+export type Draft = { project: string; cwd: string; start: Start; engine?: OtherEngine };
+
+/** An engine other than Claude's: Codex (7b.28) or Antigravity (7b.38). */
+export type OtherEngine = "codex" | "antigravity";
 
 /**
  * The composer's model, effort and mode for a session, applied at its next start when it is
@@ -177,6 +180,19 @@ export function codexChoice(id: string): string {
 /** The Codex model a model picker's value names, if it names one. */
 export function codexOf(value: string): string | null {
   return value.startsWith("codex:") ? value.slice("codex:".length) : null;
+}
+
+/**
+ * The model picker's value for Antigravity model `id` (7b.38); `""` is Antigravity's default
+ * model, the one entry the picker has before any Antigravity session has opened.
+ */
+export function agyChoice(id: string): string {
+  return `agy:${id}`;
+}
+
+/** The Antigravity model a model picker's value names, if it names one; `""` for its default. */
+export function agyOf(value: string): string | null {
+  return value.startsWith("agy:") ? value.slice("agy:".length) : null;
 }
 
 /**
@@ -240,11 +256,14 @@ export function targetFor(
   choices: Choices | undefined,
   resumeUnknown = false,
   recorded: string | null = null,
-  engine: "codex" | null = null,
+  engine: OtherEngine | null = null,
   recordedModel: string | null = null,
 ): Target {
   const start = draft?.start ?? { kind: "resume" as const };
-  const codex = (draft?.engine ?? engine) === "codex";
+  const which = draft?.engine ?? engine;
+  const codex = which === "codex";
+  // Antigravity's conversation is its own, unread by Hive (7b.38): nothing recorded is passed.
+  const agy = which === "antigravity";
   return {
     session,
     cwd: draft?.cwd ?? cwd,
@@ -257,12 +276,12 @@ export function targetFor(
     effort: choices?.effort ?? null,
     // Unpicked, a resume starts in the mode its transcript last recorded (item 210); a Codex
     // session's mode is a preset (7b.29).
-    mode: choices?.mode ?? (start.kind === "resume" ? (codex ? recordedPreset(recorded) : recordedMode(recorded)) : null),
+    mode: choices?.mode ?? (start.kind === "resume" && !agy ? (codex ? recordedPreset(recorded) : recordedMode(recorded)) : null),
     resumeUnknown,
     // Only a new session picks a server; one already on a server is placed on it by core (item 260).
     local: start.kind === "new" ? (choices?.local ?? null) : null,
-    // A Codex session's process is codex app-server (7b.28).
-    ...(codex ? { engine: "codex" as const } : {}),
+    // A Codex session's process is codex app-server (7b.28), an Antigravity one's agy acp (7b.38).
+    ...(which ? { engine: which } : {}),
   };
 }
 

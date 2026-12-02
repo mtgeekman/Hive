@@ -24,6 +24,7 @@ import { useNow } from "../clock";
 import {
   IMAGE_MAX_BYTES as IMAGE_MAX,
   IMAGE_TYPES,
+  type AgyChoices,
   type CommandChoice,
   type LocalServer,
   type ModelChoice,
@@ -41,6 +42,7 @@ import { onWay } from "./live";
 import { holders, isChatSession } from "../chats";
 import { tokens } from "./format";
 import {
+  agyChoice,
   canSend,
   CODEX_DEFAULT_MODE,
   CODEX_MODES,
@@ -97,6 +99,10 @@ renameHooks.add((from, to) => {
 
 /** No Codex models known: none read yet, or Codex could not list them. */
 const NO_CODEX: ModelChoice[] = [];
+/** Antigravity's lists before any session has opened (7b.38). */
+const NO_AGY: AgyChoices = { models: [], thought: [], modes: [] };
+/** Antigravity's mode before its list is known: agy's own default (a01, 1.5.21). */
+const AGY_DEFAULT_MODES = [{ value: "default", label: "Default" }];
 const NO_MODELS: ModelChoice[] = [];
 
 /** Puts `text` in a session's box before it shows, unsent: Start in project from a chat (7b.40). */
@@ -194,6 +200,20 @@ export function Composer({ session }: { session: string }) {
   const codex = useHive(
     (s) => s.drafts[session]?.engine === "codex" || holders(s.overview).some((t) => t.sessions.some((x) => x.id === session && x.engine === "codex")),
   );
+  // An Antigravity session (7b.38): its pickers list agy's models, thinking levels and modes.
+  const agy = useHive(
+    (s) =>
+      s.drafts[session]?.engine === "antigravity" ||
+      holders(s.overview).some((t) => t.sessions.some((x) => x.id === session && x.engine === "antigravity")),
+  );
+  const agyInstalled = useHive((s) => s.agyInstalled === true);
+  const agyLists = useHive((s) => s.agyChoices) ?? NO_AGY;
+  const loadConversation = useHive((s) => s.loadConversation);
+  // A past Antigravity session shows agy's notice only until its conversation is loaded (7b.38).
+  const unloaded = useHive((s) => {
+    const shown = s.sessions[session];
+    return shown !== undefined && !shown.loading && shown.items.every((i) => i.body.kind === "notice");
+  });
   const where = useHive((s) => s.whereabouts[session]);
   const facts = useHive((s) => s.facts[session]);
   const choices = useHive((s) => s.choices[session]);
@@ -558,7 +578,9 @@ export function Composer({ session }: { session: string }) {
   // default.
   const codexModel =
     choices?.model ?? live?.model ?? facts?.model ?? listed?.defaultModel ?? null;
-  const model = codex ? (codexModel ? codexChoice(codexModel) : "") : server ? localChoice(server.id) : (choices?.model ?? "");
+  // An Antigravity session's model: the one chosen, else the one it runs on, else agy's default.
+  const agyModel = choices?.model ?? live?.model ?? "";
+  const model = agy ? agyChoice(agyModel) : codex ? (codexModel ? codexChoice(codexModel) : "") : server ? localChoice(server.id) : (choices?.model ?? "");
   // Auto mode's safety check does not run on a local server (the user's report, 2026-11-11), so a
   // session on one is not offered it; core never starts one in it either.
   // Codex's sandbox not set up, its Default runs read-only (seen 2026-11-12 on 0.167.2): the
@@ -567,7 +589,8 @@ export function Composer({ session }: { session: string }) {
   const presets = sandboxOff
     ? CODEX_MODES.map((m) => (m.value === CODEX_DEFAULT_MODE ? { ...m, label: "Default (read-only here)" } : m))
     : CODEX_MODES;
-  const modes = codex ? presets : server ? MODES.filter((m) => m.value !== "auto") : MODES;
+  const agyModes = agyLists.modes.length > 0 ? agyLists.modes.map((m) => ({ value: m.value, label: m.name })) : AGY_DEFAULT_MODES;
+  const modes = agy ? agyModes : codex ? presets : server ? MODES.filter((m) => m.value !== "auto") : MODES;
   const claudeModels = models.map((m) => (
     <option key={m.value} value={m.value}>
       {m.label}
@@ -578,14 +601,30 @@ export function Composer({ session }: { session: string }) {
       {listed?.defaultModel === m.value ? `${m.label} (default)` : m.label}
     </option>
   ));
+  // Antigravity's group (7b.38, the user's choice of 2026-12-01): its default model, then the
+  // models the newest session read; a chat stays on Claude.
+  const agyOffered = agyInstalled && !chat;
+  const agyOptions = [
+    <option key="" value={agyChoice("")}>
+      Antigravity, default model
+    </option>,
+    ...agyLists.models.map((m) => (
+      <option key={m.value} value={agyChoice(m.value)}>
+        {m.name}
+      </option>
+    )),
+  ];
+  const agyKnown = agyModel === "" || agyLists.models.some((m) => m.value === agyModel);
   // Unpicked and asleep, the mode the transcript last recorded, which a resume starts in (item 210);
   // a Codex session's preset, likewise from its rollout (7b.29).
   // A process's mode counts only when it is this engine's: a draft that switched engine may show
   // the warm process of the one it left (7b.29 review finding 1).
   const livePreset = recordedPreset(live?.mode);
-  const asked = codex
-    ? (choices?.mode ?? livePreset ?? recordedPreset(facts?.mode) ?? CODEX_DEFAULT_MODE)
-    : (choices?.mode ?? (livePreset === null ? live?.mode : null) ?? recordedMode(facts?.mode) ?? "default");
+  const asked = agy
+    ? (choices?.mode ?? live?.mode ?? "default")
+    : codex
+      ? (choices?.mode ?? livePreset ?? recordedPreset(facts?.mode) ?? CODEX_DEFAULT_MODE)
+      : (choices?.mode ?? (livePreset === null ? live?.mode : null) ?? recordedMode(facts?.mode) ?? "default");
   // On a local server Auto is never what runs: core starts the session in the default mode.
   const mode = server && asked === "auto" ? "default" : asked;
   // A running process's level as Hive knows it: the one it started with or set, or one read back
@@ -597,17 +636,27 @@ export function Composer({ session }: { session: string }) {
   // never decides the levels, the switch having picked one.
   const ownLive = codex ? livePreset !== null : livePreset === null;
   const running = live?.process.kind === "live" && ownLive;
-  const levels = codex
-    ? effortLevels(codexModels, codexModel, live?.model ?? null)
-    : effortLevels(models, choices?.model ?? null, live?.model ?? null);
+  // An Antigravity session's levels are agy's thinking levels, the same for every model (7b.38).
+  const levels = agy
+    ? agyLists.thought.map((t) => t.value)
+    : codex
+      ? effortLevels(codexModels, codexModel, live?.model ?? null)
+      : effortLevels(models, choices?.model ?? null, live?.model ?? null);
   // A model that takes no level shows none, whatever was reported before it was chosen.
   const effort = levels.length === 0 ? "" : ((running ? live.effort : choices?.effort) ?? "");
   const efforts = effort && !levels.includes(effort) ? [effort, ...levels] : levels;
+  const levelLabel = (level: string) => {
+    if (!agy) return effortLabel(level);
+    return `${agyLists.thought.find((t) => t.value === level)?.name ?? level} thinking`;
+  };
+  // A mode agy runs in that its kept list lacks still shows.
+  const shownModes = agy && !modes.some((m) => m.value === mode) ? [{ value: mode, label: mode }, ...modes] : modes;
   const readout = [
     facts?.context != null ? tokens(facts.context) : null,
     // A local session shows tokens, no dollars (item 261), and so does a Codex one, which spend
     // leaves out until its pricing is decided (7b.28).
-    live && live.local == null && !codex ? dollars(live.spendUsd) : null,
+    // Nor an Antigravity one, whose plan Hive does not price (7b.38).
+    live && live.local == null && !codex && !agy ? dollars(live.spendUsd) : null,
   ]
     .filter((part): part is string => part !== null)
     .join(" · ");
@@ -635,6 +684,14 @@ export function Composer({ session }: { session: string }) {
           {refused}
           <button type="button" className="button" onClick={() => setRefused(null)}>
             Dismiss
+          </button>
+        </div>
+      )}
+      {agy && !draft && unloaded && live?.process.kind !== "live" && live?.process.kind !== "starting" && (
+        <div className="composer-notice">
+          Antigravity keeps this conversation.
+          <button type="button" className="button accent" disabled={!allowed} onClick={() => loadConversation(session)}>
+            Load conversation
           </button>
         </div>
       )}
@@ -779,7 +836,13 @@ export function Composer({ session }: { session: string }) {
                 onFocus={wantCodex}
                 onChange={(e) => (e.target.value === HANDOFF_CHOICE ? void askHandoff(session) : setModel(session, e.target.value))}
               >
-                {codex && !fresh ? (
+                {agy && !fresh ? (
+                  // An Antigravity session lists agy's models only: its engine is its own (7b.38).
+                  <>
+                    {!agyKnown && <option value={model}>{agyModel}</option>}
+                    {agyOptions}
+                  </>
+                ) : codex && !fresh ? (
                   // A Codex session lists Codex's models only: its engine is its own (7b.29).
                   <>
                     {model && !codexModels.some((m) => codexChoice(m.value) === model) && (
@@ -797,7 +860,8 @@ export function Composer({ session }: { session: string }) {
                     {/* A model typed with /model may be one the list does not name (7b.9, item 55). */}
                     {model && !server && !codex && !models.some((m) => m.value === model) && <option value={model}>{model}</option>}
                     {model && codex && !codexModels.some((m) => codexChoice(m.value) === model) && <option value={model}>{codexModel}</option>}
-                    {fresh && (servers.length > 0 || codexModels.length > 0) ? (
+                    {model && agy && !agyKnown && <option value={model}>{agyModel}</option>}
+                    {fresh && (servers.length > 0 || codexModels.length > 0 || agyOffered) ? (
                       <>
                         <optgroup label="Claude">{claudeModels}</optgroup>
                         {servers.length > 0 && (
@@ -810,6 +874,7 @@ export function Composer({ session }: { session: string }) {
                           </optgroup>
                         )}
                         {codexModels.length > 0 && <optgroup label="Codex">{codexOptions}</optgroup>}
+                        {agyOffered && <optgroup label="Antigravity">{agyOptions}</optgroup>}
                       </>
                     ) : (
                       claudeModels
@@ -818,10 +883,11 @@ export function Composer({ session }: { session: string }) {
                 )}
                 {/* A started session's model and server are its own; another is a new session (item 262).
                     A Codex session hands off too since 7b.31; its handoff is found by its text (Handoff.tsx). */}
-                {!fresh && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
+                {/* An Antigravity session's handoff comes with its agents (7b.39). */}
+                {!fresh && !agy && (live || facts) && <option value={HANDOFF_CHOICE}>Continue on another model...</option>}
               </select>
             </Tip>
-            <Tip text="How much effort the model puts in">
+            <Tip text={agy ? "How much the model thinks" : "How much effort the model puts in"}>
               <select
                 aria-label="Effort"
                 className="composer-select"
@@ -829,17 +895,19 @@ export function Composer({ session }: { session: string }) {
                 disabled={!allowed || efforts.length === 0}
                 onChange={(e) => setEffort(session, e.target.value)}
               >
-                <option value="">{efforts.length === 0 ? "No effort levels" : "Default effort"}</option>
+                <option value="">{efforts.length === 0 ? (agy ? "Default thinking" : "No effort levels") : agy ? "Default thinking" : "Default effort"}</option>
                 {efforts.map((level) => (
                   <option key={level} value={level}>
-                    {effortLabel(level)}
+                    {levelLabel(level)}
                   </option>
                 ))}
               </select>
             </Tip>
             <Tip
               text={
-                !codex
+                agy
+                  ? "What Antigravity may do without asking"
+                  : !codex
                   ? "What Claude may do without asking"
                   : sandboxOff
                     ? "What Codex may do without asking. Codex's Windows sandbox is not set up on this computer, so Default runs read-only"
@@ -856,7 +924,7 @@ export function Composer({ session }: { session: string }) {
                   else setMode(session, e.target.value);
                 }}
               >
-                {modes.map((m) => (
+                {shownModes.map((m) => (
                   <option key={m.value} value={m.value}>
                     {m.label}
                   </option>

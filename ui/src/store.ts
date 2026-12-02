@@ -12,9 +12,11 @@ import {
   applyChanges,
   applyDeltas,
   type Choices,
+  agyOf,
   CODEX_MODES,
   codexOf,
   type Draft,
+  type OtherEngine,
   HANDOFF_PROMPT,
   isHandoffPrompt,
   localOf,
@@ -31,6 +33,7 @@ import {
   type Cell,
   type Choice,
   type CliStatus,
+  type AgyChoices,
   type CodexModels,
   type ModelChoice,
   type ContextBreakdown,
@@ -469,6 +472,20 @@ export type HiveStore = {
   /** Whether Codex is on this machine (7b.30): its limits show in the top bar only then; `null`
    * until asked. */
   codexInstalled: boolean | null;
+  /** Whether Antigravity's `agy` is on this machine (7b.38): the picker offers it only then;
+   * `null` until asked. */
+  agyInstalled: boolean | null;
+  /**
+   * Antigravity's model, thinking and mode lists (7b.38, the user's choice of 2026-12-01): as the
+   * newest session read them, kept by core across runs; empty lists before any session opened,
+   * `null` until read.
+   */
+  agyChoices: AgyChoices | null;
+  /**
+   * Starts a past Antigravity session's agy, which replays its conversation (7b.38): the composer's
+   * Load conversation. Only this and a message sent start one; its composer's focus does not.
+   */
+  loadConversation(session: string): void;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
   contexts: Record<string, ContextBreakdown>;
   /** The Context breakdown's list open whole in a dialog (item 184). */
@@ -1422,11 +1439,29 @@ export const useHive = create<HiveStore>()((set, get) => {
     return tile?.key ?? get().drafts[session]?.project ?? null;
   }
 
-  /** Whose session it is: `codex` for a Codex session (7b.28), else Claude's (`null`). */
-  function engineOf(session: string): "codex" | null {
-    if (get().drafts[session]?.engine === "codex") return "codex";
+  /** Starts the session's process unless one runs, or the engine would refuse it. */
+  function start(session: string) {
+    const where = get().whereabouts[session];
+    // Never for a session live elsewhere, or with live status unknown (the engine would refuse).
+    if (where?.kind === "elsewhere" || where?.kind === "unknown") return;
+    const process = get().live[session]?.process.kind;
+    if (process === "live" || process === "starting") return;
+    const cwd = cwdOf(session);
+    if (cwd === null) return;
+    const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
+    engineCommand(() => ipc().warm(target));
+  }
+
+  /**
+   * Whose session it is: `codex` for a Codex session (7b.28), `antigravity` for an Antigravity one
+   * (7b.38), else Claude's (`null`).
+   */
+  function engineOf(session: string): OtherEngine | null {
+    const drafted = get().drafts[session]?.engine;
+    if (drafted) return drafted;
     const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
-    return tile?.sessions.find((s) => s.id === session)?.engine === "codex" ? "codex" : null;
+    const engine = tile?.sessions.find((s) => s.id === session)?.engine;
+    return engine === "codex" || engine === "antigravity" ? engine : null;
   }
 
   /** The folder a session runs in: its project's path. */
@@ -1768,6 +1803,8 @@ export const useHive = create<HiveStore>()((set, get) => {
   let codexReading = false;
   /** A Codex session's process listed the models this run (7b.31), which no read of the cache replaces. */
   let codexListed = false;
+  /** An Antigravity session's lists came (7b.38): a read of the kept ones answered later is older. */
+  let agyListed = false;
   /** Claude Code's model catalog was asked for this run (7b.31): once is enough. */
   let claudeReading = false;
 
@@ -2212,6 +2249,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     usageFresh: false,
     codexUsageFresh: false,
     codexInstalled: null,
+    agyInstalled: null,
+    agyChoices: null,
     contexts: {},
     contextList: null,
     openContextList(session, list) {
@@ -2361,6 +2400,12 @@ export const useHive = create<HiveStore>()((set, get) => {
           codexListed = true;
           set({ codexModels });
         }),
+        // An Antigravity session read agy's lists (7b.38): they replace the kept ones, and a read
+        // of those answered after does not take them back.
+        ipc().onAgyChoices((agyChoices) => {
+          agyListed = true;
+          set({ agyChoices });
+        }),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // A session's task tool changed a project's list (7b.33): at once, with no card.
         ipc().onTasks(({ project, list }) => set({ tasks: { ...get().tasks, [project]: list }, taskCounts: withCount(get().taskCounts, project, list) })),
@@ -2475,6 +2520,15 @@ export const useHive = create<HiveStore>()((set, get) => {
           .catch(() => {
             if (get().codexInstalled === null) set({ codexInstalled: false });
           });
+        // Not found, the picker offers no Antigravity (7b.38); nothing is started to ask.
+        ipc()
+          .agyInstalled()
+          .then((agyInstalled) => set({ agyInstalled }))
+          .catch(() => set({ agyInstalled: false }));
+        ipc()
+          .agyChoices()
+          .then((agyChoices) => agyListed || set({ agyChoices }))
+          .catch((e: unknown) => set({ error: errorText(e) }));
         ipc()
           .settings()
           // A setting changed before the read came back is newer.
@@ -3227,15 +3281,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
 
     warm(session) {
-      const where = get().whereabouts[session];
-      // Never for a session live elsewhere, or with live status unknown (the engine would refuse).
-      if (where?.kind === "elsewhere" || where?.kind === "unknown") return;
-      const process = get().live[session]?.process.kind;
-      if (process === "live" || process === "starting") return;
-      const cwd = cwdOf(session);
-      if (cwd === null) return;
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
-      engineCommand(() => ipc().warm(target));
+      // A past Antigravity session starts on Load conversation or a message only (7b.38): a start
+      // replays its whole conversation.
+      if (engineOf(session) === "antigravity" && !get().drafts[session]) return;
+      start(session);
+    },
+    loadConversation(session) {
+      if (engineOf(session) === "antigravity") start(session);
     },
 
     async send(session, text, attachments, resumeUnknown = false, uuid = crypto.randomUUID()) {
@@ -3355,19 +3407,21 @@ export const useHive = create<HiveStore>()((set, get) => {
       // A local server is a start's choice only, never sent to a running process (item 259).
       const server = localOf(value);
       const codexModel = codexOf(value);
+      const agyModel = agyOf(value);
       const draft = get().drafts[session];
       // A chat is a Claude session (7b.40 review finding 2): Codex would be offered tools a chat
-      // refuses, and would leave plan mode.
-      if (codexModel !== null && isChat(get().overview, draft?.project ?? projectOf(session) ?? "")) {
-        set({ error: "A chat runs on Claude. Start a session in a project to use Codex." });
+      // refuses, and would leave plan mode; so would Antigravity (7b.38).
+      if ((codexModel !== null || agyModel !== null) && isChat(get().overview, draft?.project ?? projectOf(session) ?? "")) {
+        set({ error: `A chat runs on Claude. Start a session in a project to use ${codexModel !== null ? "Codex" : "Antigravity"}.` });
         return;
       }
       if (draft?.start.kind === "new") {
-        // A new session's engine is the model's (7b.29): a Codex model makes it Codex's, any other
-        // Claude's, and a mode of the other engine's goes with the switch.
-        const wasCodex = draft.engine === "codex";
-        const toCodex = codexModel !== null;
-        if (wasCodex !== toCodex) {
+        // A new session's engine is the model's (7b.29): a Codex model makes it Codex's, an
+        // Antigravity one Antigravity's (7b.38), any other Claude's, and a mode of the other
+        // engine's goes with the switch.
+        const was: OtherEngine | null = draft.engine ?? null;
+        const to: OtherEngine | null = codexModel !== null ? "codex" : agyModel !== null ? "antigravity" : null;
+        if (was !== to) {
           // Once a message has gone the engine is the session's own, as core holds it (7b.29
           // review finding 3): a turn may be under way, or a thread starting.
           const now = get().live[session];
@@ -3377,7 +3431,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           }
           const claude: Draft = { project: draft.project, cwd: draft.cwd, start: draft.start };
           const was = get().choices[session];
-          const switched: Draft = toCodex ? { ...draft, engine: "codex" } : claude;
+          const switched: Draft = to ? { ...draft, engine: to } : claude;
           set({
             drafts: { ...get().drafts, [session]: switched },
             choices: { ...get().choices, [session]: { ...(was ?? NO_CHOICES), mode: null, effort: null } },
@@ -3422,6 +3476,15 @@ export const useHive = create<HiveStore>()((set, get) => {
         if (reachable(session) && engineOf(session) === "codex") engineCommand(() => ipc().setModel(session, codexModel));
         return;
       }
+      if (agyModel !== null) {
+        // Antigravity's default model is none picked (7b.38); its thinking level is the model's
+        // own setting in agy, and stays.
+        const model = agyModel === "" ? null : agyModel;
+        const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model, local: null } };
+        set({ choices });
+        if (model !== null && reachable(session) && engineOf(session) === "antigravity") engineCommand(() => ipc().setModel(session, model));
+        return;
+      }
       const model = value === "" || server !== null ? null : value;
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), model, local: server } };
       set({ choices });
@@ -3439,9 +3502,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     setMode(session, mode) {
       const choices = { ...get().choices, [session]: { ...(get().choices[session] ?? NO_CHOICES), mode } };
       set({ choices });
-      // A Codex session takes a preset, a Claude one a Claude mode (7b.29).
+      // A Codex session takes a preset, a Claude one a Claude mode (7b.29), an Antigravity one a
+      // mode of agy's list (7b.38).
+      const engine = engineOf(session);
       const preset = CODEX_MODES.some((m) => m.value === mode);
-      if (preset !== (engineOf(session) === "codex")) return;
+      if (engine !== "antigravity" && preset !== (engine === "codex")) return;
       if (reachable(session)) engineCommand(() => ipc().setMode(session, mode));
     },
 
@@ -3499,7 +3564,8 @@ export const useHive = create<HiveStore>()((set, get) => {
       const { [from]: draft, ...drafts } = s.drafts;
       set({
         // The thread runs: its tab's next start resumes it, until its rollout is read.
-        drafts: draft ? { ...drafts, [to]: { ...draft, start: { kind: "resume" }, engine: "codex" } } : drafts,
+        // A Codex thread's or an Antigravity session's (7b.38): only those are renamed.
+        drafts: draft ? { ...drafts, [to]: { ...draft, start: { kind: "resume" }, engine: draft.engine ?? "codex" } } : drafts,
         sessions: move(s.sessions),
         choices: move(s.choices),
         live: move(s.live),
@@ -3581,6 +3647,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       // Claude's fork takes a Claude transcript; a Codex thread has none (7b.28 review finding 5).
       if (engineOf(session) === "codex") {
         set({ error: "A Codex session cannot be forked in this version of Hive." });
+        return;
+      }
+      if (engineOf(session) === "antigravity") {
+        set({ error: "An Antigravity session cannot be forked in this version of Hive." });
         return;
       }
       const project = projectOf(session);

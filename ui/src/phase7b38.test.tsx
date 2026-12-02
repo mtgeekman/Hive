@@ -1,0 +1,246 @@
+// Phase 7b.38 in the UI: Antigravity sessions. The new session's picker offers Antigravity beside
+// Claude and Codex while agy is on this machine: just its default model until a session has
+// opened, then the lists agy gave, which Hive keeps (the user's choice of 2026-12-01). An
+// Antigravity session's pickers are agy's: its models, its thinking levels and its modes. A past
+// Antigravity session opens to agy's notice and Load conversation, and only that or a message
+// starts its agy: the composer's focus does not.
+
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { Composer, forgetComposers } from "./chat/Composer";
+import { Tabs } from "./chat/Tabs";
+import { CleanupDialog } from "./chrome/Cleanup";
+import { agyChoice, agyOf, targetFor } from "./chat/live";
+import { createFake, type Fake } from "./fake";
+import type { AgyChoices, Item, Overview } from "./generated/core";
+import { setIpc } from "./ipc";
+import { useHive } from "./store";
+
+const initial = useHive.getState();
+let fake: Fake;
+
+/** agy 1.5.21's lists, as a01 recorded them (names only; agy's descriptions are not kept). */
+const LISTS: AgyChoices = {
+  models: [
+    { value: "gemini-4-neon", name: "Gemini 4 Neon" },
+    { value: "gemini-4-hydrogen", name: "Gemini 4 Hydrogen" },
+  ],
+  thought: [
+    { value: "low", name: "Low" },
+    { value: "xhigh", name: "Extra" },
+  ],
+  modes: [
+    { value: "default", name: "Default" },
+    { value: "accept-edits", name: "Accept edits" },
+    { value: "plan", name: "Plan" },
+  ],
+};
+const EMPTY: AgyChoices = { models: [], thought: [], modes: [] };
+
+beforeEach(() => {
+  useHive.setState(initial, true);
+  forgetComposers();
+  fake = createFake({ now: Date.now() });
+  setIpc(fake);
+});
+
+afterEach(() => {
+  cleanup();
+});
+
+function newDraft(): string {
+  let id = "";
+  act(() => {
+    id = useHive.getState().newSession("E:/p", "E:/p");
+  });
+  return id;
+}
+
+function options(name: string): (string | null)[] {
+  return [...screen.getByRole("combobox", { name }).querySelectorAll("option")].map((o) => o.textContent);
+}
+
+function group(label: string): (string | null)[] {
+  const found = screen.getByRole("combobox", { name: "Model" }).querySelector(`optgroup[label="${label}"]`);
+  return found ? [...found.querySelectorAll("option")].map((o) => o.textContent) : [];
+}
+
+function value(name: string): string {
+  return (screen.getByRole("combobox", { name }) as HTMLSelectElement).value;
+}
+
+function pick(name: string, to: string) {
+  act(() => {
+    fireEvent.change(screen.getByRole("combobox", { name }), { target: { value: to } });
+  });
+}
+
+describe("7b.38: Antigravity in the new session's picker", () => {
+  test("before any session has opened, just its default model", () => {
+    act(() => useHive.setState({ agyInstalled: true, agyChoices: EMPTY }));
+    render(<Composer session={newDraft()} />);
+    expect(group("Antigravity")).toEqual(["Antigravity, default model"]);
+  });
+
+  test("then the models the newest session read", () => {
+    act(() => useHive.setState({ agyInstalled: true, agyChoices: LISTS }));
+    render(<Composer session={newDraft()} />);
+    expect(group("Antigravity")).toEqual(["Antigravity, default model", "Gemini 4 Neon", "Gemini 4 Hydrogen"]);
+  });
+
+  test("not offered while agy is not on this machine", () => {
+    act(() => useHive.setState({ agyInstalled: false, agyChoices: LISTS }));
+    render(<Composer session={newDraft()} />);
+    expect(group("Antigravity")).toEqual([]);
+  });
+
+  test("a model picked makes the draft Antigravity's; the default model is none picked", () => {
+    act(() => useHive.setState({ agyInstalled: true, agyChoices: LISTS }));
+    const id = newDraft();
+    render(<Composer session={id} />);
+    pick("Model", agyChoice("gemini-4-hydrogen"));
+    expect(useHive.getState().drafts[id]?.engine).toBe("antigravity");
+    expect(useHive.getState().choices[id]?.model).toBe("gemini-4-hydrogen");
+    expect(value("Model")).toBe(agyChoice("gemini-4-hydrogen"));
+    pick("Model", agyChoice(""));
+    expect(useHive.getState().drafts[id]?.engine).toBe("antigravity");
+    expect(useHive.getState().choices[id]?.model).toBeNull();
+    // A Claude model takes it back to Claude.
+    pick("Model", "");
+    expect(useHive.getState().drafts[id]?.engine).toBeUndefined();
+  });
+
+  test("its pickers are agy's thinking levels and modes", () => {
+    act(() => useHive.setState({ agyInstalled: true, agyChoices: LISTS }));
+    const id = newDraft();
+    render(<Composer session={id} />);
+    pick("Model", agyChoice("gemini-4-neon"));
+    expect(options("Effort")).toEqual(["Default thinking", "Low thinking", "Extra thinking"]);
+    expect(options("Permission mode")).toEqual(["Default", "Accept edits", "Plan"]);
+    pick("Permission mode", "accept-edits");
+    expect(useHive.getState().choices[id]?.mode).toBe("accept-edits");
+  });
+
+  test("before its lists are known, its mode is agy's Default alone", () => {
+    act(() => useHive.setState({ agyInstalled: true, agyChoices: EMPTY }));
+    const id = newDraft();
+    render(<Composer session={id} />);
+    pick("Model", agyChoice(""));
+    expect(options("Permission mode")).toEqual(["Default"]);
+    expect(options("Effort")).toEqual(["Default thinking"]);
+  });
+});
+
+describe("7b.38: the lists Hive keeps", () => {
+  test("read at start with whether agy is here; a session's lists replace them, and a later read does not take them back", async () => {
+    fake.agyLists = EMPTY;
+    let answer: (lists: AgyChoices) => void = () => {};
+    fake.agyChoices = () => new Promise<AgyChoices>((resolve) => (answer = resolve));
+    act(() => {
+      useHive.getState().start();
+    });
+    await vi.waitFor(() => expect(useHive.getState().agyInstalled).toBe(true));
+    act(() => fake.live.emitAgyChoices(LISTS));
+    expect(useHive.getState().agyChoices).toEqual(LISTS);
+    await act(async () => answer(EMPTY));
+    expect(useHive.getState().agyChoices).toEqual(LISTS);
+  });
+});
+
+describe("7b.38: an Antigravity session's target", () => {
+  test("names its engine and passes nothing recorded", () => {
+    const draft = { project: "E:/p", cwd: "E:/p", start: { kind: "resume" as const }, engine: "antigravity" as const };
+    const target = targetFor("s", "E:/p", draft, undefined, false, "plan", null, "gemini-4-neon");
+    expect(target.engine).toBe("antigravity");
+    expect(target.mode).toBeNull();
+    expect(target.model).toBeNull();
+    expect(targetFor("s", "E:/p", undefined, undefined, false, null, "antigravity").engine).toBe("antigravity");
+  });
+
+  test("agyOf reads the picker's value; the default model is the empty id", () => {
+    expect(agyOf(agyChoice("gemini-4-neon"))).toBe("gemini-4-neon");
+    expect(agyOf(agyChoice(""))).toBe("");
+    expect(agyOf("codex:gpt")).toBeNull();
+  });
+});
+
+describe("7b.38: a past Antigravity session", () => {
+  const notice: Item = {
+    id: "agy:n1",
+    body: { kind: "notice", text: "Antigravity keeps this conversation. Load conversation starts agy and shows it here." },
+  } as unknown as Item;
+
+  async function past(items: Item[] = [notice]) {
+    const overview = (await fake.overview()) as Overview;
+    const tile = overview.tiles[0]!;
+    tile.sessions = [{ id: "agy-1", title: "Earlier", lastPrompt: null, modifiedMs: 0, live: "notLive", engine: "antigravity" }, ...tile.sessions];
+    act(() =>
+      useHive.setState({
+        overview,
+        agyInstalled: true,
+        agyChoices: LISTS,
+        sessions: { "agy-1": { items, more: false, complete: true, loading: false, waiting: false, error: null } },
+      }),
+    );
+    render(<Composer session="agy-1" />);
+    return tile.path;
+  }
+
+  test("shows Load conversation, and the composer's focus starts nothing", async () => {
+    await past();
+    expect(screen.getByRole("button", { name: "Load conversation" })).toBeDefined();
+    await act(async () => {
+      fireEvent.focus(screen.getByRole("textbox", { name: "Message" }));
+    });
+    expect(fake.calls.filter((c) => c.startsWith("warm"))).toEqual([]);
+  });
+
+  test("Load conversation starts its agy, resuming it", async () => {
+    await past();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Load conversation" }));
+    });
+    expect(fake.calls).toContain("warm agy-1 resume");
+  });
+
+  test("once its conversation is shown, the button goes", async () => {
+    const reply = { id: "agy:a1", body: { kind: "reply", text: "Hello", blocks: [] } } as unknown as Item;
+    await past([notice, reply]);
+    expect(screen.queryByRole("button", { name: "Load conversation" })).toBeNull();
+  });
+
+  test("its picker lists agy's models only, with no handoff", async () => {
+    await past();
+    expect(options("Model")).toEqual(["Antigravity, default model", "Gemini 4 Neon", "Gemini 4 Hydrogen"]);
+  });
+
+  test("it is not forked", async () => {
+    await past();
+    act(() => useHive.getState().fork("agy-1"));
+    expect(useHive.getState().error).toBe("An Antigravity session cannot be forked in this version of Hive.");
+  });
+});
+
+describe("7b.38: an Antigravity conversation is agy's, never moved to the Recycle Bin", () => {
+  const DAY = 86_400_000;
+  const old = (id: string, engine?: "antigravity") => ({ id, title: id, lastPrompt: null, modifiedMs: Date.now() - 40 * DAY, live: "notLive" as const, ...(engine ? { engine } : {}) });
+
+  test("Clean up lists none", () => {
+    act(() => useHive.setState({ cleanup: { project: "E:/p", session: null } }));
+    render(<CleanupDialog project="E:/p" sessions={[old("c1"), old("g1", "antigravity")]} />);
+    const list = screen.getByRole("list", { name: "Sessions" });
+    expect(list.textContent).toContain("c1");
+    expect(list.textContent).not.toContain("g1");
+  });
+
+  test("its tab's menu offers no Recycle Bin move; a Claude tab's still does", () => {
+    render(<Tabs project="E:/p" sessions={[old("g1", "antigravity"), old("c1")]} current="g1" root="E:/p" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
+    expect(screen.queryByRole("menuitem", { name: /Recycle Bin/ })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    cleanup();
+    render(<Tabs project="E:/p" sessions={[old("c1")]} current="c1" root="E:/p" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /c1/ }));
+    expect(screen.getByRole("menuitem", { name: /Recycle Bin/ })).toBeDefined();
+  });
+});

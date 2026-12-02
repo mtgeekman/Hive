@@ -414,8 +414,9 @@ export function Tabs({
               </button>
             </>
           )}
-          {/* A Codex session's rollout is Codex's file, which Hive never moves (7b.28 review). */}
-          {sessions.find((s) => s.id === menu.session)?.engine !== "codex" && (
+          {/* A Codex session's rollout is Codex's file, which Hive never moves (7b.28 review), and
+              an Antigravity conversation is agy's (7b.38). */}
+          {(sessions.find((s) => s.id === menu.session)?.engine ?? "claude") === "claude" && (
             <button
               type="button"
               role="menuitem"
