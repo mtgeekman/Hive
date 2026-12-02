@@ -1,0 +1,278 @@
+//! The Antigravity session's state machine alone (7b.38), fed agy 1.5.21's recorded lines: what
+//! it sends, the cards it raises, and the rows it writes to its log.
+
+use super::*;
+use hive_protocol::acp::parse;
+use std::path::Path;
+
+/// The agent's lines of a recorded probe, in order.
+fn agent_lines(probe: &str) -> Vec<String> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/agy-1.5.21/stream")
+        .join(format!("{probe}.jsonl"));
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .filter_map(|l| {
+            let row: Value = serde_json::from_str(l).unwrap();
+            (row["dir"] == "out").then(|| row["msg"].to_string())
+        })
+        .collect()
+}
+
+fn sent(effects: &[AgyEffect]) -> Vec<Value> {
+    effects
+        .iter()
+        .filter_map(|e| match e {
+            AgyEffect::Send(line) => Some(line.to_value()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn entries(log: &Log) -> Vec<Entry> {
+    log.from(0)
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice(l).unwrap())
+        .collect()
+}
+
+/// a03 as Hive will run it: the first message waits for the session; once agy names it, the
+/// model and thinking level go, then the prompt, its row written as it goes; the command's
+/// permission is a card, Allow sends agy's allow option; the call and the reply are rows once
+/// they end, and the turn ends idle. The ids Hive sends are the probe's, 1 to 5.
+#[test]
+fn a03_runs_as_recorded() {
+    let settings = AgySettings {
+        model: Some("gemini-4-hydrogen".into()),
+        thought: Some("low".into()),
+        mode: None,
+    };
+    let log = Log::new();
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, log.clone());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let mut out = sent(&agy.spawned(&mut live, 7));
+    out.extend(sent(&agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("Run echo hive".into())],
+        now,
+    )));
+    let mut opened = None;
+    for line in agent_lines("a03-permission-allow") {
+        let effects = agy.on_message(&mut live, parse(&line), now);
+        for e in &effects {
+            if let AgyEffect::Session(id) = e {
+                opened = Some(id.clone());
+            }
+        }
+        out.extend(sent(&effects));
+        if let Some(card) = live.state.cards.last().map(|c| c.request_id.clone()) {
+            out.extend(sent(
+                &agy.answer(&mut live, &card, Choice::Allow, now).unwrap(),
+            ));
+        }
+    }
+    let methods: Vec<String> = out
+        .iter()
+        .map(|m| {
+            m["method"]
+                .as_str()
+                .map_or_else(|| format!("answer {}", m["id"]), str::to_owned)
+        })
+        .collect();
+    assert_eq!(
+        methods,
+        [
+            "initialize",
+            "session/new",
+            "session/set_config_option",
+            "session/set_config_option",
+            "session/prompt",
+            "answer \"1\""
+        ]
+    );
+    let ids: Vec<&Value> = out.iter().take(5).map(|m| &m["id"]).collect();
+    assert_eq!(ids, [1, 2, 3, 4, 5]);
+    assert_eq!(out[5]["result"]["outcome"]["optionId"], "allow");
+    assert!(opened.is_some(), "agy named the session");
+    let rows = entries(&log);
+    assert!(matches!(&rows[0], Entry::Prompt { id, .. } if id == "u1"));
+    let tool = rows
+        .iter()
+        .find_map(|r| match r {
+            Entry::Tool { output, failed, .. } => Some((output.clone(), *failed)),
+            _ => None,
+        })
+        .expect("the call is a row");
+    assert!(tool.0.unwrap().contains("hive"));
+    assert!(!tool.1);
+    assert!(matches!(rows.last(), Some(Entry::Reply { .. })));
+    assert_eq!(live.state.turn, Turn::Idle);
+    assert!(live.state.cards.is_empty());
+    // 1.5.21 no longer offers the model the probe asked for (it asked gemini-3.8-flash): agy
+    // refused it and stayed on its default, which the session shows, with the refusal said.
+    assert_eq!(live.state.model.as_deref(), Some("gemini-4-neon"));
+    assert_eq!(live.state.effort.as_deref(), Some("low"));
+    assert!(
+        live.state
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("did not take the setting")),
+        "{:?}",
+        live.state.notice
+    );
+}
+
+/// a04: Deny sends agy's reject option; the call is a failed row, its output agy's why.
+#[test]
+fn a04_a_denied_command_is_a_failed_row() {
+    let log = Log::new();
+    let settings = AgySettings {
+        model: Some("gemini-3.8-flash".into()),
+        thought: Some("low".into()),
+        mode: None,
+    };
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, log.clone());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let _ = agy.prompt(&mut live, "u1", vec![PromptBlock::Text("x".into())], now);
+    let mut answer = None;
+    for line in agent_lines("a04-permission-deny") {
+        let _ = agy.on_message(&mut live, parse(&line), now);
+        if let Some(card) = live.state.cards.last().map(|c| c.request_id.clone()) {
+            let deny = Choice::Deny { message: None };
+            answer = sent(&agy.answer(&mut live, &card, deny, now).unwrap()).pop();
+        }
+    }
+    assert_eq!(answer.unwrap()["result"]["outcome"]["optionId"], "deny");
+    let failed = entries(&log).into_iter().any(
+        |r| matches!(r, Entry::Tool { failed: true, output: Some(o), .. } if o.contains("denied")),
+    );
+    assert!(failed);
+    assert_eq!(live.state.decisions.last().unwrap().choice, "denied");
+}
+
+/// a05: Stop sends session/cancel while the prompt runs, and nothing once it ended; what streamed
+/// before the cancel is a reply row.
+#[test]
+fn a05_stop_cancels_and_what_streamed_stays() {
+    let log = Log::new();
+    let settings = AgySettings {
+        model: Some("gemini-3.8-flash".into()),
+        thought: Some("low".into()),
+        mode: None,
+    };
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, log.clone());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let _ = agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("count".into())],
+        now,
+    );
+    assert!(agy.interrupt(&mut live, now).is_err(), "nothing runs yet");
+    let mut cancelled = false;
+    let mut streamed = Vec::new();
+    for line in agent_lines("a05-cancel") {
+        for e in agy.on_message(&mut live, parse(&line), now) {
+            if let AgyEffect::Text(d) = e {
+                streamed.push(d);
+            }
+        }
+        if !cancelled && !streamed.is_empty() {
+            let lines = sent(&agy.interrupt(&mut live, now).unwrap());
+            assert_eq!(lines[0]["method"], "session/cancel");
+            cancelled = true;
+        }
+    }
+    assert!(cancelled);
+    assert_eq!(streamed[0].message_id.as_deref(), Some("agy:r1"));
+    assert!(matches!(entries(&log).last(), Some(Entry::Reply { id, .. }) if id == "r1"));
+    assert!(agy.interrupt(&mut live, now).is_err(), "the turn ended");
+}
+
+/// a06: a load replays the session: its prompt and reply are rows before any new one, and a
+/// message then goes as a prompt on the loaded session.
+#[test]
+fn a06_a_load_replays_as_rows() {
+    let log = Log::new();
+    let begin = Begin::Load("efde7b82-2ef4-459a-b79b-e294dcd72d14".into());
+    let mut agy = AgySession::new(begin, "E:/p", AgySettings::default(), log.clone());
+    let mut live = LiveSession::new("s", Instant::now());
+    let now = Instant::now();
+    let mut out = sent(&agy.spawned(&mut live, 7));
+    let lines = agent_lines("a06-load");
+    // The handshake, the load's replay and its answer.
+    let mut fed = 0;
+    for line in &lines {
+        out.extend(sent(&agy.on_message(&mut live, parse(line), now)));
+        fed += 1;
+        if line.contains("\"id\":2") {
+            break;
+        }
+    }
+    assert_eq!(out[1]["method"], "session/load");
+    let rows = entries(&log);
+    assert!(matches!(&rows[0], Entry::Prompt { text, .. } if text.contains("heather")));
+    assert!(matches!(&rows[1], Entry::Reply { .. }));
+    let lines_after = &lines[fed..];
+    let next = sent(&agy.prompt(
+        &mut live,
+        "u2",
+        vec![PromptBlock::Text("Which word?".into())],
+        now,
+    ));
+    assert_eq!(next[0]["method"], "session/prompt");
+    for line in lines_after {
+        let _ = agy.on_message(&mut live, parse(line), now);
+    }
+    assert!(agy.reply().unwrap().to_lowercase().contains("heather"));
+}
+
+/// a11: a conversation another app saved is refused, and the session fails with agy's why.
+#[test]
+fn a11_another_apps_conversation_fails_with_agys_why() {
+    let begin = Begin::Load("3d14c2ec-6158-4ebf-89eb-0fbd33c19739".into());
+    let mut agy = AgySession::new(begin, "E:/p", AgySettings::default(), Log::new());
+    let mut live = LiveSession::new("s", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let mut failed = None;
+    let lines = agent_lines("a11-load-other-app");
+    let handshake = lines[0].clone();
+    let refusal = lines
+        .iter()
+        .find(|l| l.contains("-32002"))
+        .unwrap()
+        .replace("\"id\":3", "\"id\":2");
+    for line in [handshake, refusal] {
+        for e in agy.on_message(&mut live, parse(&line), now) {
+            if let AgyEffect::Failed(why) = e {
+                failed = Some(why);
+            }
+        }
+    }
+    let why = failed.expect("the load fails");
+    assert!(why.contains("belongs to another app"), "{why}");
+}
+
+/// A request Hive does not serve is refused at once, so no turn waits on it.
+#[test]
+fn an_unserved_request_is_refused() {
+    let mut agy = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
+    let mut live = LiveSession::new("s", Instant::now());
+    let effects = agy.on_message(
+        &mut live,
+        parse(r#"{"jsonrpc":"2.0","id":"9","method":"fs/read_text_file","params":{}}"#),
+        Instant::now(),
+    );
+    let lines = sent(&effects);
+    assert_eq!(lines[0]["error"]["code"], -32601);
+    assert!(live.state.cards.is_empty());
+}

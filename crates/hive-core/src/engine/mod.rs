@@ -20,6 +20,7 @@
 //! processes on one session each miss the other's turns (probe p22). The warm pool's policy
 //! ([`pool`]) stops idle processes.
 
+mod agy;
 mod codex;
 mod codex_models;
 pub use codex_models::CodexModels;
