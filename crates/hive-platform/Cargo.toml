@@ -23,6 +23,9 @@ windows = { version = "0.62", features = [
     "Win32_UI_Shell_Common",
     "Win32_UI_WindowsAndMessaging",
 ] }
+# The bridge pipe (7b.38): named pipes opened for overlapped I/O, so a read waiting on a line never
+# holds back a write the other way.
+tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "rt", "sync", "time"] }
 # The preview page's controller, as Tauri makes it (the preview tools' screenshot, Phase 7b.6):
 # the version Tauri's wry builds, so the shell can hand its controller over.
 webview2-com = "0.39.1"
