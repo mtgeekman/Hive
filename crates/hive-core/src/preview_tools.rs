@@ -891,7 +891,7 @@ pub fn blocked(host: &str) -> String {
 }
 
 /// The tools, as `tools/list` answers them.
-fn tools() -> Value {
+pub(crate) fn tools() -> Value {
     let element = json!({
         "ref": {"type": "integer", "description": "The element's ref, from read_page."},
         "selector": {"type": "string", "description": "A CSS selector; its first match."},

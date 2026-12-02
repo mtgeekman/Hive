@@ -544,7 +544,9 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
                 check_command(text("name")?, text("command")?, description.unwrap_or(""))?;
             command.section = check_section(section.unwrap_or(""))?;
             let shell = args.get("shell").and_then(Value::as_str);
-            command.shell = crate::notes::check_shell(shell)?;
+            // `any` clears the command's shell, as an empty one still does.
+            let named = shell.map(|s| if s.trim() == ANY_SHELL { "" } else { s });
+            command.shell = crate::notes::check_shell(named)?;
             ProjectTool::ProposeCommand {
                 command,
                 keep_section: section.is_none(),
@@ -796,6 +798,10 @@ pub fn settle(store: &mut NotesStore, project: &str, change: &Proposed, accept: 
 }
 
 /// The tools, as `tools/list` answers them.
+/// propose_command's word for a command any shell runs, which clears one set: Gemini takes no
+/// empty enum value (the user's report, 2026-12-01), which the schema offered before.
+const ANY_SHELL: &str = "any";
+
 fn tools() -> Value {
     // 7b.35, sub-phase G: one target for the three kinds of file the editors hold.
     let target = json!({
@@ -878,7 +884,7 @@ fn tools() -> Value {
                     "command": {"type": "string", "description": "The command line, one line."},
                     "description": {"type": "string", "description": "What it is for, and when to run it."},
                     "section": {"type": "string", "description": "The section it shows under; empty for none."},
-                    "shell": {"type": "string", "enum": ["", "pwsh", "powershell", "bash", "cmd"], "description": "The shell the command line is written for, when it needs one (pwsh PowerShell 7, powershell Windows PowerShell, bash Git Bash, cmd Command Prompt); empty for any; left out, a change keeps the command's own."},
+                    "shell": {"type": "string", "enum": [ANY_SHELL, "pwsh", "powershell", "bash", "cmd"], "description": "The shell the command line is written for, when it needs one (pwsh PowerShell 7, powershell Windows PowerShell, bash Git Bash, cmd Command Prompt); any for any shell; left out, a change keeps the command's own."},
                 },
                 "required": ["name", "command"],
             },
@@ -986,6 +992,50 @@ mod tests {
     fn call(name: &str, arguments: Value) -> Handled {
         handle(&json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
                        "params": {"name": name, "arguments": arguments}}))
+    }
+
+    /// Every empty string an `enum` in `schema` holds, by its path.
+    fn empty_enum_values(schema: &Value, path: &str, found: &mut Vec<String>) {
+        match schema {
+            Value::Object(map) => {
+                if let Some(Value::Array(values)) = map.get("enum")
+                    && values.iter().any(|v| v.as_str() == Some(""))
+                {
+                    found.push(path.to_owned());
+                }
+                for (key, value) in map {
+                    empty_enum_values(value, &format!("{path}.{key}"), found);
+                }
+            }
+            Value::Array(items) => {
+                for (i, item) in items.iter().enumerate() {
+                    empty_enum_values(item, &format!("{path}[{i}]"), found);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The user's report, 2026-12-01: once Hive's tools reached an Antigravity session, Gemini
+    /// refused every turn ("enum[0]: cannot be empty" for propose_command's shell). Gemini takes
+    /// no empty enum value, so no schema of either of Hive's tool servers holds one.
+    #[test]
+    fn no_tool_schema_holds_an_empty_enum_value() {
+        let mut found = Vec::new();
+        for (server, all) in [
+            ("project", tools()),
+            ("preview", crate::preview_tools::tools()),
+        ] {
+            for tool in all.as_array().unwrap() {
+                let name = tool["name"].as_str().unwrap_or_default();
+                empty_enum_values(
+                    &tool["inputSchema"],
+                    &format!("{server}/{name}"),
+                    &mut found,
+                );
+            }
+        }
+        assert!(found.is_empty(), "{found:?}");
     }
 
     fn refused(handled: Handled) -> String {
@@ -1516,7 +1566,8 @@ mod tests {
                 }
             }
         );
-        // Re-review RR1: the schema offers the empty shell its text names, to clear one.
+        // Re-review RR1: the schema offers a shell that clears one, as its text names; since
+        // 7b.38 the word any, Gemini taking no empty enum value. Both clear it.
         let all = tools();
         let shell = &all
             .as_array()
@@ -1524,7 +1575,26 @@ mod tests {
             .iter()
             .find(|t| t["name"] == "propose_command")
             .unwrap()["inputSchema"]["properties"]["shell"]["enum"];
-        assert!(shell.as_array().unwrap().contains(&json!("")), "{shell}");
+        assert!(shell.as_array().unwrap().contains(&json!("any")), "{shell}");
+        for cleared in ["any", ""] {
+            let Handled::Call {
+                tool:
+                    ProjectTool::ProposeCommand {
+                        command,
+                        keep_shell,
+                        ..
+                    },
+                ..
+            } = call(
+                "propose_command",
+                json!({"name": "t", "command": "x", "shell": cleared}),
+            )
+            else {
+                panic!("not a proposal");
+            };
+            assert_eq!(command.shell, None, "{cleared:?}");
+            assert!(!keep_shell, "{cleared:?} clears, it does not keep");
+        }
         // A shell named is kept (item 243); one Hive does not run is refused.
         let Handled::Call {
             tool: ProjectTool::ProposeCommand { command, .. },
