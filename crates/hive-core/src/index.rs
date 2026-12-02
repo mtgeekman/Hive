@@ -295,6 +295,41 @@ impl Index {
     }
 }
 
+impl Index {
+    /// Adds sessions no scan finds, each in the project of its folder (one made when none is
+    /// listed): an Antigravity session Hive started (7b.38), which has no file. A session already
+    /// listed is replaced.
+    pub fn add_foreign(&mut self, sessions: Vec<Session>) {
+        for session in sessions {
+            let Some(cwd) = session.cwd.clone() else {
+                continue;
+            };
+            for project in &mut self.projects {
+                project.sessions.retain(|s| s.id != session.id);
+            }
+            let folder = encode(&cwd);
+            let at = match self.projects.iter().position(|p| p.folder == folder) {
+                Some(at) => at,
+                None => {
+                    self.projects.push(Project {
+                        folder: folder.clone(),
+                        path: Some(cwd),
+                        sessions: Vec::new(),
+                    });
+                    self.projects.sort_by(|a, b| a.folder.cmp(&b.folder));
+                    self.projects
+                        .iter()
+                        .position(|p| p.folder == folder)
+                        .expect("just added")
+                }
+            };
+            let sessions = &mut self.projects[at].sessions;
+            sessions.push(session);
+            sessions.sort_by(|a, b| b.modified_ms.cmp(&a.modified_ms).then(a.id.cmp(&b.id)));
+        }
+    }
+}
+
 /// A transcript as the directory listing shows it.
 struct Listed {
     path: PathBuf,

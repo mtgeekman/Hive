@@ -276,3 +276,32 @@ fn an_unserved_request_is_refused() {
     assert_eq!(lines[0]["error"]["code"], -32601);
     assert!(live.state.cards.is_empty());
 }
+
+/// A load of a session whose log already holds its conversation (it ran this run, then its
+/// process stopped) writes nothing of the replay: its rows stay as they were, with no copy.
+#[test]
+fn a_load_into_a_log_that_holds_the_conversation_writes_no_copy() {
+    let log = Log::new();
+    log.push(&Entry::Prompt {
+        id: "u1".into(),
+        text: "Remember the word heather.".into(),
+        images: 0,
+    });
+    log.push(&Entry::Reply {
+        id: "r1".into(),
+        text: "ok".into(),
+    });
+    let before = log.len();
+    let begin = Begin::Load("ea322cd7-5f32-4c0f-b49a-cd807cd85cb1".into());
+    let mut agy = AgySession::new(begin, "E:/p", AgySettings::default(), log.clone());
+    let mut live = LiveSession::new("s", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    for line in agent_lines("a06-load") {
+        let effects = agy.on_message(&mut live, parse(&line), now);
+        if effects.iter().any(|e| matches!(e, AgyEffect::Session(_))) {
+            break;
+        }
+    }
+    assert_eq!(log.len(), before, "the replay wrote nothing");
+}

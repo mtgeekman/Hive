@@ -55,6 +55,8 @@ pub(super) enum AgyEffect {
     Failed(String),
     /// The log grew: the owner has the open transcript read it.
     Grew,
+    /// agy named the session's title.
+    Title(String),
 }
 
 /// The config options a session asks for, sent once it is open.
@@ -104,6 +106,8 @@ pub(super) struct AgySession {
     streaming: Option<Streaming>,
     /// The user's text a load replays, gathered until the next kind of update.
     replayed: Option<String>,
+    /// A load's replay is not written: the log holds the conversation already (it ran this run).
+    skip_replay: bool,
     /// Tool calls as they stand, by id, until each ends.
     calls: HashMap<String, ToolCall>,
     asked: HashMap<String, Asked>,
@@ -119,6 +123,7 @@ pub(super) struct AgySession {
 
 impl AgySession {
     pub(super) fn new(begin: Begin, cwd: &str, settings: AgySettings, log: Log) -> Self {
+        let skip_replay = matches!(begin, Begin::Load(_)) && log.has_rows();
         Self {
             session: match &begin {
                 Begin::Load(id) => Some(id.clone()),
@@ -136,6 +141,7 @@ impl AgySession {
             prompting: false,
             streaming: None,
             replayed: None,
+            skip_replay,
             calls: HashMap::new(),
             asked: HashMap::new(),
             options: Vec::new(),
@@ -583,6 +589,19 @@ impl AgySession {
     }
 
     fn updated(&mut self, live: &mut LiveSession, update: Update) -> Vec<AgyEffect> {
+        // The replay of a load the log already holds is passed over until the session opens.
+        if self.skip_replay
+            && !self.ready
+            && matches!(
+                update,
+                Update::AgentMessage(_)
+                    | Update::AgentThought(_)
+                    | Update::UserMessage(_)
+                    | Update::ToolCall { .. }
+            )
+        {
+            return Vec::new();
+        }
         match update {
             Update::AgentMessage(content) => self.stream(live, false, content),
             Update::AgentThought(content) => self.stream(live, true, content),
@@ -619,10 +638,8 @@ impl AgySession {
                 live.changed = true;
                 Vec::new()
             }
-            Update::Title(_)
-            | Update::Usage { .. }
-            | Update::Commands(_)
-            | Update::Other { .. } => Vec::new(),
+            Update::Title(title) => vec![AgyEffect::Title(title)],
+            Update::Usage { .. } | Update::Commands(_) | Update::Other { .. } => Vec::new(),
         }
     }
 

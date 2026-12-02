@@ -896,6 +896,13 @@ pub struct CommandChoice {
 pub enum Update {
     /// A session's live state changed.
     State(Box<LiveState>),
+    /// An Antigravity session opened or named (7b.38): the shell records it, so its project lists
+    /// it across restarts.
+    AgySession {
+        session: String,
+        cwd: String,
+        title: Option<String>,
+    },
     /// A new Codex session's draft became the thread Codex named (7b.29): what was under `from`
     /// is under `to` from now, and `from` is no session. Sent before `to`'s first state.
     Renamed { from: String, to: String },

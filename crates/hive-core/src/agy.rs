@@ -88,6 +88,15 @@ impl Log {
     pub fn is_empty(&self) -> bool {
         self.len() == 0
     }
+
+    /// Whether the log holds any row but a notice: the conversation is in it already, so a load
+    /// of the session replays nothing into it again.
+    pub fn has_rows(&self) -> bool {
+        self.from(0)
+            .split(|b| *b == b'\n')
+            .filter(|l| !l.is_empty())
+            .any(|l| !matches!(serde_json::from_slice::<Entry>(l), Ok(Entry::Notice { .. })))
+    }
 }
 
 /// Each open Antigravity session's log, by session id, shared by the engine, which makes and

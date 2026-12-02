@@ -146,3 +146,52 @@ fn the_state_opens_an_antigravity_session_from_its_log() {
     assert_eq!(ids, ["agy:hive-u1", "agy:r1"]);
     assert!(state.open_session("no-such-session").is_err());
 }
+
+/// The user's choice of 2026-12-01: Hive keeps a list of the Antigravity sessions it started, so
+/// each is listed in its folder's project across restarts; a past one opens to a notice, with no
+/// process started, until the user loads it.
+#[test]
+fn an_antigravity_session_is_listed_across_restarts_and_opens_to_a_notice() {
+    use hive_core::agy::Logs;
+    use hive_core::render::ItemBody;
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    let open = || {
+        State::open(
+            ClaudeRoot::at(tmp.path().join("claude")),
+            &tmp.path().join("Hive"),
+        )
+        .with_agy_logs(Logs::default())
+    };
+    let mut state = open();
+    state.record_agy("agy-1", &cwd, None, 10).unwrap();
+    state
+        .record_agy("agy-1", &cwd, Some("Run echo hive"), 20)
+        .unwrap();
+    let listed = |state: &State| {
+        state
+            .overview()
+            .tiles
+            .iter()
+            .flat_map(|t| t.sessions.iter())
+            .find(|s| s.id == "agy-1")
+            .map(|s| (s.title.clone(), s.engine))
+    };
+    assert_eq!(
+        listed(&state),
+        Some((
+            Some("Run echo hive".into()),
+            Some(hive_core::index::Engine::Antigravity)
+        ))
+    );
+    // After a restart, from Hive's own file.
+    let state = open();
+    assert!(listed(&state).is_some());
+    let (page, _) = state.open_session("agy-1").unwrap();
+    assert_eq!(page.items.len(), 1);
+    assert!(
+        matches!(&page.items[0].body, ItemBody::Notice(n) if n.text.contains("Load conversation"))
+    );
+}

@@ -170,3 +170,38 @@ async fn stop_cancels_the_running_prompt() {
         ItemBody::Reply(_)
     ));
 }
+
+/// Load conversation (the user's choice of 2026-12-01), a06 end to end: a past session's log holds
+/// only its notice; warming the session loads it, and agy's replay is written below the notice,
+/// the prompt and the reply as rows; the shell hears the session to record it.
+#[tokio::test(flavor = "multi_thread")]
+async fn load_conversation_replays_below_the_notice() {
+    let logs = Logs::default();
+    let session = "ea322cd7-5f32-4c0f-b49a-cd807cd85cb1";
+    let log = hive_core::agy::Log::new();
+    log.push(&Entry::Notice {
+        id: "load".into(),
+        text: "Antigravity keeps this conversation.".into(),
+    });
+    logs.insert(session, log.clone());
+    let (engine, mut updates) = engine("a06-load", &logs);
+    let mut target = draft(session);
+    target.start = Start::Resume;
+    target.model = None;
+    target.effort = None;
+    engine.warm(target).await.unwrap();
+    let seen = until(&mut updates, |u| matches!(u, Update::AgySession { .. })).await;
+    assert!(matches!(
+        seen.last(),
+        Some(Update::AgySession { session: s, .. }) if s == session
+    ));
+    let entries: Vec<Entry> = log
+        .from(0)
+        .split(|b| *b == b'\n')
+        .filter(|l| !l.is_empty())
+        .map(|l| serde_json::from_slice(l).unwrap())
+        .collect();
+    assert!(matches!(&entries[0], Entry::Notice { .. }));
+    assert!(matches!(&entries[1], Entry::Prompt { text, .. } if text.contains("heather")));
+    assert!(matches!(&entries[2], Entry::Reply { .. }));
+}

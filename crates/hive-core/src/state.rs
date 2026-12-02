@@ -251,6 +251,8 @@ pub struct State {
     /// The open Antigravity sessions' logs (7b.38), shared with the engine, which writes them:
     /// such a session has no file, so its rows open from its log.
     agy_logs: crate::agy::Logs,
+    /// The Antigravity sessions Hive started (7b.38), which the index lists after each scan.
+    agy_sessions: crate::agy_sessions::AgySessions,
     index: Index,
     layout: LayoutStore,
     /// What loading the layout file reported.
@@ -303,7 +305,12 @@ impl State {
         if let Some(codex) = &codex {
             crate::preview_tools::close_path(codex.dir());
         }
-        let index = Index::rescan_with(&root, codex.as_ref(), &Index::default()).index;
+        let mut index = Index::rescan_with(&root, codex.as_ref(), &Index::default()).index;
+        let (agy_sessions, agy_notice) = crate::agy_sessions::AgySessions::load(layout_dir);
+        if let Some(notice) = agy_notice {
+            eprintln!("hive: {notice}");
+        }
+        index.add_foreign(agy_sessions.sessions());
         let Loaded { store, notice } = LayoutStore::load(layout_dir);
         let (settings, settings_notice) = SettingsStore::load(layout_dir);
         let (notes, notes_notice) = NotesStore::load(layout_dir);
@@ -316,6 +323,7 @@ impl State {
             codex,
             antigravity: None,
             agy_logs: crate::agy::Logs::default(),
+            agy_sessions,
             index,
             layout: store,
             load_notice: notice,
@@ -1587,6 +1595,29 @@ impl State {
         }
     }
 
+    /// Records Antigravity session `id` in `cwd`, with its title when agy named one (7b.38): the
+    /// index lists it from now, and across restarts.
+    pub fn record_agy(
+        &mut self,
+        id: &str,
+        cwd: &str,
+        title: Option<&str>,
+        at: u64,
+    ) -> Result<(), String> {
+        self.agy_sessions.record(id, cwd, title, at)?;
+        let session = self
+            .agy_sessions
+            .sessions()
+            .into_iter()
+            .filter(|s| s.id == id)
+            .collect();
+        self.index.add_foreign(session);
+        // A new folder's project is placed as a rescan places one.
+        self.keep_touched();
+        self.settle();
+        Ok(())
+    }
+
     /// The state reading Antigravity sessions' rows from `logs`, the engine's (7b.38).
     pub fn with_agy_logs(mut self, logs: crate::agy::Logs) -> Self {
         self.agy_logs = logs;
@@ -2060,6 +2091,7 @@ impl State {
     pub fn rescan(&mut self) -> Option<Overview> {
         let before = self.model();
         self.index = Index::rescan_with(&self.root, self.codex.as_ref(), &self.index).index;
+        self.index.add_foreign(self.agy_sessions.sessions());
         self.keep_touched();
         self.settle();
         let after = self.model();
@@ -2080,8 +2112,9 @@ impl State {
     pub fn whereabouts(&self, id: &str, hive_pids: &HashSet<u32>) -> Whereabouts {
         // Codex lists no live threads and Claude's listing names none (7b.28 review): a Codex
         // session is not live elsewhere, as the engine takes it.
+        // Nor is an Antigravity one (7b.38): agy keeps no listing either.
         if overview::session_of(&self.index, id)
-            .is_some_and(|s| s.engine == crate::index::Engine::Codex)
+            .is_some_and(|s| s.engine != crate::index::Engine::Claude)
         {
             return Whereabouts::NotLive;
         }
@@ -2127,11 +2160,26 @@ impl State {
                 cache: self.cache.clone(),
             });
         };
+        // A past Antigravity session (7b.38) opens to a notice in a log of its own: agy keeps the
+        // conversation, and Load conversation replays it into this log. No process starts here.
+        let log = (session.engine == crate::index::Engine::Antigravity).then(|| {
+            self.agy_logs.get(id).unwrap_or_else(|| {
+                let log = crate::agy::Log::new();
+                log.push(&crate::agy::Entry::Notice {
+                    id: "load".into(),
+                    text: "Antigravity keeps this conversation. Load conversation starts agy and \
+                           shows it here."
+                        .into(),
+                });
+                self.agy_logs.insert(id, log.clone());
+                log
+            })
+        });
         Ok(Opening {
             id: id.to_owned(),
             file: session.file.clone(),
             engine: session.engine,
-            log: None,
+            log,
             cache: self.cache.clone(),
         })
     }

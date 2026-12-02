@@ -851,7 +851,12 @@ impl Owner {
             entry.live.state.model = settings.model.clone();
             entry.live.state.effort = settings.thought.clone();
             entry.live.state.mode = settings.mode.clone();
-            let log = crate::agy::Log::new();
+            // A session opened this run keeps its log: its rows stay, and a load replays nothing
+            // into it again; else a fresh one.
+            let log = match entry.target.start {
+                Start::New => crate::agy::Log::new(),
+                _ => self.config.agy_logs.get(&session).unwrap_or_default(),
+            };
             self.config.agy_logs.insert(&session, log.clone());
             entry.agy = Some(AgySession::new(begin, &entry.target.cwd, settings, log));
             return self.spawn(&session, now);
@@ -1113,13 +1118,26 @@ impl Owner {
                 }
                 AgyEffect::Grew => entry.live.follow_now(now),
                 AgyEffect::Session(id) => {
+                    let cwd = entry.target.cwd.clone();
                     // A draft's session is named: the session is agy's from now. Only a new one's:
                     // a loaded session is the one asked for.
                     if key != id && entry.target.start == Start::New {
                         self.config.agy_logs.rename(&key, &id);
                         self.rekey(&key, &id);
-                        key = id;
+                        key = id.clone();
                     }
+                    let _ = self.updates.send(Update::AgySession {
+                        session: id,
+                        cwd,
+                        title: None,
+                    });
+                }
+                AgyEffect::Title(title) => {
+                    let _ = self.updates.send(Update::AgySession {
+                        session: key.clone(),
+                        cwd: entry.target.cwd.clone(),
+                        title: Some(title),
+                    });
                 }
                 AgyEffect::Failed(why) => {
                     entry.live.refused(why, Some(Refusal::Failed));

@@ -252,6 +252,27 @@ pub async fn forward(
                     }
                 });
             }
+            Update::AgySession {
+                session,
+                cwd,
+                title,
+            } => {
+                // Recorded off the forward, so the project lists it across restarts (7b.38).
+                let hive = hive.clone();
+                tauri::async_runtime::spawn(async move {
+                    let at = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_millis() as u64);
+                    let saved = hive
+                        .with_state(move |state| {
+                            state.record_agy(&session, &cwd, title.as_deref(), at)
+                        })
+                        .await;
+                    if let Ok(Err(e)) | Err(e) = saved {
+                        eprintln!("hive: {e}");
+                    }
+                });
+            }
             Update::LocalSession { session, server } => {
                 // An agent on a local server (item 264) is recorded to it, as a session started
                 // from the picker is, so it resumes there; saved off the forward.

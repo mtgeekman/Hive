@@ -16,6 +16,7 @@
 pub mod agent_runs;
 pub mod agents;
 pub mod agy;
+pub mod agy_sessions;
 pub mod antigravity_paths;
 pub mod cache;
 pub mod chat;
