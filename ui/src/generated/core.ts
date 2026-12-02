@@ -1882,6 +1882,10 @@ defaultModel: string | null,
  */
 sandboxReady: boolean | null, };
 
+export type AgyChoice = { value: string, name: string, };
+
+export type AgyChoices = { models: Array<AgyChoice>, thought: Array<AgyChoice>, modes: Array<AgyChoice>, };
+
 export type CommandChoice = { name: string, description: string | null, hint: string | null, 
 /**
  * The other names it answers to, which the composer's list matches too.

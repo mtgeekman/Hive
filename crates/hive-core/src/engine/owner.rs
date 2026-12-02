@@ -1200,6 +1200,12 @@ impl Owner {
                         title: None,
                     });
                 }
+                AgyEffect::Options(options) => {
+                    let choices = crate::agy_sessions::AgyChoices::read(&options);
+                    if !choices.is_empty() {
+                        let _ = self.updates.send(Update::AgyChoices(choices));
+                    }
+                }
                 AgyEffect::Title(title) => {
                     let _ = self.updates.send(Update::AgySession {
                         session: key.clone(),

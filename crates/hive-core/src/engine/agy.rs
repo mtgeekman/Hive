@@ -57,6 +57,8 @@ pub(super) enum AgyEffect {
     Grew,
     /// agy named the session's title.
     Title(String),
+    /// agy's config options as it now says them: the pickers' lists.
+    Options(Vec<ConfigOption>),
 }
 
 /// The config options a session asks for, sent once it is open.
@@ -455,11 +457,12 @@ impl AgySession {
                     })];
                 }
                 let setup = SessionSetup::read(result.as_ref().unwrap_or(&Value::Null));
+                let mut effects = self.settle_text();
                 if !setup.config_options.is_empty() {
                     self.options = setup.config_options;
                     self.show_options(live);
+                    effects.push(AgyEffect::Options(self.options.clone()));
                 }
-                let mut effects = self.settle_text();
                 let session = match (&self.begin, setup.session_id) {
                     (Begin::New, Some(id)) => id,
                     (Begin::Load(id), _) => id.clone(),
@@ -641,7 +644,7 @@ impl AgySession {
             Update::ConfigOptions(options) => {
                 self.options = options;
                 self.show_options(live);
-                Vec::new()
+                vec![AgyEffect::Options(self.options.clone())]
             }
             Update::Mode(mode) => {
                 live.state.mode = Some(mode);

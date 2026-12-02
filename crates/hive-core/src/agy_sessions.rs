@@ -10,6 +10,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use ts_rs::TS;
 
 use crate::layout::write_whole;
 use crate::versioned::{self, Words};
@@ -32,12 +33,67 @@ pub struct AgyRecord {
     pub updated_ms: u64,
 }
 
+/// One value a picker offers: what agy takes, and the name it shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyChoice {
+    pub value: String,
+    pub name: String,
+}
+
+/// Antigravity's model, thinking level and mode lists as the newest session read them from agy
+/// (its config options), which the pickers offer before any session is open (the user's choice
+/// of 2026-12-01). Empty until a session has opened.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AgyChoices {
+    pub models: Vec<AgyChoice>,
+    pub thought: Vec<AgyChoice>,
+    pub modes: Vec<AgyChoice>,
+}
+
+impl AgyChoices {
+    /// The lists in agy's config options (`model`, `thought_level`, `mode`).
+    pub fn read(options: &[hive_protocol::acp::ConfigOption]) -> Self {
+        let list = |id: &str| {
+            options
+                .iter()
+                .find(|o| o.id == id)
+                .map(|o| {
+                    o.options
+                        .iter()
+                        .map(|v| AgyChoice {
+                            value: v.value.clone(),
+                            name: if v.name.is_empty() {
+                                v.value.clone()
+                            } else {
+                                v.name.clone()
+                            },
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        Self {
+            models: list("model"),
+            thought: list("thought_level"),
+            modes: list("mode"),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.models.is_empty() && self.thought.is_empty() && self.modes.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct AgyFile {
     #[serde(default)]
     version: u32,
     #[serde(default)]
     sessions: BTreeMap<String, AgyRecord>,
+    #[serde(default)]
+    choices: AgyChoices,
 }
 
 pub struct AgySessions {
@@ -60,6 +116,28 @@ impl AgySessions {
             read_only: loaded.read_only,
         };
         (store, loaded.notice)
+    }
+
+    /// The pickers' lists as the newest session read them.
+    pub fn choices(&self) -> AgyChoices {
+        self.file.choices.clone()
+    }
+
+    /// Keeps `choices` for the pickers; writes only when they changed, and never an empty set.
+    pub fn set_choices(&mut self, choices: AgyChoices) -> Result<(), String> {
+        if choices.is_empty() || choices == self.file.choices {
+            return Ok(());
+        }
+        let mut file = self.file.clone();
+        file.choices = choices;
+        file.version = VERSION;
+        let saved = match &self.read_only {
+            Some(why) => Err(io::Error::new(io::ErrorKind::PermissionDenied, why.clone())),
+            None => write_whole(&self.dir, FILE, &file),
+        };
+        saved.map_err(|e| format!("Antigravity's model list was not saved: {e}"))?;
+        self.file = file;
+        Ok(())
     }
 
     /// Every session listed, in no order.
@@ -150,5 +228,36 @@ mod tests {
         assert_eq!(records[0].title.as_deref(), Some("Run echo"));
         assert_eq!((records[0].started_ms, records[0].updated_ms), (10, 30));
         assert_eq!(records[0].cwd, "E:/p");
+    }
+
+    #[test]
+    fn the_pickers_lists_are_kept_and_an_empty_set_never_replaces_them() {
+        use hive_protocol::acp::{ConfigOption, OptionValue};
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut store, _) = AgySessions::load(tmp.path());
+        let option = |id: &str, values: &[(&str, &str)]| ConfigOption {
+            id: id.into(),
+            name: id.into(),
+            category: None,
+            current_value: None,
+            options: values
+                .iter()
+                .map(|(v, n)| OptionValue {
+                    value: (*v).into(),
+                    name: (*n).into(),
+                    description: None,
+                })
+                .collect(),
+        };
+        let choices = AgyChoices::read(&[
+            option("model", &[("gemini-4-neon", "Gemini 4 Neon")]),
+            option("thought_level", &[("low", "Low"), ("high", "High")]),
+            option("mode", &[("default", "Default")]),
+        ]);
+        store.set_choices(choices.clone()).unwrap();
+        store.set_choices(AgyChoices::default()).unwrap();
+        let (store, _) = AgySessions::load(tmp.path());
+        assert_eq!(store.choices(), choices);
+        assert_eq!(store.choices().models[0].name, "Gemini 4 Neon");
     }
 }

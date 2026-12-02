@@ -106,6 +106,8 @@ fn main() -> std::process::ExitCode {
                 commands::send,
                 commands::codex_models,
                 commands::codex_installed,
+                commands::agy_choices,
+                commands::agy_installed,
                 commands::answer,
                 commands::answer_site,
                 commands::answer_agent,

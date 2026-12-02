@@ -1222,6 +1222,20 @@ pub async fn codex_models(hive: Hold<'_>) -> Result<hive_core::engine::CodexMode
     hive.engine().codex_models().await
 }
 
+/// Antigravity's model, thinking and mode lists as the newest session read them (7b.38, the
+/// user's choice of 2026-12-01): empty until a session has opened.
+#[tauri::command]
+pub async fn agy_choices(hive: Hold<'_>) -> Result<hive_core::agy_sessions::AgyChoices, String> {
+    hive.with_state(|state| state.agy_choices()).await
+}
+
+/// Whether the `agy` Hive runs is on this machine (7b.38): the picker offers Antigravity only
+/// then. Nothing is started.
+#[tauri::command]
+pub fn agy_installed(hive: Hold<'_>) -> bool {
+    hive.engine().agy_installed()
+}
+
 /// Whether the `codex` Hive runs is on this machine (7b.30): the top bar shows Codex's limits only
 /// then. Found on the `PATH` as a start would find it; nothing is started.
 #[tauri::command]

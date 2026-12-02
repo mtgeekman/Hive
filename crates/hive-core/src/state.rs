@@ -1618,6 +1618,19 @@ impl State {
         Ok(())
     }
 
+    /// Antigravity's model, thinking and mode lists as the newest session read them (7b.38).
+    pub fn agy_choices(&self) -> crate::agy_sessions::AgyChoices {
+        self.agy_sessions.choices()
+    }
+
+    /// Keeps Antigravity's lists for the pickers (7b.38, the user's choice of 2026-12-01).
+    pub fn set_agy_choices(
+        &mut self,
+        choices: crate::agy_sessions::AgyChoices,
+    ) -> Result<(), String> {
+        self.agy_sessions.set_choices(choices)
+    }
+
     /// The state reading Antigravity sessions' rows from `logs`, the engine's (7b.38).
     pub fn with_agy_logs(mut self, logs: crate::agy::Logs) -> Self {
         self.agy_logs = logs;

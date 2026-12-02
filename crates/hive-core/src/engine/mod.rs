@@ -907,6 +907,9 @@ pub struct CommandChoice {
 pub enum Update {
     /// A session's live state changed.
     State(Box<LiveState>),
+    /// Antigravity's model, thinking and mode lists as a session read them (7b.38): the shell
+    /// keeps them for the pickers.
+    AgyChoices(crate::agy_sessions::AgyChoices),
     /// A line for bridge `conn` (7b.38): an answer of Hive's tool server to an Antigravity session.
     BridgeReply {
         conn: u64,
@@ -1399,6 +1402,8 @@ pub struct Engine {
     calls: mpsc::UnboundedSender<Call>,
     shared: Arc<Shared>,
     codex: Arc<codex_models::Catalog>,
+    /// `agy`, and the `PATH` its process would get, for whether it is installed (7b.38).
+    agy: Arc<(std::ffi::OsString, Option<std::ffi::OsString>)>,
 }
 
 /// What the handle reads without a round trip to the owner.
@@ -1420,6 +1425,16 @@ impl Engine {
             config.env.clone(),
             config.codex_models_cache.clone(),
         ));
+        let agy = Arc::new((
+            config.agy_program.clone(),
+            config
+                .env
+                .iter()
+                .rev()
+                .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+                .map(|(_, v)| v.clone())
+                .or_else(|| std::env::var_os("PATH")),
+        ));
         tokio::spawn(owner::run(
             config,
             received,
@@ -1432,6 +1447,7 @@ impl Engine {
                 calls,
                 shared,
                 codex,
+                agy,
             },
             updates_rx,
         )
@@ -1718,6 +1734,12 @@ impl Engine {
     /// nothing started.
     pub fn codex_installed(&self) -> bool {
         self.codex.installed()
+    }
+
+    /// Whether the `agy` Hive runs is on this machine (7b.38): the picker offers Antigravity only
+    /// then. Found on the `PATH` as a start would find it; nothing is started.
+    pub fn agy_installed(&self) -> bool {
+        installed(&self.agy.0, self.agy.1.as_deref())
     }
 
     /// Messages of `session`'s that its transcript shows taken into a turn already running (a

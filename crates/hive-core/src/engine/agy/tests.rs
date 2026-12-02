@@ -61,11 +61,15 @@ fn a03_runs_as_recorded() {
         now,
     )));
     let mut opened = None;
+    let mut lists = None;
     for line in agent_lines("a03-permission-allow") {
         let effects = agy.on_message(&mut live, parse(&line), now);
         for e in &effects {
             if let AgyEffect::Session(id) = e {
                 opened = Some(id.clone());
+            }
+            if let AgyEffect::Options(options) = e {
+                lists = Some(crate::agy_sessions::AgyChoices::read(options));
             }
         }
         out.extend(sent(&effects));
@@ -98,6 +102,13 @@ fn a03_runs_as_recorded() {
     assert_eq!(ids, [1, 2, 3, 4, 5]);
     assert_eq!(out[5]["result"]["outcome"]["optionId"], "allow");
     assert!(opened.is_some(), "agy named the session");
+    // The pickers' lists, as agy said them, go to the shell to keep (7b.38).
+    let lists = lists.expect("agy's options were passed on");
+    assert!(
+        lists.models.iter().any(|m| m.value == "gemini-4-neon"),
+        "{lists:?}"
+    );
+    assert!(lists.thought.iter().any(|t| t.value == "low"), "{lists:?}");
     let rows = entries(&log);
     assert!(matches!(&rows[0], Entry::Prompt { id, .. } if id == "u1"));
     let tool = rows

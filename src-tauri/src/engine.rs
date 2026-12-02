@@ -45,6 +45,9 @@ pub const SAVED_EVENT: &str = "instructions-saved";
 /// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
 
+/// Antigravity's model, thinking and mode lists as a session read them (7b.38), for the pickers.
+pub const AGY_CHOICES_EVENT: &str = "agy-choices";
+
 /// The engine for Hive's own processes, and the task that forwards what it says.
 /// `logs` are the Antigravity sessions' logs, which the window state opens their rows from;
 /// `bridge` is how those sessions reach Hive's tools (7b.38).
@@ -258,6 +261,19 @@ pub async fn forward(
                 });
             }
             Update::BridgeReply { conn, message } => crate::bridge::reply(conn, message),
+            Update::AgyChoices(choices) => {
+                let _ = app.emit(AGY_CHOICES_EVENT, &choices);
+                // Kept off the forward, for the pickers across restarts (7b.38).
+                let hive = hive.clone();
+                tauri::async_runtime::spawn(async move {
+                    let saved = hive
+                        .with_state(move |state| state.set_agy_choices(choices))
+                        .await;
+                    if let Ok(Err(e)) | Err(e) = saved {
+                        eprintln!("hive: {e}");
+                    }
+                });
+            }
             Update::AgySession {
                 session,
                 cwd,
