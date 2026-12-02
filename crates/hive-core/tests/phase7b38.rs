@@ -228,3 +228,34 @@ fn recording_an_antigravity_session_hands_back_the_overview_listing_it() {
         "the same record again changes nothing shown"
     );
 }
+
+/// The user's report, 2026-12-02: switching a new session to an Antigravity model made its tab
+/// go, with "Hive does not know this project's folder". The draft's agy started, and its log,
+/// empty and under the draft's id, opened as a session: the UI lets go of a draft whose session
+/// opens. A draft's log opens only once it holds a row, as a Claude draft only once its
+/// transcript exists; agy has named the session by then.
+#[test]
+fn an_antigravity_drafts_empty_log_is_no_session_yet() {
+    use hive_core::agy::{Entry, Log, Logs};
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let logs = Logs::default();
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(logs.clone());
+    let log = Log::new();
+    logs.insert("draft-1", log.clone());
+    assert!(
+        state.opening("draft-1").is_err(),
+        "an empty draft log opened"
+    );
+    log.push(&Entry::Prompt {
+        id: "u1".into(),
+        text: "hello".into(),
+        images: 0,
+    });
+    assert!(state.opening("draft-1").is_ok(), "a log with a row opens");
+}

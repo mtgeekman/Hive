@@ -2164,10 +2164,14 @@ impl State {
     /// What opening session `id` needs, to open it without the state.
     pub fn opening(&self, id: &str) -> Result<Opening, String> {
         let Some(session) = overview::session_of(&self.index, id) else {
-            // An Antigravity session has no file: its rows are its log's (7b.38).
+            // An Antigravity session has no file: its rows are its log's (7b.38). A draft's log
+            // is no session until it holds a row, as a Claude draft is none until its transcript
+            // exists: the UI lets go of a draft whose session opens (the user's report,
+            // 2026-12-02), and agy has named the session by its first row.
             let log = self
                 .agy_logs
                 .get(id)
+                .filter(|log| !log.is_empty())
                 .ok_or_else(|| format!("there is no session {id}"))?;
             return Ok(Opening {
                 id: id.to_owned(),
