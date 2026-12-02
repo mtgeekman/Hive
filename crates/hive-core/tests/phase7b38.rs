@@ -115,3 +115,34 @@ fn an_antigravity_sessions_log_opens_as_rows_and_grows() {
         "a prompt, the call and the reply"
     );
 }
+
+/// An Antigravity session has no file the index lists: the state opens its rows from the log the
+/// engine keeps under its id, and says plainly when there is none.
+#[test]
+fn the_state_opens_an_antigravity_session_from_its_log() {
+    use hive_core::agy::{Entry, Log, Logs};
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let logs = Logs::default();
+    let log = Log::new();
+    log.push(&Entry::Prompt {
+        id: "hive-u1".into(),
+        text: "hello".into(),
+        images: 0,
+    });
+    log.push(&Entry::Reply {
+        id: "r1".into(),
+        text: "hi".into(),
+    });
+    logs.insert("agy-session", log);
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(logs);
+    let (page, _) = state.open_session("agy-session").unwrap();
+    let ids: Vec<&str> = page.items.iter().map(|i| i.id.as_str()).collect();
+    assert_eq!(ids, ["agy:hive-u1", "agy:r1"]);
+    assert!(state.open_session("no-such-session").is_err());
+}

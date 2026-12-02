@@ -236,7 +236,9 @@ pub fn start(app: &AppHandle, early: Option<EarlyScan>) -> Result<(), String> {
         ),
     };
     let (signals, received) = mpsc::unbounded_channel();
-    let (engine, updates) = crate::engine::start();
+    // The Antigravity sessions' logs (7b.38): the engine writes them, the state opens their rows.
+    let agy_logs = hive_core::agy::Logs::default();
+    let (engine, updates) = crate::engine::start(agy_logs.clone());
     let hive = Arc::new(Hive {
         state: Ready::new(),
         login_told: Ready::new(),
@@ -267,7 +269,8 @@ pub fn start(app: &AppHandle, early: Option<EarlyScan>) -> Result<(), String> {
             let state = match early {
                 Some(state) => state,
                 None => open_state(root, &layout_dir),
-            };
+            }
+            .with_agy_logs(agy_logs);
             let copies = state.for_engine();
             for problem in tauri::async_runtime::block_on(copies.give(&engine)) {
                 eprintln!("hive: {problem}");

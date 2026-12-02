@@ -6,11 +6,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hive_protocol::codex::{Preset, TurnSettings};
-use hive_protocol::driver::CodexSpawn;
+use hive_protocol::driver::{AgySpawn, CodexSpawn};
 use hive_protocol::{Child, ChildEvent, ChildEventKind, ChildId, Driver, Outbound};
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::MissedTickBehavior;
 
+use super::agy::{AgyEffect, AgySession, AgySettings, Begin as AgyBegin};
 use super::codex::{Begin, CodexEffect, CodexSession};
 use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession, now_ms};
@@ -38,6 +39,9 @@ struct Entry {
     /// Set for a Codex session (7b.28): its process speaks Codex's protocol, and `live` holds
     /// only what is published.
     codex: Option<CodexSession>,
+    /// Set for an Antigravity session (7b.38): its process speaks ACP, and `live` holds only
+    /// what is published.
+    agy: Option<AgySession>,
     child: Option<Child>,
     target: Target,
     /// Lines for the process that were ready before it was.
@@ -259,6 +263,18 @@ impl Owner {
         let now = Instant::now();
         match command {
             Command::Warm(target) => self.ensure(target, now),
+            Command::Send(target, message) if target.engine == Some(Engine::Antigravity) => {
+                let session = target.session.clone();
+                let blocks = agy_blocks(&message)?;
+                self.ensure(target, now)?;
+                let entry = self.entry(&session)?;
+                let Some(agy) = entry.agy.as_mut() else {
+                    return Err("The session is not an Antigravity one.".into());
+                };
+                let effects = agy.prompt(&mut entry.live, &message.uuid, blocks, now);
+                self.apply_agy(&session, effects);
+                Ok(())
+            }
             Command::Send(target, message) => {
                 let session = target.session.clone();
                 if target.engine == Some(Engine::Codex) && !message.attachments.is_empty() {
@@ -285,6 +301,13 @@ impl Owner {
                 {
                     let effects = codex.answer(&mut entry.live, &request_id, choice, now)?;
                     self.apply_codex(&session, effects);
+                    return Ok(());
+                }
+                if let Some(entry) = self.entries.get_mut(&session)
+                    && let Some(agy) = entry.agy.as_mut()
+                {
+                    let effects = agy.answer(&mut entry.live, &request_id, choice, now)?;
+                    self.apply_agy(&session, effects);
                     return Ok(());
                 }
                 let effects = self.running(&session)?.answer(&request_id, choice, now)?;
@@ -495,11 +518,21 @@ impl Owner {
                     self.apply_codex(&session, effects);
                     return Ok(());
                 }
+                if let Some(entry) = self.entries.get_mut(&session)
+                    && let Some(agy) = entry.agy.as_mut()
+                {
+                    let effects = agy.interrupt(&mut entry.live, now)?;
+                    self.apply_agy(&session, effects);
+                    return Ok(());
+                }
                 let effects = self.running(&session)?.interrupt(now)?;
                 self.apply(&session, effects);
                 Ok(())
             }
             Command::SetModel(session, model) => {
+                if self.agy_entry(&session).is_some() {
+                    return self.agy_option(&session, "model", model);
+                }
                 if let Some(entry) = self.codex_entry(&session) {
                     // Another model starts at its own default effort: the one picked may be one
                     // it does not take (7b.29 review finding 6). Another than the one it runs on,
@@ -535,6 +568,9 @@ impl Owner {
                 Ok(())
             }
             Command::SetEffort(session, level) => {
+                if self.agy_entry(&session).is_some() {
+                    return self.agy_option(&session, "thought_level", level);
+                }
                 if let Some(entry) = self.codex_entry(&session) {
                     entry.target.effort = Some(level.clone());
                     if let Some(codex) = entry.codex.as_mut() {
@@ -571,6 +607,9 @@ impl Owner {
                 Ok(())
             }
             Command::SetMode(session, mode) => {
+                if self.agy_entry(&session).is_some() {
+                    return self.agy_option(&session, "mode", mode);
+                }
                 if let Some(entry) = self.codex_entry(&session) {
                     let preset = Preset::named(&mode)
                         .ok_or_else(|| format!("{mode} is not one of Codex's presets."))?;
@@ -650,6 +689,40 @@ impl Owner {
             .filter(|e| e.codex.is_some() || e.target.engine == Some(Engine::Codex))
     }
 
+    /// An Antigravity session's entry (7b.38), whether its process runs, starts or sleeps.
+    fn agy_entry(&mut self, session: &str) -> Option<&mut Entry> {
+        self.entries
+            .get_mut(session)
+            .filter(|e| e.agy.is_some() || e.target.engine == Some(Engine::Antigravity))
+    }
+
+    /// One of an Antigravity session's config options picked (7b.38): sent now while its session
+    /// is open, else kept for its next start.
+    fn agy_option(&mut self, session: &str, config: &str, value: String) -> Result<(), String> {
+        let Some(entry) = self.agy_entry(session) else {
+            return Err("The session is not an Antigravity one.".into());
+        };
+        match config {
+            "model" => entry.target.model = Some(value.clone()),
+            "thought_level" => entry.target.effort = Some(value.clone()),
+            _ => entry.target.mode = Some(value.clone()),
+        }
+        let effects = match entry.agy.as_mut() {
+            Some(agy) => agy.set_option(&mut entry.live, config, &value),
+            None => {
+                match config {
+                    "model" => entry.live.state.model = Some(value),
+                    "thought_level" => entry.live.state.effort = Some(value),
+                    _ => entry.live.state.mode = Some(value),
+                }
+                entry.live.changed = true;
+                Vec::new()
+            }
+        };
+        self.apply_agy(session, effects);
+        Ok(())
+    }
+
     /// The live state of a session whose process runs.
     fn running(&mut self, session: &str) -> Result<&mut LiveSession, String> {
         let entry = self.entry(session)?;
@@ -659,6 +732,11 @@ impl Owner {
         // What a Codex session takes is routed before this (7b.28): a message, Stop, a card.
         if entry.codex.is_some() {
             return Err("A Codex session does not take that in this version of Hive.".into());
+        }
+        if entry.agy.is_some() {
+            return Err(
+                "An Antigravity session does not take that in this version of Hive.".into(),
+            );
         }
         Ok(&mut entry.live)
     }
@@ -708,6 +786,7 @@ impl Owner {
             Entry {
                 live,
                 codex: None,
+                agy: None,
                 child: None,
                 target: target.clone(),
                 held: Vec::new(),
@@ -755,6 +834,29 @@ impl Owner {
             return self.spawn(&session, now);
         }
         entry.codex = None;
+        // An Antigravity session's process takes its session anew each start (7b.38): a new one
+        // for a draft (whose first message opens it), or the session's own, loaded and replayed
+        // into a fresh log. agy keeps no listing of where a session is live, so none is checked.
+        if entry.target.engine == Some(Engine::Antigravity) {
+            let begin = if entry.target.start == Start::New {
+                AgyBegin::New
+            } else {
+                AgyBegin::Load(session.clone())
+            };
+            let settings = AgySettings {
+                model: entry.target.model.clone(),
+                thought: entry.target.effort.clone(),
+                mode: entry.target.mode.clone(),
+            };
+            entry.live.state.model = settings.model.clone();
+            entry.live.state.effort = settings.thought.clone();
+            entry.live.state.mode = settings.mode.clone();
+            let log = crate::agy::Log::new();
+            self.config.agy_logs.insert(&session, log.clone());
+            entry.agy = Some(AgySession::new(begin, &entry.target.cwd, settings, log));
+            return self.spawn(&session, now);
+        }
+        entry.agy = None;
         if entry.target.start == Start::Resume && self.config.check_before_resume {
             let program = self.config.program.clone();
             let env = self.config.env.clone();
@@ -829,6 +931,9 @@ impl Owner {
     fn spawn(&mut self, session: &str, now: Instant) -> Result<(), String> {
         if self.entries.get(session).is_some_and(|e| e.codex.is_some()) {
             return self.spawn_codex(session, now);
+        }
+        if self.entries.get(session).is_some_and(|e| e.agy.is_some()) {
+            return self.spawn_agy(session, now);
         }
         // Room on its local server, made only now that it starts (7b.31 review finding 2): after
         // every refusal, a resume's live check among them, so nothing stops for a start that
@@ -945,6 +1050,89 @@ impl Owner {
         self.apply_codex(session, effects);
         self.pool(now);
         Ok(())
+    }
+
+    /// Starts an Antigravity session's `agy acp` (7b.38), telemetry off.
+    fn spawn_agy(&mut self, session: &str, now: Instant) -> Result<(), String> {
+        let entry = self.entries.get_mut(session).expect("ensured");
+        let mut options = AgySpawn::new(self.config.agy_program.clone(), &entry.target.cwd);
+        options.env = self.config.env.clone();
+        let child = match self.driver.spawn_agy(&options) {
+            Ok(child) => child,
+            Err(e) => {
+                let why = format!("Hive could not start agy: {e}");
+                entry.live.state.sent.clear();
+                entry.live.refused(why.clone(), Some(Refusal::Failed));
+                return Err(why);
+            }
+        };
+        let pid = child.pid();
+        self.children.insert(child.id(), session.to_owned());
+        self.shared.pids.lock().insert(pid, session.to_owned());
+        entry.live.last_used = now;
+        entry.live.is_agent = entry.target.agent_of.is_some();
+        entry.live.state.agent_of = entry.target.agent_of.clone();
+        entry.live.chat = entry.target.chat;
+        let effects = match entry.agy.as_mut() {
+            Some(agy) => agy.spawned(&mut entry.live, pid),
+            None => Vec::new(),
+        };
+        entry.child = Some(child);
+        self.apply_agy(session, effects);
+        self.pool(now);
+        Ok(())
+    }
+
+    /// What an Antigravity session's state machine asks for (7b.38).
+    fn apply_agy(&mut self, session: &str, effects: Vec<AgyEffect>) {
+        let now = Instant::now();
+        let mut key = session.to_owned();
+        let mut failed = false;
+        for effect in effects {
+            let Some(entry) = self.entries.get_mut(&key) else {
+                return;
+            };
+            match effect {
+                AgyEffect::Send(line) => {
+                    let sent = entry
+                        .child
+                        .as_ref()
+                        .is_some_and(|c| c.send_acp(&line).is_ok());
+                    if !sent {
+                        entry.live.state.notice =
+                            Some("The agy process stopped taking input.".into());
+                        entry.live.changed = true;
+                    }
+                }
+                AgyEffect::Text(delta) => {
+                    if let Some(state) = self.shared.states.lock().get_mut(&delta.session) {
+                        delta.apply_to(state);
+                    }
+                    delta.apply_to(&mut entry.live.state);
+                    let _ = self.updates.send(Update::Text(delta));
+                }
+                AgyEffect::Grew => entry.live.follow_now(now),
+                AgyEffect::Session(id) => {
+                    // A draft's session is named: the session is agy's from now. Only a new one's:
+                    // a loaded session is the one asked for.
+                    if key != id && entry.target.start == Start::New {
+                        self.config.agy_logs.rename(&key, &id);
+                        self.rekey(&key, &id);
+                        key = id;
+                    }
+                }
+                AgyEffect::Failed(why) => {
+                    entry.live.refused(why, Some(Refusal::Failed));
+                    failed = true;
+                }
+            }
+        }
+        if failed {
+            self.stop(&key, now);
+            if let Some(entry) = self.entries.get_mut(&key) {
+                entry.live.changed = true;
+            }
+        }
     }
 
     /// What a Codex session's state machine asks for (7b.28).
@@ -1953,14 +2141,20 @@ impl Owner {
                     entry.live.changed = true;
                 }
             },
-            // No session runs on agy yet (7b.38 builds them): a line from one is skipped, said.
-            ChildEventKind::Acp(_) => {
-                entry.live.state.notice = Some(
-                    "An Antigravity line reached a session that is not one; Hive skipped it."
-                        .into(),
-                );
-                entry.live.changed = true;
-            }
+            ChildEventKind::Acp(message) => match entry.agy.as_mut() {
+                Some(agy) => {
+                    let effects = agy.on_message(&mut entry.live, message, now);
+                    self.apply_agy(&session, effects);
+                    return;
+                }
+                None => {
+                    entry.live.state.notice = Some(
+                        "An Antigravity line reached a session that is not one; Hive skipped it."
+                            .into(),
+                    );
+                    entry.live.changed = true;
+                }
+            },
             ChildEventKind::Exited(exit) => {
                 self.children.remove(&event.child);
                 if let Some(child) = entry.child.take() {
@@ -1969,6 +2163,10 @@ impl Owner {
                 entry.live.exited(Some(&exit), now);
                 if let Some(codex) = entry.codex.as_mut() {
                     codex.exited(&mut entry.live);
+                }
+                if let Some(agy) = entry.agy.as_mut() {
+                    let effects = agy.exited(&mut entry.live);
+                    self.apply_agy(&session, effects);
                 }
                 // A withdrawal still waiting has no word coming: its caller hears so.
                 self.withdrawals.retain(|(s, _), _| *s != session);
@@ -2018,6 +2216,10 @@ impl Owner {
         }
         if let Some(codex) = entry.codex.as_mut() {
             codex.exited(&mut entry.live);
+        }
+        // What an Antigravity session streamed is written as it stood.
+        if let Some(agy) = entry.agy.as_mut() {
+            let _ = agy.exited(&mut entry.live);
         }
         // A Codex agent stopped before its thread was named never will be (review finding 1).
         self.codex_agent_failed(session, "it was stopped before Codex named its thread");
@@ -2126,6 +2328,10 @@ impl Owner {
         {
             return None;
         }
+        // An Antigravity draft's message waits for its session: not one to stop (7b.38).
+        if entry.agy.as_ref().is_some_and(AgySession::waiting) {
+            return None;
+        }
         Some(entry.live.slot())
     }
 
@@ -2146,6 +2352,38 @@ impl Owner {
             let _ = self.updates.send(Update::State(Box::new(state)));
         }
     }
+}
+
+/// A message as an Antigravity prompt (7b.38): its text, a text file's contents after it, and
+/// its images; agy takes no PDF.
+fn agy_blocks(message: &super::Outgoing) -> Result<Vec<hive_protocol::acp::PromptBlock>, String> {
+    use hive_protocol::acp::PromptBlock;
+    let mut text = message.text.clone();
+    let mut images = Vec::new();
+    for attachment in &message.attachments {
+        match attachment {
+            super::OutgoingAttachment::Image { media_type, data } => {
+                images.push(PromptBlock::Image {
+                    mime_type: media_type.clone(),
+                    data: data.clone(),
+                })
+            }
+            super::OutgoingAttachment::Text { title, text: body } => {
+                text.push_str(&format!(
+                    "\n\n{}:\n{body}",
+                    title.as_deref().unwrap_or("A file")
+                ));
+            }
+            super::OutgoingAttachment::Pdf { .. } => {
+                return Err("An Antigravity session takes no PDF in this version of Hive.".into());
+            }
+        }
+    }
+    let mut blocks = images;
+    if !text.trim().is_empty() {
+        blocks.push(PromptBlock::Text(text));
+    }
+    Ok(blocks)
 }
 
 /// What a Codex session's turns run on, from its target (7b.29): a mode that is none of Codex's
@@ -2275,6 +2513,7 @@ mod agent_tests {
             Entry {
                 live: LiveSession::new("parent", Instant::now()),
                 codex: None,
+                agy: None,
                 child: None,
                 target: parent,
                 held: Vec::new(),
@@ -3141,6 +3380,7 @@ mod agent_tests {
             Entry {
                 live: agent,
                 codex: None,
+                agy: None,
                 child: None,
                 target,
                 held: Vec::new(),
@@ -3289,6 +3529,7 @@ mod agent_tests {
                     &target.cwd,
                     TurnSettings::default(),
                 )),
+                agy: None,
                 child: None,
                 target,
                 held: Vec::new(),

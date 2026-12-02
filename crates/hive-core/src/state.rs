@@ -248,6 +248,9 @@ pub struct State {
     /// Antigravity's data directory (7b.38), which no session's preview tools open and the file
     /// pane never writes; `None` until the shell names it ([`State::closing_antigravity`]).
     antigravity: Option<crate::antigravity_paths::AntigravityRoot>,
+    /// The open Antigravity sessions' logs (7b.38), shared with the engine, which writes them:
+    /// such a session has no file, so its rows open from its log.
+    agy_logs: crate::agy::Logs,
     index: Index,
     layout: LayoutStore,
     /// What loading the layout file reported.
@@ -312,6 +315,7 @@ impl State {
             root,
             codex,
             antigravity: None,
+            agy_logs: crate::agy::Logs::default(),
             index,
             layout: store,
             load_notice: notice,
@@ -1583,6 +1587,12 @@ impl State {
         }
     }
 
+    /// The state reading Antigravity sessions' rows from `logs`, the engine's (7b.38).
+    pub fn with_agy_logs(mut self, logs: crate::agy::Logs) -> Self {
+        self.agy_logs = logs;
+        self
+    }
+
     /// The state with Antigravity's data directory closed (7b.38, the spec's amendment of
     /// 2026-11-27): no session's preview tools open a file in it (it holds `agy`'s sign-in), and
     /// the file pane writes nothing there.
@@ -2103,12 +2113,25 @@ impl State {
 
     /// What opening session `id` needs, to open it without the state.
     pub fn opening(&self, id: &str) -> Result<Opening, String> {
-        let session = overview::session_of(&self.index, id)
-            .ok_or_else(|| format!("there is no session {id}"))?;
+        let Some(session) = overview::session_of(&self.index, id) else {
+            // An Antigravity session has no file: its rows are its log's (7b.38).
+            let log = self
+                .agy_logs
+                .get(id)
+                .ok_or_else(|| format!("there is no session {id}"))?;
+            return Ok(Opening {
+                id: id.to_owned(),
+                file: PathBuf::from(format!("agy:{id}")),
+                engine: crate::index::Engine::Antigravity,
+                log: Some(log),
+                cache: self.cache.clone(),
+            });
+        };
         Ok(Opening {
             id: id.to_owned(),
             file: session.file.clone(),
             engine: session.engine,
+            log: None,
             cache: self.cache.clone(),
         })
     }
@@ -2342,6 +2365,8 @@ pub struct Opening {
     file: PathBuf,
     /// Whose session it is: a Codex one opens its rollout (7b.28).
     engine: crate::index::Engine,
+    /// An Antigravity session's log, which it opens from in place of a file (7b.38).
+    log: Option<crate::agy::Log>,
     cache: Arc<MemoryCache>,
 }
 
@@ -2360,8 +2385,9 @@ impl Opening {
     pub fn transcript(&self) -> Result<Shared, String> {
         let (shared, _) = self
             .cache
-            .get_or_open(&self.id, &mut || {
-                OpenTranscript::open_as(&self.file, self.engine)
+            .get_or_open(&self.id, &mut || match &self.log {
+                Some(log) => Ok(OpenTranscript::open_agy(log.clone(), &self.id)),
+                None => OpenTranscript::open_as(&self.file, self.engine),
             })
             .map_err(|e| format!("cannot open {}: {e}", self.file.display()))?;
         Ok(shared)

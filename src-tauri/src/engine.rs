@@ -46,8 +46,10 @@ pub const SAVED_EVENT: &str = "instructions-saved";
 pub const CLOSE_EVENT: &str = "close-asked";
 
 /// The engine for Hive's own processes, and the task that forwards what it says.
-pub fn start() -> (Engine, mpsc::UnboundedReceiver<Update>) {
+/// `logs` are the Antigravity sessions' logs, which the window state opens their rows from.
+pub fn start(logs: hive_core::agy::Logs) -> (Engine, mpsc::UnboundedReceiver<Update>) {
     let mut config = EngineConfig::new(program());
+    config.agy_logs = logs;
     config.customize = crate::bench::replays();
     // Each process gets the preview pane's tools (Phase 7b.6), which `preview::run` carries out.
     config.host_tools = true;

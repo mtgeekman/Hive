@@ -127,6 +127,10 @@ pub struct EngineConfig {
     /// fake-codex replaying a probe recorded without them keeps it off, as fake-codex refuses a
     /// request its recording lacks.
     pub codex_refresh: bool,
+    /// `agy` on PATH, or another (fake-agy in tests), for an Antigravity session (7b.38).
+    pub agy_program: OsString,
+    /// The open Antigravity sessions' logs, which the window state opens their rows from.
+    pub agy_logs: crate::agy::Logs,
 }
 
 /// The pids `claude agents --json` may list a process of Hive's under, for a check on `session`,
@@ -172,6 +176,8 @@ impl EngineConfig {
             codex_program: OsString::from("codex"),
             codex_models_cache: None,
             codex_refresh: false,
+            agy_program: OsString::from("agy"),
+            agy_logs: crate::agy::Logs::default(),
         }
     }
 }

@@ -21,10 +21,6 @@
 //! A session's model, thinking level and mode are `agy`'s config options (probe a07), set with
 //! `session/set_config_option` once the session is open and kept until then.
 
-// The owner starts and drives these sessions in the next step of 7b.38; until then the accessors
-// it will call are unused outside the tests.
-#![allow(dead_code)]
-
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -150,17 +146,9 @@ impl AgySession {
         }
     }
 
-    /// The session's lines, which its open transcript reads.
-    pub(super) fn log(&self) -> &Log {
-        &self.log
-    }
-
-    /// agy's config options as it last said them: the picker's model, thinking and mode lists.
-    pub(super) fn options(&self) -> &[ConfigOption] {
-        &self.options
-    }
-
-    /// The session's last reply (an agent's caller reads it).
+    /// The session's last reply, which an agent's caller reads (`start_agent` on Antigravity
+    /// comes in 7b.39; until then only the tests read it).
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) fn reply(&self) -> Option<&str> {
         self.reply.as_deref()
     }

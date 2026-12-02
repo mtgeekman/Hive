@@ -90,6 +90,29 @@ impl Log {
     }
 }
 
+/// Each open Antigravity session's log, by session id, shared by the engine, which makes and
+/// renames them, and the window state, which opens a session's rows from its log.
+#[derive(Debug, Clone, Default)]
+pub struct Logs(Arc<parking_lot::Mutex<std::collections::HashMap<String, Log>>>);
+
+impl Logs {
+    pub fn insert(&self, session: &str, log: Log) {
+        self.0.lock().insert(session.to_owned(), log);
+    }
+
+    pub fn get(&self, session: &str) -> Option<Log> {
+        self.0.lock().get(session).cloned()
+    }
+
+    /// A new session takes the id agy named it by.
+    pub fn rename(&self, from: &str, to: &str) {
+        let mut logs = self.0.lock();
+        if let Some(log) = logs.remove(from) {
+            logs.insert(to.to_owned(), log);
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
