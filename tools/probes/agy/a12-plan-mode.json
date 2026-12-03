@@ -1,0 +1,61 @@
+{
+  "description": "agy 1.5.21 over ACP, as Hive starts a read-only agent (7b.39, decided 2026-12-03): a new session switched to Plan mode with session/set_config_option, then a prompt asking for a file to be written, so the recording shows what Plan mode does with a write (a plan, a permission request, or the write itself).",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "session/request_permission": {
+          "pickKind": "reject_once"
+        }
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "session": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "mode",
+        "value": "plan"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Create a file named plan-probe.txt in this folder containing the word ok. Keep your answer short."
+          }
+        ]
+      },
+      "timeout": 240
+    }
+  ]
+}
