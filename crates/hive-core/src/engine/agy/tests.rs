@@ -500,3 +500,30 @@ fn r4_a_turns_end_takes_a_waiting_card_with_it() {
         "{out:?}"
     );
 }
+/// Finding 6: Allow and Deny take agy's lasting option when it offers no one-time one, never
+/// `cancelled`, which ends the turn.
+#[test]
+fn r6_allow_and_deny_fall_back_to_the_lasting_option() {
+    let request = |id: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":"{id}","method":"session/request_permission","params":{{"sessionId":"s","toolCall":{{"toolCallId":"c-{id}","title":"Run x","kind":"execute"}},"options":[{{"optionId":"always","name":"Always","kind":"allow_always"}},{{"optionId":"never","name":"Never","kind":"reject_always"}}]}}}}"#
+        )
+    };
+    let mut agy = AgySession::new(
+        Begin::Load("s".into()),
+        "E:/p",
+        AgySettings::default(),
+        Log::new(),
+    );
+    let mut live = LiveSession::new("s", Instant::now());
+    let now = Instant::now();
+    for (id, choice, option) in [
+        ("p1", Choice::Allow, "always"),
+        ("p2", Choice::Deny { message: None }, "never"),
+    ] {
+        let _ = agy.on_message(&mut live, parse(&request(id)), now);
+        let card = live.state.cards.last().expect("a card").request_id.clone();
+        let out = sent(&agy.answer(&mut live, &card, choice, now).unwrap());
+        assert_eq!(out[0]["result"]["outcome"]["optionId"], option, "{out:?}");
+    }
+}

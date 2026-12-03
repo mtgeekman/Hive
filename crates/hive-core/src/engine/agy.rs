@@ -400,13 +400,21 @@ impl AgySession {
                 .find(|o| o.kind == kind)
                 .map(|o| o.option_id.clone())
         };
+        // With no one-time option, the lasting one: no option sends `cancelled`, which ends the
+        // turn rather than allowing or refusing the call (review finding 6).
         let (word, option) = match &choice {
-            Choice::Allow => ("allowed", kind_of("allow_once")),
+            Choice::Allow => (
+                "allowed",
+                kind_of("allow_once").or_else(|| kind_of("allow_always")),
+            ),
             Choice::Always => (
                 "always",
                 kind_of("allow_always").or_else(|| kind_of("allow_once")),
             ),
-            Choice::Deny { .. } | Choice::Answers { .. } => ("denied", kind_of("reject_once")),
+            Choice::Deny { .. } | Choice::Answers { .. } => (
+                "denied",
+                kind_of("reject_once").or_else(|| kind_of("reject_always")),
+            ),
         };
         if let Some(card) = card {
             live.state.decisions.push(Decision {
