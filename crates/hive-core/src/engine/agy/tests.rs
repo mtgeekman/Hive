@@ -404,18 +404,11 @@ fn r1_a_restart_on_a_log_with_rows_writes_no_id_already_there() {
     }
 }
 /// Finding 2: the process ending (a crash, Stop from the tab, the pool, Hive quitting) says the
-/// rows settled, so what streamed reaches Hive's copy; a session agy never named says nothing.
+/// rows settled, so what streamed reaches Hive's copy, once agy has answered the session (that
+/// side, and a load cut short, are rr1's); a draft agy never named says nothing.
 #[test]
-fn r2_the_process_ending_says_the_named_sessions_rows_settled() {
+fn r2_a_draft_agy_never_named_says_nothing_settled() {
     let mut live = LiveSession::new("s", Instant::now());
-    let mut named = AgySession::new(
-        Begin::Load("s".into()),
-        "E:/p",
-        AgySettings::default(),
-        Log::new(),
-    );
-    let effects = named.exited(&mut live);
-    assert!(effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
     let mut unnamed = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
     let effects = unnamed.exited(&mut live);
     assert!(!effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
@@ -526,4 +519,32 @@ fn r6_allow_and_deny_fall_back_to_the_lasting_option() {
         let out = sent(&agy.answer(&mut live, &card, choice, now).unwrap());
         assert_eq!(out[0]["result"]["outcome"]["optionId"], option, "{out:?}");
     }
+}
+
+/// Re-review RR1 (7b.38): a load cut short (a crash, a stop, the pool) before agy answers
+/// `session/load` says nothing settled, so part of a replay never becomes Hive's copy, which would
+/// hide Load conversation and skip every later replay; once agy has answered, its end does.
+#[test]
+fn rr1_a_load_cut_short_before_its_answer_says_nothing_settled() {
+    let mut live = LiveSession::new("s", Instant::now());
+    let begin = Begin::Load("efde7b82-2ef4-459a-b79b-e294dcd72d14".into());
+    let mut cut = AgySession::new(begin.clone(), "E:/p", AgySettings::default(), Log::new());
+    let _ = cut.spawned(&mut live, 7);
+    let lines = agent_lines("a06-load");
+    // The handshake and part of the replay, not the load's answer.
+    for line in lines.iter().take_while(|l| !l.contains("\"id\":2")).take(3) {
+        let _ = cut.on_message(&mut live, parse(line), Instant::now());
+    }
+    let effects = cut.exited(&mut live);
+    assert!(!effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
+    let mut whole = AgySession::new(begin, "E:/p", AgySettings::default(), Log::new());
+    let _ = whole.spawned(&mut live, 7);
+    for line in &lines {
+        let _ = whole.on_message(&mut live, parse(line), Instant::now());
+        if line.contains("\"id\":2") {
+            break;
+        }
+    }
+    let effects = whole.exited(&mut live);
+    assert!(effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
 }

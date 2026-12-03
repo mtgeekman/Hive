@@ -828,6 +828,9 @@ impl AgySession {
         for call in open {
             effects.extend(self.write_call(call));
         }
+        // Only a session agy answered has rows that are its own: a load cut short holds part of
+        // a replay, which as Hive's copy would hide Load conversation (re-review RR1).
+        let answered = self.ready;
         self.ready = false;
         self.initialized = false;
         self.prompting = false;
@@ -841,8 +844,8 @@ impl AgySession {
             live.state.notice = Some(format!("The agy process ended{rest}"));
         }
         // What it wrote reaches Hive's copy, as a turn's end does (review finding 2); a session
-        // agy never named has no rows and no copy.
-        if self.session.is_some() {
+        // agy never answered has no rows of its own and no copy.
+        if answered && self.session.is_some() {
             effects.push(AgyEffect::Settled);
         }
         effects
