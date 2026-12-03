@@ -403,3 +403,20 @@ fn r1_a_restart_on_a_log_with_rows_writes_no_id_already_there() {
         assert!(!held.contains(&id), "{id} is already a row's id ({held:?})");
     }
 }
+/// Finding 2: the process ending (a crash, Stop from the tab, the pool, Hive quitting) says the
+/// rows settled, so what streamed reaches Hive's copy; a session agy never named says nothing.
+#[test]
+fn r2_the_process_ending_says_the_named_sessions_rows_settled() {
+    let mut live = LiveSession::new("s", Instant::now());
+    let mut named = AgySession::new(
+        Begin::Load("s".into()),
+        "E:/p",
+        AgySettings::default(),
+        Log::new(),
+    );
+    let effects = named.exited(&mut live);
+    assert!(effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
+    let mut unnamed = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
+    let effects = unnamed.exited(&mut live);
+    assert!(!effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
+}

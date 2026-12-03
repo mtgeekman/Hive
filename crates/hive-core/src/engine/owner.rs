@@ -2344,9 +2344,11 @@ impl Owner {
         if let Some(codex) = entry.codex.as_mut() {
             codex.exited(&mut entry.live);
         }
-        // What an Antigravity session streamed is written as it stood.
-        if let Some(agy) = entry.agy.as_mut() {
-            let _ = agy.exited(&mut entry.live);
+        // What an Antigravity session streamed is written as it stood, and reaches Hive's copy
+        // (review finding 2): its effects are applied, not dropped.
+        let agy = entry.agy.as_mut().map(|agy| agy.exited(&mut entry.live));
+        if let Some(effects) = agy {
+            self.apply_agy(session, effects);
         }
         // A Codex agent stopped before its thread was named never will be (review finding 1).
         self.codex_agent_failed(session, "it was stopped before Codex named its thread");

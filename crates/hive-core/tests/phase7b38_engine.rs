@@ -205,3 +205,32 @@ async fn load_conversation_replays_below_the_notice() {
     assert!(matches!(&entries[1], Entry::Prompt { text, .. } if text.contains("heather")));
     assert!(matches!(&entries[2], Entry::Reply { .. }));
 }
+
+/// Review finding 2 (7b.38): stopping the session's process (here Stop from its tab) says its
+/// rows settled, so what it wrote reaches Hive's copy, as a turn's end does.
+#[tokio::test(flavor = "multi_thread")]
+async fn r2_a_stop_says_the_sessions_rows_settled() {
+    let logs = Logs::default();
+    let (engine, mut updates) = engine("a02-text", &logs);
+    let mut target = draft("draft-r2");
+    target.model = None;
+    target.effort = None;
+    engine
+        .send(
+            target,
+            Outgoing {
+                uuid: "hive-u1".into(),
+                text: "Reply with exactly: ok".into(),
+                attachments: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let seen = until(&mut updates, |u| matches!(u, Update::AgyLog { .. })).await;
+    let Some(Update::AgyLog { session }) = seen.last().cloned() else {
+        unreachable!()
+    };
+    engine.stop(&session).await.unwrap();
+    let seen = until(&mut updates, |u| matches!(u, Update::AgyLog { .. })).await;
+    assert!(matches!(seen.last(), Some(Update::AgyLog { session: s }) if *s == session));
+}

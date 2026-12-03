@@ -811,6 +811,11 @@ impl AgySession {
         {
             live.state.notice = Some(format!("The agy process ended{rest}"));
         }
+        // What it wrote reaches Hive's copy, as a turn's end does (review finding 2); a session
+        // agy never named has no rows and no copy.
+        if self.session.is_some() {
+            effects.push(AgyEffect::Settled);
+        }
         effects
     }
 }
