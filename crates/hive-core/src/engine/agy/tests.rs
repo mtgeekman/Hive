@@ -493,10 +493,12 @@ fn r4_a_turns_end_takes_a_waiting_card_with_it() {
         "{out:?}"
     );
 }
-/// Finding 6: Allow and Deny take agy's lasting option when it offers no one-time one, never
-/// `cancelled`, which ends the turn.
+/// Finding 6, as the re-review's RR3 settled it (the user's choice of 2026-12-03, option A: fail
+/// closed): with no one-time option, Deny takes agy's lasting reject, never `cancelled`, which
+/// ends the turn; Allow sends nothing, says why and leaves the card up, so only the user's Always
+/// grants the call for the rest of the session.
 #[test]
-fn r6_allow_and_deny_fall_back_to_the_lasting_option() {
+fn r6_with_no_one_time_option_deny_rejects_for_good_and_allow_waits_on_always() {
     let request = |id: &str| {
         format!(
             r#"{{"jsonrpc":"2.0","id":"{id}","method":"session/request_permission","params":{{"sessionId":"s","toolCall":{{"toolCallId":"c-{id}","title":"Run x","kind":"execute"}},"options":[{{"optionId":"always","name":"Always","kind":"allow_always"}},{{"optionId":"never","name":"Never","kind":"reject_always"}}]}}}}"#
@@ -510,15 +512,28 @@ fn r6_allow_and_deny_fall_back_to_the_lasting_option() {
     );
     let mut live = LiveSession::new("s", Instant::now());
     let now = Instant::now();
-    for (id, choice, option) in [
-        ("p1", Choice::Allow, "always"),
-        ("p2", Choice::Deny { message: None }, "never"),
-    ] {
-        let _ = agy.on_message(&mut live, parse(&request(id)), now);
-        let card = live.state.cards.last().expect("a card").request_id.clone();
-        let out = sent(&agy.answer(&mut live, &card, choice, now).unwrap());
-        assert_eq!(out[0]["result"]["outcome"]["optionId"], option, "{out:?}");
-    }
+    // Deny: the lasting reject.
+    let _ = agy.on_message(&mut live, parse(&request("p1")), now);
+    let card = live.state.cards.last().expect("a card").request_id.clone();
+    let out = sent(
+        &agy.answer(&mut live, &card, Choice::Deny { message: None }, now)
+            .unwrap(),
+    );
+    assert_eq!(out[0]["result"]["outcome"]["optionId"], "never", "{out:?}");
+    // Allow: nothing sent, why said, the card still up; Always then grants it.
+    let _ = agy.on_message(&mut live, parse(&request("p2")), now);
+    let card = live.state.cards.last().expect("a card").request_id.clone();
+    let refused = agy.answer(&mut live, &card, Choice::Allow, now);
+    assert!(
+        refused.as_ref().is_err_and(|why| why.contains("Always")),
+        "{refused:?}"
+    );
+    assert!(
+        live.state.cards.iter().any(|c| c.request_id == card),
+        "the card stays up"
+    );
+    let out = sent(&agy.answer(&mut live, &card, Choice::Always, now).unwrap());
+    assert_eq!(out[0]["result"]["outcome"]["optionId"], "always", "{out:?}");
 }
 
 /// Re-review RR1 (7b.38): a load cut short (a crash, a stop, the pool) before agy answers

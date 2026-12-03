@@ -382,6 +382,21 @@ impl AgySession {
         choice: Choice,
         now: Instant,
     ) -> Result<Vec<AgyEffect>, String> {
+        let Some(waiting) = self.asked.get(request_id) else {
+            return Err("That card is no longer waiting.".into());
+        };
+        // Fail closed (re-review RR3, the user's choice of 2026-12-03): with no one-time allow,
+        // Allow grants nothing for the session behind the user's back; the card stays up for
+        // Always.
+        if matches!(choice, Choice::Allow)
+            && !waiting.options.iter().any(|o| o.kind == "allow_once")
+        {
+            return Err(
+                "Antigravity offers no one-time allow for this call: Always allows it for \
+                        the rest of the session."
+                    .into(),
+            );
+        }
         let Some(asked) = self.asked.remove(request_id) else {
             return Err("That card is no longer waiting.".into());
         };
@@ -400,13 +415,11 @@ impl AgySession {
                 .find(|o| o.kind == kind)
                 .map(|o| o.option_id.clone())
         };
-        // With no one-time option, the lasting one: no option sends `cancelled`, which ends the
-        // turn rather than allowing or refusing the call (review finding 6).
+        // Deny with no one-time reject takes the lasting one: no option sends `cancelled`, which
+        // ends the turn (review finding 6), and refusing for good grants nothing (RR3). Allow
+        // with no one-time allow was refused above.
         let (word, option) = match &choice {
-            Choice::Allow => (
-                "allowed",
-                kind_of("allow_once").or_else(|| kind_of("allow_always")),
-            ),
+            Choice::Allow => ("allowed", kind_of("allow_once")),
             Choice::Always => (
                 "always",
                 kind_of("allow_always").or_else(|| kind_of("allow_once")),
