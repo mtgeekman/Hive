@@ -166,6 +166,9 @@ pub fn run(args: &Args) -> Result<(), String> {
             }
         );
     }
+    if args.only.is_some() {
+        keep_others(&dest, &staging, &probes, &mut index)?;
+    }
     let index = json!({"version": version, "probes": index});
     fs::write(
         staging.join("index.json"),
@@ -217,6 +220,49 @@ pub(super) fn probes(dir: &Path, only: Option<&[String]>) -> Result<Vec<String>,
         found.retain(|p| only.contains(p));
     }
     Ok(found)
+}
+
+/// With `--only`, the destination's other probes stay (2026-12-03: `record-agy --only a12` replaced
+/// `fixtures/agy-1.5.21` with a12 alone, its eleven other probes gone until git gave them back):
+/// each probe the destination's index lists and this run did not record is copied into the
+/// staging folder, its stream, its Codex rollouts and its index entry, so the swap replaces only
+/// what was recorded. A destination with no index has nothing to keep.
+pub(super) fn keep_others(
+    dest: &Path,
+    staging: &Path,
+    recorded: &[String],
+    index: &mut BTreeMap<String, Value>,
+) -> Result<(), String> {
+    let Ok(text) = fs::read_to_string(dest.join("index.json")) else {
+        return Ok(());
+    };
+    let kept: Value = serde_json::from_str(&text)
+        .map_err(|e| format!("{}'s index does not read: {e}", dest.display()))?;
+    for (probe, entry) in kept["probes"].as_object().into_iter().flatten() {
+        if recorded.iter().any(|r| r == probe) {
+            continue;
+        }
+        let stream = format!("{probe}.jsonl");
+        fs::copy(
+            dest.join("stream").join(&stream),
+            staging.join("stream").join(&stream),
+        )
+        .map_err(|e| format!("cannot keep {probe}'s stream: {e}"))?;
+        let rollouts = dest.join("rollout").join(probe);
+        if rollouts.is_dir() {
+            let to = staging.join("rollout").join(probe);
+            fs::create_dir_all(&to).map_err(|e| format!("cannot make {}: {e}", to.display()))?;
+            for file in fs::read_dir(&rollouts)
+                .map_err(|e| format!("cannot read {}: {e}", rollouts.display()))?
+            {
+                let file = file.map_err(|e| e.to_string())?;
+                fs::copy(file.path(), to.join(file.file_name()))
+                    .map_err(|e| format!("cannot keep {probe}'s rollout: {e}"))?;
+            }
+        }
+        index.insert(probe.clone(), entry.clone());
+    }
+    Ok(())
 }
 
 pub(super) fn read_json(path: &Path) -> Result<Value, String> {
@@ -718,6 +764,64 @@ fn fill(value: &Value, kept: &BTreeMap<String, Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-03: `--only` keeps the destination's other probes (their streams, rollouts and
+    /// index entries) and lets go of the ones it recorded again.
+    #[test]
+    fn only_keeps_the_other_probes_of_the_destination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("fixtures");
+        let staging = tmp.path().join("staging");
+        for dir in [
+            dest.join("stream"),
+            dest.join("rollout/c02"),
+            staging.join("stream"),
+        ] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(dest.join("stream/a01.jsonl"), "old a01\n").unwrap();
+        fs::write(dest.join("stream/c02.jsonl"), "old c02\n").unwrap();
+        fs::write(dest.join("rollout/c02/r.jsonl"), "rollout\n").unwrap();
+        fs::write(dest.join("stream/a12.jsonl"), "old a12\n").unwrap();
+        fs::write(
+            dest.join("index.json"),
+            r#"{"version":"1","probes":{"a01":{"rows":1},"c02":{"rows":2},"a12":{"rows":3}}}"#,
+        )
+        .unwrap();
+        fs::write(staging.join("stream/a12.jsonl"), "new a12\n").unwrap();
+        let mut index = BTreeMap::from([("a12".to_owned(), json!({"rows": 9}))]);
+        keep_others(&dest, &staging, &["a12".to_owned()], &mut index).unwrap();
+        assert_eq!(
+            fs::read_to_string(staging.join("stream/a01.jsonl")).unwrap(),
+            "old a01\n"
+        );
+        assert_eq!(
+            fs::read_to_string(staging.join("stream/c02.jsonl")).unwrap(),
+            "old c02\n"
+        );
+        assert_eq!(
+            fs::read_to_string(staging.join("rollout/c02/r.jsonl")).unwrap(),
+            "rollout\n"
+        );
+        assert_eq!(
+            fs::read_to_string(staging.join("stream/a12.jsonl")).unwrap(),
+            "new a12\n"
+        );
+        assert_eq!(index["a01"]["rows"], 1);
+        assert_eq!(index["c02"]["rows"], 2);
+        assert_eq!(index["a12"]["rows"], 9, "the new recording's entry stays");
+    }
+
+    /// A first recording into an empty destination has nothing to keep.
+    #[test]
+    fn only_into_a_new_destination_keeps_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let staging = tmp.path().join("staging");
+        fs::create_dir_all(staging.join("stream")).unwrap();
+        let mut index = BTreeMap::new();
+        keep_others(&tmp.path().join("none"), &staging, &[], &mut index).unwrap();
+        assert!(index.is_empty());
+    }
 
     /// 7b.36: an MCP server's question names its server as `serverName`, the key the remote control
     /// status names the machine under: the probe's own server's name stays, any other goes.

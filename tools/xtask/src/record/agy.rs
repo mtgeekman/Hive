@@ -20,7 +20,7 @@ use std::time::Instant;
 use regex::Regex;
 use serde_json::{Value, json};
 
-use super::codex::{probes, read_json, record};
+use super::codex::{keep_others, probes, read_json, record};
 use super::sanitize::{Identity, leaks_in, scrub_text};
 
 /// The stand-in stdio MCP server probe a09 names in `session/new` (its one tool, `echo`).
@@ -132,6 +132,9 @@ pub fn run(args: &Args) -> Result<(), String> {
                 format!(", {}", recorded.problems.join("; "))
             }
         );
+    }
+    if args.only.is_some() {
+        keep_others(&dest, &staging, &probes, &mut index)?;
     }
     let index = json!({"version": version, "probes": index});
     fs::write(
