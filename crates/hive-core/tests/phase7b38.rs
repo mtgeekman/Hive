@@ -386,3 +386,29 @@ fn r5_a_past_session_with_no_copy_opens_to_no_placeholder_row() {
     let (page, _) = state.open_session("agy-1").unwrap();
     assert!(page.items.is_empty(), "{:?}", page.items);
 }
+
+/// Review finding 7 (7b.38): an Antigravity session is never live elsewhere, as agy keeps no
+/// listing: its tab says not live, never "unknown", while Claude's listing is not read.
+#[test]
+fn r7_an_antigravity_sessions_tab_is_not_live_whatever_claudes_listing_says() {
+    use hive_core::agy::Logs;
+    use hive_core::overview::SessionLive;
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(Logs::default());
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    state.record_agy("agy-1", &cwd, None, 10).unwrap();
+    let live = state
+        .overview()
+        .tiles
+        .iter()
+        .flat_map(|t| t.sessions.iter())
+        .find(|s| s.id == "agy-1")
+        .map(|s| s.live);
+    assert_eq!(live, Some(SessionLive::NotLive));
+}

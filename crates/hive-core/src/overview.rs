@@ -425,8 +425,9 @@ fn summaries(project: &Project, listing: &Listing) -> Vec<SessionSummary> {
             title: s.title.clone(),
             last_prompt: s.last_prompt.clone(),
             modified_ms: s.modified_ms,
-            // Claude's listing never names a Codex thread (7b.28 review).
-            live: if s.engine == crate::index::Engine::Codex {
+            // Claude's listing never names a Codex thread (7b.28 review), nor an Antigravity
+            // session, whose agy keeps no listing (7b.38 review finding 7).
+            live: if s.engine != crate::index::Engine::Claude {
                 SessionLive::NotLive
             } else {
                 listing.state(&s.id)
