@@ -4334,8 +4334,15 @@ mod agent_tests {
         assert!(tools.iter().any(|t| t["name"] == "screenshot"), "{tools:?}");
     }
 
-    /// An owner running fake-agy on a02, with a bridge, and a warm Antigravity draft `draft`.
-    fn agy_owner() -> (Owner, mpsc::UnboundedReceiver<Update>, tempfile::TempDir) {
+    /// An owner running fake-agy on a02, with a bridge, and a warm Antigravity draft `draft`; its
+    /// child events, which a test feeds the owner when it waits on one.
+    #[allow(clippy::type_complexity)]
+    fn agy_owner() -> (
+        Owner,
+        mpsc::UnboundedReceiver<Update>,
+        tempfile::TempDir,
+        mpsc::Receiver<ChildEvent>,
+    ) {
         let deps = std::env::current_exe().unwrap();
         let dir = deps.parent().unwrap().parent().unwrap();
         let mut config = EngineConfig::new(fake_claude().into());
@@ -4353,8 +4360,7 @@ mod agent_tests {
             pipe: r"\\.\pipe\hive-test-mcp".into(),
         });
         let (updates, updates_rx) = mpsc::unbounded_channel();
-        let (mut owner, _events, _checks) =
-            Owner::new(config, updates, Arc::new(Shared::default()));
+        let (mut owner, events, _checks) = Owner::new(config, updates, Arc::new(Shared::default()));
         let tmp = tempfile::tempdir().unwrap();
         let target = Target {
             session: "draft".into(),
@@ -4373,14 +4379,14 @@ mod agent_tests {
             engine: Some(Engine::Antigravity),
         };
         owner.command(Command::Warm(target)).unwrap();
-        (owner, updates_rx, tmp)
+        (owner, updates_rx, tmp, events)
     }
 
     /// Review finding 3 (7b.38): an Antigravity session is not served the agent tools, whose run
     /// on an agy parent comes with 7b.39.
     #[tokio::test(flavor = "multi_thread")]
     async fn r3_an_antigravity_session_is_served_no_agent_tools() {
-        let (mut owner, _updates, _tmp) = agy_owner();
+        let (mut owner, _updates, _tmp, _events) = agy_owner();
         assert!(!owner.entries["draft"].live.agent_tools);
         owner.stop("draft", Instant::now());
     }
@@ -4388,7 +4394,7 @@ mod agent_tests {
     /// still waiting on it is answered with an error, so nothing is kept for it.
     #[tokio::test(flavor = "multi_thread")]
     async fn r8_a_stop_lets_go_of_the_sessions_bridge_token_and_waits() {
-        let (mut owner, mut updates_rx, _tmp) = agy_owner();
+        let (mut owner, mut updates_rx, _tmp, _events) = agy_owner();
         let token = owner
             .bridge_tokens
             .iter()
@@ -4416,6 +4422,49 @@ mod agent_tests {
         let answered = std::iter::from_fn(|| updates_rx.try_recv().ok()).any(|u| {
             matches!(u, Update::BridgeReply { conn: 7, ref message }
                 if message["id"] == 2 && message["error"].is_object())
+        });
+        assert!(answered, "the waiting bridge hears why");
+    }
+
+    /// Review finding 8, its other path (the phase close's item a): an Antigravity process that
+    /// ends by itself lets go of its bridge token and answers a bridge still waiting, as a stop
+    /// does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn r8_a_process_that_ends_by_itself_lets_go_of_its_bridges() {
+        let (mut owner, mut updates_rx, _tmp, mut events) = agy_owner();
+        let token = owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| s.as_str() == "draft")
+            .map(|(t, _)| t.clone())
+            .expect("the session has a token");
+        owner
+            .command(Command::Bridge {
+                token,
+                server: crate::preview_tools::SERVER.into(),
+                conn: 9,
+                message: json!({"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                                "params": {"name": "list_tabs", "arguments": {}}}),
+            })
+            .unwrap();
+        assert!(!owner.bridge_waits.is_empty(), "the call waits");
+        owner.entries["draft"].child.as_ref().unwrap().kill();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while owner.entries["draft"].child.is_some() {
+            let event = tokio::time::timeout_at(deadline, events.recv())
+                .await
+                .expect("timed out before the process ended")
+                .expect("the driver runs");
+            owner.child_event(event);
+        }
+        assert!(
+            !owner.bridge_tokens.values().any(|s| s == "draft"),
+            "the token is let go"
+        );
+        assert!(owner.bridge_waits.is_empty(), "no wait is kept");
+        let answered = std::iter::from_fn(|| updates_rx.try_recv().ok()).any(|u| {
+            matches!(u, Update::BridgeReply { conn: 9, ref message }
+                if message["id"] == 3 && message["error"].is_object())
         });
         assert!(answered, "the waiting bridge hears why");
     }
