@@ -1622,6 +1622,23 @@ impl State {
         Ok((after != before).then(|| self.stamp(after)))
     }
 
+    /// The image `name` agy made for Antigravity session `session`, which its chat shows (the
+    /// spec's amendment of 2026-12-03): its path and media type, for the caller to read. Only for
+    /// a session Hive lists, and only through [`AntigravityRoot::session_image`]'s checks.
+    ///
+    /// [`AntigravityRoot::session_image`]: crate::antigravity_paths::AntigravityRoot::session_image
+    pub fn agy_image(&self, session: &str, name: &str) -> Result<(PathBuf, &'static str), String> {
+        let Some(root) = &self.antigravity else {
+            return Err("Hive does not know where Antigravity keeps its files.".into());
+        };
+        if !self.agy_sessions.lists(session) {
+            return Err(format!(
+                "{session} is not an Antigravity session Hive lists"
+            ));
+        }
+        root.session_image(session, name)
+    }
+
     /// Keeps Hive's copy of Antigravity session `id`'s rows as they stand (the user's choice of
     /// 2026-12-02): a past session opens to them, with no process started.
     pub fn save_agy_log(&self, id: &str) -> Result<(), String> {

@@ -340,3 +340,32 @@ fn no_copy_is_kept_under_an_id_that_is_not_a_plain_name() {
     assert!(!tmp.path().join("escape.jsonl").exists());
     assert!(!tmp.path().join("Hive/escape.jsonl").exists());
 }
+
+/// The spec's amendment of 2026-12-03: an image agy made for a session Hive lists is read for
+/// its chat; the same folder of a session Hive does not list is not.
+#[test]
+fn an_image_is_read_only_for_an_antigravity_session_hive_lists() {
+    use hive_core::agy::Logs;
+    use hive_core::antigravity_paths::AntigravityRoot;
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let agy = AntigravityRoot::at(tmp.path().join("agy-data"));
+    for session in ["listed", "unlisted"] {
+        let folder = agy.dir().join("antigravity-cli/brain").join(session);
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("dog.jpg"), b"jpeg").unwrap();
+    }
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(Logs::default())
+    .closing_antigravity(agy);
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    state.record_agy("listed", &cwd, None, 10).unwrap();
+    let (path, media) = state.agy_image("listed", "dog.jpg").unwrap();
+    assert_eq!(std::fs::read(path).unwrap(), b"jpeg");
+    assert_eq!(media, "image/jpeg");
+    assert!(state.agy_image("unlisted", "dog.jpg").is_err());
+}

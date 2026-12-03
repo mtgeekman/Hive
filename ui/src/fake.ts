@@ -123,6 +123,8 @@ export type Fake = Ipc & {
   agyOnMachine: boolean;
   /** What `agyChoices` answers (7b.38): none, as before any Antigravity session has opened. */
   agyLists: AgyChoices;
+  /** The images `agyImage` answers, by `session/name`; any other is refused, as core does. */
+  agyImages: Record<string, string>;
   /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
   links: Followed[];
   follow(text: string): void;
@@ -879,6 +881,13 @@ export function createFake(options: FakeOptions = {}): Fake {
     async agyChoices() {
       fake.calls.push("agyChoices");
       return structuredClone(fake.agyLists);
+    },
+    agyImages: {},
+    async agyImage(session, name) {
+      fake.calls.push(`agyImage ${session} ${name}`);
+      const image = fake.agyImages[`${session}/${name}`];
+      if (image === undefined) throw `${name} is not an image Antigravity made for this session`;
+      return image;
     },
     async claudeModels() {
       fake.calls.push("claudeModels");

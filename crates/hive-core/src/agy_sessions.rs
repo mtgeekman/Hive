@@ -153,6 +153,11 @@ impl AgySessions {
         Ok(())
     }
 
+    /// Whether session `id` is one Hive lists.
+    pub fn lists(&self, id: &str) -> bool {
+        self.file.sessions.contains_key(id)
+    }
+
     /// Hive's copy of session `id`'s rows, if it keeps one.
     pub fn read_log(&self, id: &str) -> Option<Vec<u8>> {
         let name = log_name(id)?;

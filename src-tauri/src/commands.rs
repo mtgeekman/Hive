@@ -1222,6 +1222,25 @@ pub async fn codex_models(hive: Hold<'_>) -> Result<hive_core::engine::CodexMode
     hive.engine().codex_models().await
 }
 
+/// An image agy made for Antigravity session `session`, by its file's name, as a `data:` address
+/// its chat shows (the spec's amendment of 2026-12-03). Core checks where it is; it is read here,
+/// off the state.
+#[tauri::command]
+pub async fn agy_image(hive: Hold<'_>, session: String, name: String) -> Result<String, String> {
+    use base64::Engine as _;
+    let (path, media_type) = hive
+        .with_state(move |state| state.agy_image(&session, &name))
+        .await??;
+    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("Hive could not read the image: {e}"))?;
+    Ok(format!(
+        "data:{media_type};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(bytes)
+    ))
+}
+
 /// Antigravity's model, thinking and mode lists as the newest session read them (7b.38, the
 /// user's choice of 2026-12-01): empty until a session has opened.
 #[tauri::command]

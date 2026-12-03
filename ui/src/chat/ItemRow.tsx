@@ -3,6 +3,7 @@
 // read. Rows are memoized on their item, so
 // scrolling and fetching more rows re-render only rows whose item changed.
 
+import { AgyImages } from "./AgyImages";
 import { memo, useState } from "react";
 import type { AttachmentRef, Item, Preview, ReplyBlock } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -42,7 +43,15 @@ function Block({ session, itemId, index, block, root }: { session: string; itemI
   const project = useHive(runsIn);
   switch (block.kind) {
     case "text":
-      return <Markdown text={block.text} runIn={project} kept />;
+      // An Antigravity reply shows the images agy made for its session (7b.38).
+      return itemId.startsWith("agy:") ? (
+        <>
+          <Markdown text={block.text} runIn={project} kept />
+          <AgyImages session={session} text={block.text} />
+        </>
+      ) : (
+        <Markdown text={block.text} runIn={project} kept />
+      );
     case "thinking":
       return <Thinking session={session} id={`${itemId}#${index}`} text={block.text} />;
     case "tool":

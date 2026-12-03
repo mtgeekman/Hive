@@ -214,6 +214,11 @@ export interface Ipc {
    * Hive's own file; empty until a session has opened.
    */
   agyChoices(): Promise<AgyChoices>;
+  /**
+   * An image agy made for Antigravity session `session`, by its file's name, as a `data:` address
+   * (the spec's amendment of 2026-12-03); rejects with why for any other file.
+   */
+  agyImage(session: string, name: string): Promise<string>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
@@ -552,6 +557,7 @@ export const tauriIpc: Ipc = {
   codexInstalled: () => invoke("codex_installed"),
   agyInstalled: () => invoke("agy_installed"),
   agyChoices: () => invoke("agy_choices"),
+  agyImage: (session, name) => invoke("agy_image", { session, name }),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),

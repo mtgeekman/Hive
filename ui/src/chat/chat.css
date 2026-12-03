@@ -1232,6 +1232,44 @@
   border-color: var(--blue-text);
 }
 
+/* Images Antigravity made for the session (7b.38): under the reply's text; a click shows one larger. */
+.agy-images {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.agy-image {
+  display: inline-flex;
+  padding: 0;
+  overflow: hidden;
+  background: var(--ground);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.agy-image img {
+  display: block;
+  max-width: 320px;
+  max-height: 240px;
+}
+
+.agy-image.large {
+  cursor: zoom-out;
+}
+
+.agy-image.large img {
+  max-width: 100%;
+  max-height: none;
+}
+
+.agy-image:hover,
+.agy-image:focus-visible {
+  border-color: var(--blue-text);
+}
+
 .thumb-note {
   padding: 0 8px;
   font-size: 11px;

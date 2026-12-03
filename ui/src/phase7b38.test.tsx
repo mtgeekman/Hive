@@ -9,6 +9,8 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Composer, forgetComposers } from "./chat/Composer";
 import { Tabs } from "./chat/Tabs";
+import { agyImageNames } from "./chat/AgyImages";
+import { ItemRow } from "./chat/ItemRow";
 import { CleanupDialog } from "./chrome/Cleanup";
 import { agyChoice, agyOf, targetFor } from "./chat/live";
 import { createFake, type Fake } from "./fake";
@@ -242,5 +244,46 @@ describe("7b.38: an Antigravity conversation is agy's, never moved to the Recycl
     render(<Tabs project="E:/p" sessions={[old("c1")]} current="c1" root="E:/p" />);
     fireEvent.contextMenu(screen.getByRole("tab", { name: /c1/ }));
     expect(screen.getByRole("menuitem", { name: /Recycle Bin/ })).toBeDefined();
+  });
+});
+
+describe("7b.38: images Antigravity made for the session (the spec's amendment of 2026-12-03)", () => {
+  const SESSION = "364ae806-2bb7-49d5-9028-5a5aedc3f293";
+  const BRAIN = `C:/Users/u/.gemini/antigravity-cli/brain/${SESSION}`;
+
+  test("a reply's text names them by file name, in its own session's folder only, each once", () => {
+    const text = [
+      `[dog_1.jpg](/${BRAIN}/dog_1.jpg)`,
+      `again ${BRAIN.replaceAll("/", "\\")}\\dog_1.jpg`,
+      `and ${BRAIN}/Cat.PNG`,
+      `not ${BRAIN}/notes.md`,
+      "nor C:/Users/u/.gemini/antigravity-cli/brain/other-session/x.png",
+    ].join("\n");
+    expect(agyImageNames(SESSION, text)).toEqual(["dog_1.jpg", "Cat.PNG"]);
+  });
+
+  function reply(id: string, text: string): Item {
+    return { id, body: { kind: "reply", model: null, blocks: [{ kind: "text", text }] } } as unknown as Item;
+  }
+
+  test("shown under an Antigravity reply, and larger on a click", async () => {
+    fake.agyImages[`${SESSION}/dog_1.jpg`] = "data:image/jpeg;base64,AAAA";
+    render(<ItemRow session={SESSION} item={reply("agy:r1", `Here it is: [dog_1.jpg](/${BRAIN}/dog_1.jpg)`)} root={null} />);
+    const image = await screen.findByRole("img", { name: "dog_1.jpg" });
+    expect(image.getAttribute("src")).toBe("data:image/jpeg;base64,AAAA");
+    expect(fake.calls).toContain(`agyImage ${SESSION} dog_1.jpg`);
+    fireEvent.click(screen.getByRole("button", { name: "Show dog_1.jpg larger" }));
+    expect(screen.getByRole("button", { name: "Show dog_1.jpg smaller" })).toBeDefined();
+  });
+
+  test("one core refuses says why, in place of the image", async () => {
+    render(<ItemRow session={SESSION} item={reply("agy:r1", `${BRAIN}/gone.png`)} root={null} />);
+    expect(await screen.findByText(/gone.png could not be shown/)).toBeDefined();
+  });
+
+  test("a Claude reply naming such a path shows none", () => {
+    render(<ItemRow session={SESSION} item={reply("reply:r1", `${BRAIN}/dog_1.jpg`)} root={null} />);
+    expect(screen.queryByRole("img")).toBeNull();
+    expect(fake.calls.filter((c) => c.startsWith("agyImage"))).toEqual([]);
   });
 });
