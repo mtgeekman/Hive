@@ -365,3 +365,41 @@ fn hives_own_tools_are_named_and_allowed_with_no_card() {
         "another server's tool and agy's own each ask"
     );
 }
+
+// --- The 7b.38 code review's findings (2026-12-03), each test naming the one it pins. ---
+
+/// Finding 1: a session that starts again on a log already holding rows (a pool stop's restart,
+/// or a message to a past session opened from Hive's copy) writes new rows under ids no earlier
+/// row holds, or the chat merges a new reply into an old one.
+#[test]
+fn r1_a_restart_on_a_log_with_rows_writes_no_id_already_there() {
+    let log = Log::new();
+    for entry in [
+        Entry::Prompt {
+            id: "u1".into(),
+            text: "hello".into(),
+            images: 0,
+        },
+        Entry::Thought {
+            id: "t2".into(),
+            text: "hm".into(),
+        },
+        Entry::Reply {
+            id: "r3".into(),
+            text: "hi".into(),
+        },
+    ] {
+        log.push(&entry);
+    }
+    let held: Vec<String> = entries(&log).iter().map(|e| e.id().to_owned()).collect();
+    let mut agy = AgySession::new(
+        Begin::Load("s".into()),
+        "E:/p",
+        AgySettings::default(),
+        log.clone(),
+    );
+    for prefix in ["u", "t", "r"] {
+        let id = agy.next_item(prefix);
+        assert!(!held.contains(&id), "{id} is already a row's id ({held:?})");
+    }
+}

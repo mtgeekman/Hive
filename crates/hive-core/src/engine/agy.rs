@@ -131,6 +131,10 @@ pub(super) struct AgySession {
 impl AgySession {
     pub(super) fn new(begin: Begin, cwd: &str, settings: AgySettings, log: Log) -> Self {
         let skip_replay = matches!(begin, Begin::Load(_)) && log.has_rows();
+        // New rows are numbered past every row the log holds (review finding 1): a restart on a
+        // log with rows, a pool stop's or a past session's from Hive's copy, writes after them, and
+        // each numbered row is one line, so the count of lines is past every number given.
+        let items = log.from(0).iter().filter(|b| **b == b'\n').count() as u64;
         Self {
             session: match &begin {
                 Begin::Load(id) => Some(id.clone()),
@@ -153,7 +157,7 @@ impl AgySession {
             asked: HashMap::new(),
             options: Vec::new(),
             servers: Vec::new(),
-            items: 0,
+            items,
             cards_made: 0,
             seq: 0,
             reply: None,
