@@ -420,3 +420,83 @@ fn r2_the_process_ending_says_the_named_sessions_rows_settled() {
     let effects = unnamed.exited(&mut live);
     assert!(!effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
 }
+/// Finding 4: Stop while a card waits answers agy's permission request `cancelled`, as ACP asks
+/// of a client after `session/cancel`, and the card goes.
+#[test]
+fn r4_stop_answers_a_waiting_permission_cancelled_and_its_card_goes() {
+    let settings = AgySettings {
+        model: Some("gemini-4-hydrogen".into()),
+        thought: Some("low".into()),
+        mode: None,
+    };
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, Log::new());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let _ = agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("Run echo hive".into())],
+        now,
+    );
+    for line in agent_lines("a03-permission-allow") {
+        let _ = agy.on_message(&mut live, parse(&line), now);
+        if !live.state.cards.is_empty() {
+            break;
+        }
+    }
+    assert_eq!(live.state.cards.len(), 1, "the card is up");
+    let effects = agy.interrupt(&mut live, now).unwrap();
+    let out = sent(&effects);
+    assert!(
+        out.iter().any(|m| m["method"] == "session/cancel"),
+        "{out:?}"
+    );
+    let answer = out
+        .iter()
+        .find(|m| m["method"].is_null())
+        .expect("the permission request is answered");
+    assert_eq!(answer["result"]["outcome"]["outcome"], "cancelled");
+    assert!(live.state.cards.is_empty(), "the card went");
+}
+
+/// Finding 4, the turn's end: a card still up when agy ends the prompt itself goes, its request
+/// answered `cancelled`, so no card answers a request nobody waits on.
+#[test]
+fn r4_a_turns_end_takes_a_waiting_card_with_it() {
+    let settings = AgySettings {
+        model: Some("gemini-4-hydrogen".into()),
+        thought: Some("low".into()),
+        mode: None,
+    };
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, Log::new());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let mut out = sent(&agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("Run echo hive".into())],
+        now,
+    ));
+    for line in agent_lines("a03-permission-allow") {
+        out.extend(sent(&agy.on_message(&mut live, parse(&line), now)));
+        if !live.state.cards.is_empty() {
+            break;
+        }
+    }
+    let prompt = out
+        .iter()
+        .find(|m| m["method"] == "session/prompt")
+        .expect("the prompt went")["id"]
+        .clone();
+    let end =
+        serde_json::json!({"jsonrpc": "2.0", "id": prompt, "result": {"stopReason": "end_turn"}});
+    let out = sent(&agy.on_message(&mut live, parse(&end.to_string()), now));
+    assert!(live.state.cards.is_empty(), "the card went");
+    assert!(
+        out.iter()
+            .any(|m| m["result"]["outcome"]["outcome"] == "cancelled"),
+        "{out:?}"
+    );
+}

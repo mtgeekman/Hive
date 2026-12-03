@@ -351,7 +351,27 @@ impl AgySession {
             return Err("Nothing is running.".into());
         };
         live.last_used = now;
-        Ok(vec![AgyEffect::Send(Outbound::cancel(&session))])
+        let mut effects = vec![AgyEffect::Send(Outbound::cancel(&session))];
+        effects.extend(self.cancel_asked(live));
+        Ok(effects)
+    }
+
+    /// Every permission request still waiting, answered `cancelled`, its card gone (review
+    /// finding 4): ACP asks this of a client after `session/cancel`, and a turn that has ended
+    /// waits on none of them.
+    fn cancel_asked(&mut self, live: &mut LiveSession) -> Vec<AgyEffect> {
+        let asked: Vec<(String, Asked)> = self.asked.drain().collect();
+        if asked.is_empty() {
+            return Vec::new();
+        }
+        live.state
+            .cards
+            .retain(|c| !asked.iter().any(|(request, _)| *request == c.request_id));
+        live.changed = true;
+        asked
+            .into_iter()
+            .map(|(_, a)| AgyEffect::Send(Outbound::permission(a.id, None)))
+            .collect()
     }
 
     /// The user's answer on one of this session's cards.
@@ -500,6 +520,7 @@ impl AgySession {
                     effects.extend(self.write_call(call));
                 }
                 self.prompting = false;
+                effects.extend(self.cancel_asked(live));
                 live.state.turn = Turn::Idle;
                 live.state.turns += 1;
                 match error {
