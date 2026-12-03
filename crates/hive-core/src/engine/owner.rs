@@ -1118,6 +1118,8 @@ impl Owner {
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
         entry.live.chat = entry.target.chat;
+        // No agent tools: their run on an Antigravity parent comes with 7b.39 (review finding 3).
+        entry.live.agent_tools = false;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -4299,5 +4301,56 @@ mod agent_tests {
         assert_eq!(reply.1["id"], 1);
         let tools = reply.1["result"]["tools"].as_array().expect("a tool list");
         assert!(tools.iter().any(|t| t["name"] == "screenshot"), "{tools:?}");
+    }
+
+    /// An owner running fake-agy on a02, with a bridge, and a warm Antigravity draft `draft`.
+    fn agy_owner() -> (Owner, mpsc::UnboundedReceiver<Update>, tempfile::TempDir) {
+        let deps = std::env::current_exe().unwrap();
+        let dir = deps.parent().unwrap().parent().unwrap();
+        let mut config = EngineConfig::new(fake_claude().into());
+        config.agy_program = dir
+            .join(format!("fake-agy{}", std::env::consts::EXE_SUFFIX))
+            .into_os_string();
+        let stream = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/agy-1.5.21/stream/a02-text.jsonl");
+        config
+            .env
+            .push(("FAKE_AGY_FIXTURE".into(), stream.into_os_string()));
+        config.host_tools = true;
+        config.bridge = Some(super::super::Bridge {
+            program: "hive-app.exe".into(),
+            pipe: r"\\.\pipe\hive-test-mcp".into(),
+        });
+        let (updates, updates_rx) = mpsc::unbounded_channel();
+        let (mut owner, _events, _checks) =
+            Owner::new(config, updates, Arc::new(Shared::default()));
+        let tmp = tempfile::tempdir().unwrap();
+        let target = Target {
+            session: "draft".into(),
+            cwd: tmp.path().to_string_lossy().into_owned(),
+            start: Start::New,
+            model: None,
+            effort: None,
+            mode: None,
+            resume_unknown: false,
+            project: None,
+            local: None,
+            local_env: Default::default(),
+            tools: None,
+            agent_of: None,
+            chat: false,
+            engine: Some(Engine::Antigravity),
+        };
+        owner.command(Command::Warm(target)).unwrap();
+        (owner, updates_rx, tmp)
+    }
+
+    /// Review finding 3 (7b.38): an Antigravity session is not served the agent tools, whose run
+    /// on an agy parent comes with 7b.39.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn r3_an_antigravity_session_is_served_no_agent_tools() {
+        let (mut owner, _updates, _tmp) = agy_owner();
+        assert!(!owner.entries["draft"].live.agent_tools);
+        owner.stop("draft", Instant::now());
     }
 }
