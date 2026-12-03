@@ -171,8 +171,8 @@ struct Owner {
     /// Each Antigravity session's bridge token (7b.38), to the session it serves.
     bridge_tokens: HashMap<String, String>,
     /// The bridge lines waiting on Hive's tool servers' answers, by the request id they run
-    /// under: the bridge to answer, and the JSON-RPC id of its line.
-    bridge_waits: HashMap<String, (u64, serde_json::Value)>,
+    /// under: the session they wait on, the bridge to answer, and the JSON-RPC id of its line.
+    bridge_waits: HashMap<String, (String, u64, serde_json::Value)>,
     bridge_seq: u64,
     /// Codex's models, as the engine reads them for the picker (7b.30: an agent's models too).
     codex_models: Arc<super::codex_models::Catalog>,
@@ -290,7 +290,7 @@ impl Owner {
                 let request_id = format!("bridge-{conn}-{}", self.bridge_seq);
                 if let Some(id) = message.get("id").filter(|id| !id.is_null()) {
                     self.bridge_waits
-                        .insert(request_id.clone(), (conn, id.clone()));
+                        .insert(request_id.clone(), (session.clone(), conn, id.clone()));
                 }
                 let entry = self.entry(&session)?;
                 let effects = entry.live.host_message(&server, &request_id, &message);
@@ -1338,6 +1338,11 @@ impl Owner {
                 *owner = new.to_owned();
             }
         }
+        for (owner, _, _) in self.bridge_waits.values_mut() {
+            if owner == old {
+                *owner = new.to_owned();
+            }
+        }
         for owner in self.shared.pids.lock().values_mut() {
             if owner == old {
                 *owner = new.to_owned();
@@ -1374,7 +1379,7 @@ impl Owner {
                         entry.live.changed = true;
                         continue;
                     };
-                    let Some((conn, id)) = self.bridge_waits.remove(&answer.request_id) else {
+                    let Some((_, conn, id)) = self.bridge_waits.remove(&answer.request_id) else {
                         continue;
                     };
                     let message = match &answer.body {
@@ -2300,6 +2305,7 @@ impl Owner {
                 // A withdrawal still waiting has no word coming: its caller hears so.
                 self.withdrawals.retain(|(s, _), _| *s != session);
                 self.drop_waits(&session, None);
+                self.let_go_of_bridges(&session);
                 // A Codex agent that ended before its thread was named never will be (review
                 // finding 1).
                 self.codex_agent_failed(
@@ -2326,10 +2332,35 @@ impl Owner {
     }
 
     /// Ends the session's process, or calls off a start still being checked.
+    /// A session whose process has ended lets go of its bridge token, and each bridge line still
+    /// waiting on it is answered with why (review finding 8): nothing is kept for a process gone,
+    /// and no token outlives the process it was given to.
+    fn let_go_of_bridges(&mut self, session: &str) {
+        self.bridge_tokens.retain(|_, s| s != session);
+        let waiting: Vec<String> = self
+            .bridge_waits
+            .iter()
+            .filter(|(_, (s, _, _))| s == session)
+            .map(|(request, _)| request.clone())
+            .collect();
+        for request in waiting {
+            if let Some((_, conn, id)) = self.bridge_waits.remove(&request) {
+                let _ = self.updates.send(Update::BridgeReply {
+                    conn,
+                    message: serde_json::json!({
+                        "jsonrpc": "2.0", "id": id,
+                        "error": {"code": -32603, "message": "The session's agy process ended."},
+                    }),
+                });
+            }
+        }
+    }
+
     fn stop(&mut self, session: &str, now: Instant) {
         // A withdrawal still waiting has no word coming: its caller hears so.
         self.withdrawals.retain(|(s, _), _| s != session);
         self.drop_waits(session, None);
+        self.let_go_of_bridges(session);
         let Some(entry) = self.entries.get_mut(session) else {
             return;
         };
@@ -4352,5 +4383,40 @@ mod agent_tests {
         let (mut owner, _updates, _tmp) = agy_owner();
         assert!(!owner.entries["draft"].live.agent_tools);
         owner.stop("draft", Instant::now());
+    }
+    /// Review finding 8 (7b.38): a session's stop lets go of its bridge token, and a bridge's line
+    /// still waiting on it is answered with an error, so nothing is kept for it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn r8_a_stop_lets_go_of_the_sessions_bridge_token_and_waits() {
+        let (mut owner, mut updates_rx, _tmp) = agy_owner();
+        let token = owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| s.as_str() == "draft")
+            .map(|(t, _)| t.clone())
+            .expect("the session has a token");
+        // A preview call waits on the shell.
+        owner
+            .command(Command::Bridge {
+                token,
+                server: crate::preview_tools::SERVER.into(),
+                conn: 7,
+                message: json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                                "params": {"name": "list_tabs", "arguments": {}}}),
+            })
+            .unwrap();
+        assert!(!owner.bridge_waits.is_empty(), "the call waits");
+        while updates_rx.try_recv().is_ok() {}
+        owner.stop("draft", Instant::now());
+        assert!(
+            !owner.bridge_tokens.values().any(|s| s == "draft"),
+            "the token is let go"
+        );
+        assert!(owner.bridge_waits.is_empty(), "no wait is kept");
+        let answered = std::iter::from_fn(|| updates_rx.try_recv().ok()).any(|u| {
+            matches!(u, Update::BridgeReply { conn: 7, ref message }
+                if message["id"] == 2 && message["error"].is_object())
+        });
+        assert!(answered, "the waiting bridge hears why");
     }
 }
