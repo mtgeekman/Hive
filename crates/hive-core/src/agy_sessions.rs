@@ -1,9 +1,11 @@
 //! The Antigravity sessions Hive started (7b.38, the user's choice of 2026-12-01): `agy` keeps
-//! each conversation in files Hive cannot read, so Hive keeps only this list, in its own folder
+//! each conversation in files Hive cannot read, so Hive keeps this list, in its own folder
 //! (`antigravity.json`), so a session shows in its project's tabs across restarts. Each record is
-//! the session's id, its folder, its title as `agy` named it, and when it started and last moved;
-//! never what was said. A past session opens to a notice, and its rows come when the user loads it
-//! (`session/load`, which replays it).
+//! the session's id, its folder, its title as `agy` named it, and when it started and last moved.
+//! Beside it, since 2026-12-02 (the user's choice), Hive keeps its own copy of each session's rows
+//! (`antigravity/<id>.jsonl`, [`AgySessions::save_log`]), which a past session opens to; one with
+//! no copy opens to no rows, and they come when the user loads it (`session/load`, which replays
+//! it). The pickers' lists are kept here too.
 
 use std::collections::BTreeMap;
 use std::io;

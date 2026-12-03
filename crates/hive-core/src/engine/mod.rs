@@ -1466,7 +1466,6 @@ impl Engine {
             .map_err(|_| "Hive's session engine has stopped".to_owned())?
     }
 
-    /// Starts the session's process if none runs (the composer got focus).
     /// A line from bridge `conn` for tool server `server`, its session named by `token` (7b.38):
     /// answered as the session's tool servers answer, through [`Update::BridgeReply`]. Refused for
     /// a token Hive did not give.
@@ -1486,6 +1485,7 @@ impl Engine {
         .await
     }
 
+    /// Starts the session's process if none runs (the composer got focus).
     pub async fn warm(&self, target: Target) -> Result<(), String> {
         self.call(Command::Warm(target)).await
     }

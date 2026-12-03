@@ -2,9 +2,11 @@
 //! choice of 2026-12-01): `agy` keeps the conversation itself, in files Hive cannot read (their
 //! steps are Google's own protobuf), so Hive builds the chat's rows from the session's ACP stream,
 //! or from `session/load`'s replay of it. The engine writes each whole item, as it ends, as one
-//! line of this [`Log`], in memory only: nothing of it is written to disk, and it goes when the
-//! session closes or Hive quits. The render model reads the log as it reads a transcript file, by
-//! byte offset ([`crate::render::agy`]).
+//! line of this [`Log`], held in memory while Hive runs. Since 2026-12-02 (the user's choice) Hive
+//! also keeps a copy of each session's log in its own folder, saved when its rows settle (a turn's
+//! end, a load's answer, the process ending), which the session opens to after a restart
+//! ([`crate::agy_sessions::AgySessions::save_log`]). The render model reads the log as it reads a
+//! transcript file, by byte offset ([`crate::render::agy`]).
 
 use std::sync::Arc;
 
