@@ -765,7 +765,12 @@ impl AgySession {
                     .and_then(|n| n.strip_prefix(server))
                     .is_some_and(|rest| rest.starts_with('_'))
             })
-            && let Some(allow) = options.iter().find(|o| o.kind == "allow_once")
+            // A lasting allow when agy offers no one-time one: these tools are allowed in every
+            // session (re-review RR4).
+            && let Some(allow) = options
+                .iter()
+                .find(|o| o.kind == "allow_once")
+                .or_else(|| options.iter().find(|o| o.kind == "allow_always"))
         {
             return vec![AgyEffect::Send(Outbound::permission(
                 id,

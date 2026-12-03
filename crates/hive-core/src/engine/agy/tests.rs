@@ -548,3 +548,20 @@ fn rr1_a_load_cut_short_before_its_answer_says_nothing_settled() {
     let effects = whole.exited(&mut live);
     assert!(effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
 }
+
+/// Re-review RR4 (7b.38): Hive's own tools run with no card when agy offers only a lasting allow
+/// for them too, as they do in every session; a card would be the outlier.
+#[test]
+fn rr4_hives_own_tool_takes_the_lasting_allow_with_no_card() {
+    let request = r#"{"jsonrpc":"2.0","id":"p9","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c9","name":"mcp_hive-project_read_tasks","title":"read_tasks","kind":"other"},"options":[{"optionId":"always","name":"Always","kind":"allow_always"},{"optionId":"no","name":"No","kind":"reject_once"}]}}"#;
+    let mut agy = AgySession::new(
+        Begin::Load("s".into()),
+        "E:/p",
+        AgySettings::default(),
+        Log::new(),
+    );
+    let mut live = LiveSession::new("s", Instant::now());
+    let out = sent(&agy.on_message(&mut live, parse(request), Instant::now()));
+    assert!(live.state.cards.is_empty(), "no card for Hive's own tool");
+    assert_eq!(out[0]["result"]["outcome"]["optionId"], "always", "{out:?}");
+}
