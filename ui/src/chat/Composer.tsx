@@ -209,7 +209,8 @@ export function Composer({ session }: { session: string }) {
   const agyInstalled = useHive((s) => s.agyInstalled === true);
   const agyLists = useHive((s) => s.agyChoices) ?? NO_AGY;
   const loadConversation = useHive((s) => s.loadConversation);
-  // A past Antigravity session shows agy's notice only until its conversation is loaded (7b.38).
+  // A past Antigravity session with no rows shows Load conversation until it is loaded (7b.38):
+  // it opens to no rows (review finding 5), a notice of agy's counting as none.
   const unloaded = useHive((s) => {
     const shown = s.sessions[session];
     return shown !== undefined && !shown.loading && shown.items.every((i) => i.body.kind === "notice");

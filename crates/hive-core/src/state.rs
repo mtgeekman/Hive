@@ -2208,22 +2208,16 @@ impl State {
             });
         };
         // A past Antigravity session (7b.38) opens to Hive's copy of its rows (the user's choice of
-        // 2026-12-02), else to a notice in a log of its own: agy keeps the conversation, and Load
-        // conversation replays it into this log. No process starts here.
+        // 2026-12-02), else to an empty log of its own: agy keeps the conversation, the composer
+        // says so beside Load conversation, which replays it into this log. No placeholder row,
+        // which stayed above the loaded conversation and reached Hive's copy (review finding 5).
+        // No process starts here.
         let log = (session.engine == crate::index::Engine::Antigravity).then(|| {
             self.agy_logs.get(id).unwrap_or_else(|| {
-                if let Some(bytes) = self.agy_sessions.read_log(id) {
-                    let log = crate::agy::Log::from_bytes(bytes);
-                    self.agy_logs.insert(id, log.clone());
-                    return log;
-                }
-                let log = crate::agy::Log::new();
-                log.push(&crate::agy::Entry::Notice {
-                    id: "load".into(),
-                    text: "Antigravity keeps this conversation. Load conversation starts agy and \
-                           shows it here."
-                        .into(),
-                });
+                let log = match self.agy_sessions.read_log(id) {
+                    Some(bytes) => crate::agy::Log::from_bytes(bytes),
+                    None => crate::agy::Log::new(),
+                };
                 self.agy_logs.insert(id, log.clone());
                 log
             })

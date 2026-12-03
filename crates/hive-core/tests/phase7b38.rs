@@ -148,12 +148,12 @@ fn the_state_opens_an_antigravity_session_from_its_log() {
 }
 
 /// The user's choice of 2026-12-01: Hive keeps a list of the Antigravity sessions it started, so
-/// each is listed in its folder's project across restarts; a past one opens to a notice, with no
-/// process started, until the user loads it.
+/// each is listed in its folder's project across restarts; a past one with no copy opens to no
+/// rows, with no process started, until the user loads it (since the review's finding 5 with no
+/// placeholder row; the composer says agy keeps it).
 #[test]
-fn an_antigravity_session_is_listed_across_restarts_and_opens_to_a_notice() {
+fn an_antigravity_session_is_listed_across_restarts_and_opens_with_no_process() {
     use hive_core::agy::Logs;
-    use hive_core::render::ItemBody;
     let tmp = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
     std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
@@ -190,10 +190,7 @@ fn an_antigravity_session_is_listed_across_restarts_and_opens_to_a_notice() {
     let state = open();
     assert!(listed(&state).is_some());
     let (page, _) = state.open_session("agy-1").unwrap();
-    assert_eq!(page.items.len(), 1);
-    assert!(
-        matches!(&page.items[0].body, ItemBody::Notice(n) if n.text.contains("Load conversation"))
-    );
+    assert!(page.items.is_empty(), "{:?}", page.items);
 }
 
 /// The user's report, 2026-12-01: a new Antigravity session's second message said "Hive does not
@@ -307,11 +304,11 @@ fn a_past_antigravity_session_opens_to_hives_copy_of_its_rows() {
         })
         .collect();
     assert_eq!(kinds, ["prompt", "reply"]);
-    // One with no copy still opens to agy's notice.
+    // One with no copy opens to no rows, waiting on Load conversation.
     let mut state = state;
     state.record_agy("agy-2", &cwd, None, 20).unwrap();
     let (page, _) = state.open_session("agy-2").unwrap();
-    assert!(matches!(&page.items[0].body, ItemBody::Notice(_)));
+    assert!(page.items.is_empty(), "{:?}", page.items);
 }
 
 /// An id agy names is a file's name only when it is a plain one: none reaches outside the
@@ -368,4 +365,24 @@ fn an_image_is_read_only_for_an_antigravity_session_hive_lists() {
     assert_eq!(std::fs::read(path).unwrap(), b"jpeg");
     assert_eq!(media, "image/jpeg");
     assert!(state.agy_image("unlisted", "dog.jpg").is_err());
+}
+
+/// Review finding 5 (7b.38): a past Antigravity session with no copy opens to no row of Hive's
+/// own; the composer says agy keeps it beside Load conversation, so no placeholder row stays
+/// above the conversation once it is loaded, nor reaches Hive's copy.
+#[test]
+fn r5_a_past_session_with_no_copy_opens_to_no_placeholder_row() {
+    use hive_core::agy::Logs;
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(Logs::default());
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    state.record_agy("agy-1", &cwd, None, 10).unwrap();
+    let (page, _) = state.open_session("agy-1").unwrap();
+    assert!(page.items.is_empty(), "{:?}", page.items);
 }

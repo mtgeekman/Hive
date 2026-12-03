@@ -167,12 +167,14 @@ describe("7b.38: an Antigravity session's target", () => {
 });
 
 describe("7b.38: a past Antigravity session", () => {
+  // A notice of agy's (a refused load, say) counts as no rows.
   const notice: Item = {
     id: "agy:n1",
-    body: { kind: "notice", text: "Antigravity keeps this conversation. Load conversation starts agy and shows it here." },
+    body: { kind: "notice", text: "Antigravity could not load the session." },
   } as unknown as Item;
 
-  async function past(items: Item[] = [notice]) {
+  // A past session with no copy opens to no rows (review finding 5).
+  async function past(items: Item[] = []) {
     const overview = (await fake.overview()) as Overview;
     const tile = overview.tiles[0]!;
     tile.sessions = [{ id: "agy-1", title: "Earlier", lastPrompt: null, modifiedMs: 0, live: "notLive", engine: "antigravity" }, ...tile.sessions];
