@@ -564,10 +564,11 @@ fn rr1_a_load_cut_short_before_its_answer_says_nothing_settled() {
     assert!(effects.iter().any(|e| matches!(e, AgyEffect::Settled)));
 }
 
-/// Re-review RR4 (7b.38): Hive's own tools run with no card when agy offers only a lasting allow
-/// for them too, as they do in every session; a card would be the outlier.
+/// Re-review RR4, as the third round's T2 settled it (the user's fail-closed rule of 2026-12-03):
+/// Hive's own tool runs with no card on agy's one-time allow only; offered only a lasting allow,
+/// whose reach agy does not say, Hive picks nothing and a card asks.
 #[test]
-fn rr4_hives_own_tool_takes_the_lasting_allow_with_no_card() {
+fn rr4_hives_own_tool_offered_only_a_lasting_allow_asks_on_a_card() {
     let request = r#"{"jsonrpc":"2.0","id":"p9","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c9","name":"mcp_hive-project_read_tasks","title":"read_tasks","kind":"other"},"options":[{"optionId":"always","name":"Always","kind":"allow_always"},{"optionId":"no","name":"No","kind":"reject_once"}]}}"#;
     let mut agy = AgySession::new(
         Begin::Load("s".into()),
@@ -577,6 +578,28 @@ fn rr4_hives_own_tool_takes_the_lasting_allow_with_no_card() {
     );
     let mut live = LiveSession::new("s", Instant::now());
     let out = sent(&agy.on_message(&mut live, parse(request), Instant::now()));
-    assert!(live.state.cards.is_empty(), "no card for Hive's own tool");
-    assert_eq!(out[0]["result"]["outcome"]["optionId"], "always", "{out:?}");
+    assert!(out.is_empty(), "nothing picked: {out:?}");
+    assert_eq!(live.state.cards.len(), 1, "a card asks");
+}
+
+/// Third round T3 (7b.38): offered no allow at all, Allow says only Deny answers the card, never
+/// to use an Always the card does not show.
+#[test]
+fn t3_allow_with_no_allow_offered_points_to_deny() {
+    let request = r#"{"jsonrpc":"2.0","id":"p7","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c7","title":"Run x","kind":"execute"},"options":[{"optionId":"no","name":"No","kind":"reject_once"}]}}"#;
+    let mut agy = AgySession::new(
+        Begin::Load("s".into()),
+        "E:/p",
+        AgySettings::default(),
+        Log::new(),
+    );
+    let mut live = LiveSession::new("s", Instant::now());
+    let now = Instant::now();
+    let _ = agy.on_message(&mut live, parse(request), now);
+    let card = live.state.cards.last().expect("a card").clone();
+    assert!(card.rule.is_none(), "no Always on the card");
+    let why = agy
+        .answer(&mut live, &card.request_id, Choice::Allow, now)
+        .unwrap_err();
+    assert!(why.contains("only Deny"), "{why}");
 }

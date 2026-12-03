@@ -391,11 +391,15 @@ impl AgySession {
         if matches!(choice, Choice::Allow)
             && !waiting.options.iter().any(|o| o.kind == "allow_once")
         {
-            return Err(
-                "Antigravity offers no one-time allow for this call: Always allows it for \
-                        the rest of the session."
-                    .into(),
-            );
+            // Always only where the card offers it (third round T3).
+            let lasting = waiting.options.iter().any(|o| o.kind == "allow_always");
+            return Err(if lasting {
+                "Antigravity offers no one-time allow for this call: Always allows it for the \
+                 rest of the session."
+            } else {
+                "Antigravity offers no way to allow this call: only Deny answers it."
+            }
+            .into());
         }
         let Some(asked) = self.asked.remove(request_id) else {
             return Err("That card is no longer waiting.".into());
@@ -778,12 +782,10 @@ impl AgySession {
                     .and_then(|n| n.strip_prefix(server))
                     .is_some_and(|rest| rest.starts_with('_'))
             })
-            // A lasting allow when agy offers no one-time one: these tools are allowed in every
-            // session (re-review RR4).
-            && let Some(allow) = options
-                .iter()
-                .find(|o| o.kind == "allow_once")
-                .or_else(|| options.iter().find(|o| o.kind == "allow_always"))
+            // A one-time allow only: what agy's lasting allow covers (this tool, its server, a
+            // whole kind of call) is not known, so with none a card asks (third round T2, the
+            // user's fail-closed rule of 2026-12-03).
+            && let Some(allow) = options.iter().find(|o| o.kind == "allow_once")
         {
             return vec![AgyEffect::Send(Outbound::permission(
                 id,
