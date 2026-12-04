@@ -200,7 +200,7 @@ export function AgyUsageBars() {
         const group = g.name.replace(/ models$/i, "");
         return g.windows.map((w, i) => {
           const [name, long] = codexWindowName(w.minutes);
-          return <Window key={`${g.name}${i}`} name={`${group.split(" ")[0]} ${name}`} long={`${group} ${long || "usage"}`.trim()} window={w} seenMs={usage.seenMs} current={current} now={now} goal={null} />;
+          return <Window key={`${g.name}${i}`} name={`${group} ${name}`} long={`${group} ${long || "usage"}`.trim()} window={w} seenMs={usage.seenMs} current={current} now={now} goal={null} />;
         });
       })}
     </span>

@@ -208,6 +208,14 @@ describe("7b.39: Antigravity's limits in the top bar (the spec's amendment of 20
     expect(screen.getByRole("meter", { name: "Gemini 5-hour limit" }).getAttribute("aria-valuenow")).toBe("50");
   });
 
+  // 7b.39 review finding 9: a group of several words read by its first alone ("Claude").
+  test("a group of several words is named whole", () => {
+    const both = { ...usage, groups: [{ ...usage.groups[0]!, name: "Claude and GPT Models" }] };
+    act(() => useHive.setState({ agyInstalled: true, agyUsage: both, agyUsageFresh: true }));
+    render(<AgyUsageBars />);
+    expect(screen.getByText("Claude and GPT 7-day")).toBeDefined();
+  });
+
   test("nothing shows while agy is not here, or before any read", () => {
     act(() => useHive.setState({ agyInstalled: false, agyUsage: usage }));
     render(<AgyUsageBars />);
