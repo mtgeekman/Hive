@@ -3,6 +3,31 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.20.0 (2026-12-04)
+
+Hive 0.20.0 adds Google's Antigravity CLI as a third engine beside Claude Code and Codex, and puts subagents' work on the timeline, right-click menus on the chat, and switches for the parts of Hive you don't use.
+
+- **Antigravity sessions**: with Google's `agy` installed and logged in, the model picker lists its models, thinking levels and modes, and a session runs as an ACP client with all of Hive's tools. Past sessions open to Hive's own copy of their rows with nothing started; Load conversation and Load again replay agy's own record, Fork starts a new session from one, and Remove from Hive takes one off the list. Images agy makes show under the reply, and its limits show in the top bar
+- **Agents on Antigravity**: a session can start an agent on an Antigravity model, as on your own servers or Codex, and agy's own helper agents show in Active agents while they run
+- **The timeline**: a subagent's bar expands to show its own calls under the session's, and an Antigravity session's calls show on it, a running one before it ends
+- **Right-click menus**: copy a message, or a reply as Markdown; open a tool call or copy its input; stage, unstage or see a git file's diff. The browser's own menu no longer shows over Hive, but a text box and selected text keep Cut, Copy and Paste
+- **Switch off what you don't use**: the notes, the commands, the git pane and the preview each have a switch in Settings › Features, all on by default; off, sessions that start then aren't given that feature's tools, which saves tokens. The task lists are on by default now, and the Tasks button counts phases and items, as `p1 t7`
+- **Active agents**: Show all lists every agent a session ran, and an agent's bar shows the model it asked for beside the one it ran on
+- **Compacting**: past the mark you set, a banner over the message box can suggest Compact too
+- **The terminal** no longer repeats its last lines when you resize it; it takes the new size once you stop dragging
+- **The preview**: a page's sign-in pop-up opens as a small window that hands the sign-in back to the page, so signing in with Google and the like completes
+- **Start in project** can make a new project from a folder, and permission cards name the engine asking and show the rule Always allow adds on the card
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Your layout, settings, notes and task lists are kept in `%APPDATA%\Hive`.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0, and on Antigravity 1.5.18, 1.5.21, 1.5.23 and 1.5.24.
+
 ## 0.19.0 (2026-12-01)
 
 Hive 0.19.0 starts faster and fixes the defects two outside reviews of 0.18.1 found, among them the file browser's Delete, which failed on every file.
