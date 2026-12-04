@@ -1057,6 +1057,32 @@
   position: relative;
 }
 
+/* A subagent's calls (7b.45, t547): under the session's own, tinted apart; and an Agent bar's
+   expand button, just before the bar. */
+.timeline-bar.sub {
+  opacity: 0.78;
+  outline: 1px dashed var(--hairline, #222a34);
+  outline-offset: -1px;
+}
+
+.timeline-expand {
+  position: absolute;
+  width: 14px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+  font-size: 10px;
+  line-height: 18px;
+  cursor: pointer;
+}
+
+.timeline-expand:hover,
+.timeline-expand:focus-visible {
+  color: var(--text);
+}
+
 .timeline-bar {
   position: absolute;
   height: 18px;

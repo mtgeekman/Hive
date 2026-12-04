@@ -8,7 +8,7 @@ import { useNow } from "../clock";
 import type { CallRecord } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { type CallsView, useHive } from "../store";
-import { axis, drawnNear, lanes, layoutOf, type Stretch, stillRunning, took, totals } from "./calls";
+import { axis, drawnNear, lanes, layoutOf, type Placed, type Stretch, stillRunning, took, totals } from "./calls";
 import { duration, span } from "./format";
 import { callName } from "./Inspector";
 
@@ -19,6 +19,9 @@ const ZOOMS = [2, 10, 50] as const;
 /** The widest a pause with no call running is drawn, in pixels. */
 const GAP_PX = 40;
 const LANE_PX = 24;
+/** The width of an Agent bar's expand button, drawn just before the bar (7b.45). */
+const EXPAND_PX = 14;
+
 /** Pixels from the timeline's end that still count as "at the end". */
 const AT_END_WITHIN = 8;
 /** The narrowest a bar is drawn, in pixels. */
@@ -156,7 +159,40 @@ function CallTable({ calls, open }: { calls: CallRecord[]; open: (call: CallReco
   );
 }
 
-function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number | null; open: (call: CallRecord) => void }) {
+/**
+ * A subagent's calls on the timeline (7b.45, t547, the user's choice A of 2026-12-04): read when
+ * its Agent bar is expanded, from its own transcript (a Claude subagent's, a Codex child thread);
+ * its id there, to open a call; or why it could not be read.
+ */
+type Expanded = { view: string; calls: CallRecord[] } | "reading" | { failed: string };
+
+/** A bar's place: the session's own call, or a subagent's under the session's lanes. */
+type Bar = { p: Placed; key: string; sub: boolean; view: string | null };
+
+/** An Antigravity helper's call: agy reports it on the session's own stream, its id prefixed by the helper's (probe a15). */
+function helperCall(call: CallRecord): boolean {
+  return call.id.includes(":");
+}
+
+function Timeline({ session, calls, since, open }: { session: string; calls: CallRecord[]; since: number | null; open: (call: CallRecord) => void }) {
+  const openSheet = useHive((s) => s.openSheet);
+  const openAgent = useHive((s) => s.openAgent);
+  const [expanded, setExpanded] = useState<Record<string, Expanded>>({});
+  const toggle = (agent: string) => {
+    if (expanded[agent]) {
+      const { [agent]: _gone, ...rest } = expanded;
+      void _gone;
+      setExpanded(rest);
+      return;
+    }
+    setExpanded((was) => ({ ...was, [agent]: "reading" }));
+    openAgent(session, agent)
+      .then(async (view) => ({ view, calls: await ipc().toolCalls(view) }))
+      .then(
+        (read) => setExpanded((was) => (was[agent] ? { ...was, [agent]: read } : was)),
+        (e: unknown) => setExpanded((was) => (was[agent] ? { ...was, [agent]: { failed: errorText(e) } } : was)),
+      );
+  };
   // The zoom last picked, remembered across restarts (Phase 7b.3); one the timeline does not
   // offer is ignored.
   const saved = useHive((s) => s.settings?.timelineZoom ?? null);
@@ -166,17 +202,32 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
   const running = calls.some((call) => call.ended === null && stillRunning(call.started, since));
   const ticked = useNow(running ? 1000 : 60_000);
   const now = running ? ticked : 0;
-  const placed = useMemo(() => lanes(calls, now, since), [calls, now, since]);
+  const own = useMemo(() => lanes(calls, now, since), [calls, now, since]);
+  // The session's lanes, then each expanded subagent's under them, in the order the subagents began.
+  const placedBars = useMemo(() => {
+    const out: Bar[] = own.map((p) => ({ p, key: p.call.id, sub: helperCall(p.call), view: null }));
+    let base = own.reduce((most, p) => Math.max(most, p.lane + 1), 0);
+    for (const p of own) {
+      const read = expanded[p.call.id];
+      if (!read || read === "reading" || "failed" in read) continue;
+      const mine = lanes(read.calls, now, since);
+      for (const q of mine) out.push({ p: { ...q, lane: q.lane + base }, key: `${p.call.id}/${q.call.id}`, sub: true, view: read.view });
+      base += mine.reduce((most, q) => Math.max(most, q.lane + 1), 0);
+    }
+    return out;
+  }, [own, expanded, now, since]);
+  const placed = useMemo(() => placedBars.map((b) => b.p), [placedBars]);
   const { x, timeAt, width, gaps } = useMemo(() => axis(placed, zoom, GAP_PX), [placed, zoom]);
   const rows = placed.reduce((most, p) => Math.max(most, p.lane + 1), 0);
   const bars = useMemo(
     () =>
-      placed.map((p) => {
-        const left = x(p.start);
-        return { p, left, width: Math.max(x(p.end) - left, BAR_MIN) };
+      placedBars.map((b) => {
+        const left = x(b.p.start);
+        return { ...b, left, width: Math.max(x(b.p.end) - left, BAR_MIN) };
       }),
-    [placed, x],
+    [placedBars, x],
   );
+  const problems = Object.values(expanded).filter((e): e is { failed: string } => typeof e === "object" && "failed" in e);
   // It opens at its newest end and stays there as it grows or the zoom changes, as the
   // conversation does, until the reader scrolls away. Then a place stays as the calls are read
   // again, and a change of zoom keeps the moment in the middle of the view there.
@@ -221,6 +272,7 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
       <div className="timeline-tools">
         <span className="sheet-note">
           {placed.length} calls in {rows} {rows === 1 ? "lane" : "lanes"}; a pause past {GAP_PX / zoom}s is drawn short
+          {problems.map((p) => ` · A subagent's calls could not be read: ${p.failed}`).join("")}
         </span>
         {ZOOMS.map((z) => (
           <button key={z} type="button" className="button bare" aria-pressed={z === zoom} onClick={() => zoomTo(z)}>
@@ -245,24 +297,40 @@ function Timeline({ calls, since, open }: { calls: CallRecord[]; since: number |
             .map((g) => (
               <span key={g.x} className="timeline-gap" style={{ left: g.x + GAP_PX / 2 }} title={`${span(g.seconds)} with no call running`} />
             ))}
-          {bars.filter((b) => b.p.call.id === focused || (drawn !== null && b.left + b.width >= drawn.from && b.left <= drawn.to)).map(({ p, left, width: wide }) => {
+          {bars.filter((b) => b.key === focused || (drawn !== null && b.left + b.width >= drawn.from && b.left <= drawn.to)).map(({ p, key, sub, view, left, width: wide }) => {
             const ms = took(p.call.started, p.call.ended);
             const outcome = ms !== null ? span(ms / 1000) : stillRunning(p.call.started, since) ? "running" : "no result";
-            const label = `${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${outcome}`;
+            const label = `${sub ? "Subagent: " : ""}${callName(p.call.name)}${p.call.subject ? ` ${p.call.subject}` : ""}, ${outcome}`;
+            const agent = !sub && p.call.job === "agent";
+            const shown = agent ? expanded[p.call.id] : undefined;
             return (
-              <button
-                key={p.call.id}
-                type="button"
-                className={`timeline-bar ${layoutOf(p.call.name)}${p.call.failed ? " failed" : ""}${p.call.ended === null ? " open" : ""}`}
-                style={{ left, top: p.lane * LANE_PX, width: wide }}
-                title={label}
-                aria-label={label}
-                onClick={() => open(p.call)}
-                onFocus={() => setFocused(p.call.id)}
-                onBlur={() => setFocused((was) => (was === p.call.id ? null : was))}
-              >
-                {callName(p.call.name)}
-              </button>
+              <span key={key}>
+                <button
+                  type="button"
+                  className={`timeline-bar ${layoutOf(p.call.name)}${sub ? " sub" : ""}${p.call.failed ? " failed" : ""}${p.call.ended === null ? " open" : ""}`}
+                  style={{ left, top: p.lane * LANE_PX, width: wide }}
+                  title={label}
+                  aria-label={label}
+                  onClick={() => (view ? openSheet({ session: view, kind: "call", call: p.call.id, name: p.call.name, back: null }) : open(p.call))}
+                  onFocus={() => setFocused(key)}
+                  onBlur={() => setFocused((was) => (was === key ? null : was))}
+                >
+                  {callName(p.call.name)}
+                </button>
+                {agent && (
+                  <button
+                    type="button"
+                    className="timeline-expand"
+                    style={{ left: Math.max(0, left - EXPAND_PX), top: p.lane * LANE_PX }}
+                    aria-label={shown ? "Hide the subagent's calls" : "Show the subagent's calls"}
+                    aria-expanded={!!shown}
+                    title={shown === "reading" ? "Reading the subagent's calls" : shown ? "Hide the subagent's calls" : "Show the subagent's calls"}
+                    onClick={() => toggle(p.call.id)}
+                  >
+                    {shown ? "\u25BE" : "\u25B8"}
+                  </button>
+                )}
+              </span>
             );
           })}
         </div>
@@ -319,7 +387,7 @@ export function Calls({ session, view }: { session: string; view: CallsView }) {
       ) : view === "table" ? (
         <CallTable calls={calls} open={open} />
       ) : (
-        <Timeline calls={calls} since={since} open={open} />
+        <Timeline session={session} calls={calls} since={since} open={open} />
       )}
     </div>
   );

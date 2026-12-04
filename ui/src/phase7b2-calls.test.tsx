@@ -294,8 +294,12 @@ describe("the session's calls", () => {
     await openWith(calls());
     fireEvent.click(screen.getByRole("button", { name: "Tool calls on a timeline" }));
     const timeline = await screen.findByRole("group", { name: "Timeline" });
-    const bars = within(timeline).getAllByRole("button");
+    // The bars; since 7b.45 an Agent bar has an expand button beside it too.
+    const bars = within(timeline)
+      .getAllByRole("button")
+      .filter((b) => b.classList.contains("timeline-bar"));
     expect(bars).toHaveLength(4);
+    expect(within(timeline).getAllByRole("button", { name: "Show the subagent's calls" })).toHaveLength(bars.filter((b) => /^Agent/.test(b.getAttribute("aria-label") ?? "")).length);
     // All four ran from 10:00:00 to 10:00:04.2, so each takes a lane of its own.
     expect(new Set(bars.map((b) => b.style.top)).size).toBe(4);
     fireEvent.click(within(timeline).getByRole("button", { name: /^Read a\.rs/ }));
