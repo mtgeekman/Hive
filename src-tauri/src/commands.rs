@@ -1265,18 +1265,29 @@ pub async fn agy_remove(hive: Hold<'_>, session: String) -> Result<SessionsMoved
     if running {
         return Err("This Antigravity session is running: stop it first to remove it.".into());
     }
-    let (copy, overview) = hive
-        .with_state(move |state| state.remove_agy(&session))
-        .await??;
-    let problem = match copy {
-        Some(copy) => tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&[copy]))
+    // The copy goes first: a move that fails leaves the session listed, to remove again.
+    let copy = {
+        let session = session.clone();
+        hive.with_state(move |state| state.agy_copy(&session))
+            .await??
+    };
+    if let Some(copy) = copy {
+        tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&[copy]))
             .await
             .map_err(|e| e.to_string())?
-            .err()
-            .map(|e| format!("Hive's copy of the session's rows was not moved: {e}")),
-        None => None,
-    };
-    Ok(SessionsMoved { overview, problem })
+            .map_err(|e| {
+                format!(
+                    "Hive's copy of the session's rows was not moved, so it is still listed: {e}"
+                )
+            })?;
+    }
+    let (_, overview) = hive
+        .with_state(move |state| state.remove_agy(&session))
+        .await??;
+    Ok(SessionsMoved {
+        overview,
+        problem: None,
+    })
 }
 
 /// An image agy made for Antigravity session `session`, by its file's name, as a `data:` address

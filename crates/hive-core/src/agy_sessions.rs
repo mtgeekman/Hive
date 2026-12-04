@@ -208,9 +208,7 @@ impl AgySessions {
     /// hands back the path of Hive's copy of its rows when there is one, for the caller to move to
     /// the Recycle Bin. Refused for a session not listed, and while a newer Hive's list is kept.
     pub fn forget(&mut self, id: &str) -> Result<Option<PathBuf>, String> {
-        if !self.lists(id) {
-            return Err(format!("{id} is not an Antigravity session Hive lists"));
-        }
+        let copy = self.copy(id)?;
         let mut file = self.file.clone();
         file.sessions.remove(id);
         file.version = VERSION;
@@ -220,6 +218,15 @@ impl AgySessions {
         };
         saved.map_err(|e| format!("The Antigravity session was not removed: {e}"))?;
         self.file = file;
+        Ok(copy.filter(|p| p.is_file()))
+    }
+
+    /// The path of Hive's copy of listed session `id`'s rows, when there is one. Refused for a
+    /// session not listed.
+    pub fn copy(&self, id: &str) -> Result<Option<PathBuf>, String> {
+        if !self.lists(id) {
+            return Err(format!("{id} is not an Antigravity session Hive lists"));
+        }
         Ok(log_name(id)
             .map(|name| self.dir.join(LOGS).join(name))
             .filter(|p| p.is_file()))

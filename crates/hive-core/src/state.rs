@@ -1668,6 +1668,13 @@ impl State {
         })
     }
 
+    /// Hive's copy of listed Antigravity session `id`'s rows, when there is one: the shell moves it
+    /// to the Recycle Bin before [`State::remove_agy`], so a move that fails leaves the session
+    /// listed, to remove again (the review of 32e00f5). Changes nothing.
+    pub fn agy_copy(&self, id: &str) -> Result<Option<PathBuf>, String> {
+        self.agy_sessions.copy(id)
+    }
+
     /// Remove from Hive on Antigravity session `id` (the user's choice of 2026-12-04, option A):
     /// off Hive's list, its rows let go, its pins and hidden tab gone as a moved session's are.
     /// Hands back Hive's copy of its rows, when there is one, for the shell to move to the

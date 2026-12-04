@@ -88,3 +88,54 @@ fn removing_an_antigravity_session_lets_go_of_it_and_hands_back_its_copy() {
     assert!(copy.is_none());
     assert!(state.remove_agy("agy-1").is_err());
 }
+
+/// Review of 32e00f5: the copy is moved before the session leaves the list, so a move that fails
+/// leaves it listed, to remove again. `agy_copy` names it first, and changes nothing; the removal
+/// lets go of the session's pin and hidden tab too.
+#[test]
+fn the_copy_is_named_before_anything_is_removed() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    let logs = Logs::default();
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(logs.clone());
+    let overview = state.record_agy("agy-1", &cwd, None, 10).unwrap().unwrap();
+    let key = overview
+        .tiles
+        .iter()
+        .find(|t| t.sessions.iter().any(|s| s.id == "agy-1"))
+        .unwrap()
+        .key
+        .clone();
+    let log = Log::new();
+    log.push(&Entry::Prompt {
+        id: "u1".into(),
+        text: "hello".into(),
+        images: 0,
+    });
+    logs.insert("agy-1", log);
+    state.save_agy_log("agy-1").unwrap();
+    state.set_session_pins(&key, vec!["agy-1".into()]).unwrap();
+    let copy = state.agy_copy("agy-1").unwrap().expect("its copy");
+    assert!(copy.is_file());
+    assert!(state.agy_copy("not-listed").is_err());
+    let again = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    assert!(again.open_session("agy-1").is_ok(), "still listed");
+    state.remove_agy("agy-1").unwrap();
+    assert!(
+        state
+            .settings()
+            .pinned_sessions
+            .get(&key)
+            .is_none_or(|p| p.is_empty()),
+        "its pin went"
+    );
+}
