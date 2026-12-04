@@ -22,7 +22,7 @@ import type {
   SiteCard,
 } from "../generated/core";
 import { Tip } from "../chrome/Tip";
-import { cardKey, type HiveStore, useHive } from "../store";
+import { cardKey, type HiveStore, sessionEngine, useHive } from "../store";
 import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
 import { giveBack } from "./Composer";
 import { RowTime } from "./RowTime";
@@ -703,8 +703,9 @@ function proposalTitle(change: Proposed): string {
 function PermissionRow({ session, card }: { session: string; card: PermissionCard }) {
   const answer = useHive((s) => s.answer);
   const now = useNow(1000);
+  const engine = useHive((s) => sessionEngine(s, session));
   const artifact = artifactCard(card.tool, card.input);
-  const title = artifact?.title ?? cardTitle(card.tool);
+  const title = artifact?.title ?? cardTitle(card.tool, engine);
   const subject = artifact?.subject ?? cardSubject(card.input);
   return (
     <section className="permission-card" aria-label={title}>
@@ -715,7 +716,9 @@ function PermissionRow({ session, card }: { session: string; card: PermissionCar
       <pre className="card-subject mono">{subject}</pre>
       {card.description && <div className="card-description">{card.description}</div>}
       <div className="card-why mono">
-        {card.title ?? card.tool} · not covered by your allow rules
+        {/* Allow rules are Claude Code's; Codex and Antigravity keep none (7b.39, task t517). */}
+        {card.title ?? card.tool}
+        {engine === null ? " · not covered by your allow rules" : ""}
         {card.blockedPath ? ` · ${card.blockedPath}` : ""}
       </div>
       {/* The rule Always allow adds, on the card, not in the button: a long command overflowed

@@ -1281,6 +1281,18 @@ export function projectName(state: HiveStore, project: string): string {
   return tile?.name ?? project.split(/[\\/]/).filter(Boolean).pop() ?? project;
 }
 
+/**
+ * Whose session it is: `codex` for a Codex session (7b.28), `antigravity` for an Antigravity one
+ * (7b.38), else Claude's (`null`).
+ */
+export function sessionEngine(state: HiveStore, session: string): OtherEngine | null {
+  const drafted = state.drafts[session]?.engine;
+  if (drafted) return drafted;
+  const tile = holders(state.overview).find((t) => t.sessions.some((s) => s.id === session));
+  const engine = tile?.sessions.find((s) => s.id === session)?.engine;
+  return engine === "codex" || engine === "antigravity" ? engine : null;
+}
+
 const CHECKING: CliStatus = { version: { kind: "checking" }, login: { kind: "checking" } };
 
 /** How long a call to the shell holds the ones after it in a queue, as long as the engine waits on the CLI. */
@@ -1479,11 +1491,7 @@ export const useHive = create<HiveStore>()((set, get) => {
    * (7b.38), else Claude's (`null`).
    */
   function engineOf(session: string): OtherEngine | null {
-    const drafted = get().drafts[session]?.engine;
-    if (drafted) return drafted;
-    const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
-    const engine = tile?.sessions.find((s) => s.id === session)?.engine;
-    return engine === "codex" || engine === "antigravity" ? engine : null;
+    return sessionEngine(get(), session);
   }
 
   /** The folder a session runs in: its project's path. */

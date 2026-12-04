@@ -425,8 +425,15 @@ export function artifactCard(tool: string, input: string): { title: string; subj
   };
 }
 
-/** The card's heading. */
-export function cardTitle(tool: string): string {
+/** Who a card's heading names: the session's engine (7b.39, task t517). */
+const ENGINE_NAMES = { codex: "Codex", antigravity: "Antigravity" } as const;
+
+/**
+ * The card's heading. Codex's and Antigravity's tools are their own (7b.39, task t517): their
+ * card names the engine and the tool.
+ */
+export function cardTitle(tool: string, engine: keyof typeof ENGINE_NAMES | null = null): string {
+  if (engine !== null) return `${ENGINE_NAMES[engine]} wants to use ${tool}`;
   switch (tool) {
     case "Bash":
     case "PowerShell":
