@@ -99,7 +99,9 @@ describe("Ctrl+F in a session", () => {
     expect(current(conversation)).toBe("line:atlas-s0-p116");
     fireEvent.click(screen.getByRole("button", { name: "Next match" }));
     expect(current(conversation)).toBe("line:atlas-s0-p118");
-  });
+    // The file's heaviest test, about 2.6 s alone, all rendering work and no race: under the
+    // pipeline's load it passed 15 s (pipeline #967, 2026-12-04), so it has 30 s. A hang still fails.
+  }, 30_000);
 
   test("searches what is not drawn: a match far above loads the page that holds it", async () => {
     const conversation = await openAtlas();

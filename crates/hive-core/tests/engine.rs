@@ -1504,6 +1504,15 @@ async fn a_message_sent_mid_turn_joins_it() {
         r.tool_calls(session).iter().any(|c| c.name == "Bash")
     })
     .await;
+    // The transcript's tool call can be read before the engine has taken the CLI's init from
+    // stdout (pipeline #967, 2026-12-04, on a loaded runner): what the message joins is the
+    // engine's own working turn, so the test waits for it.
+    rig.until("the engine's turn to be working", |r| {
+        r.states
+            .get(session)
+            .is_some_and(|s| matches!(s.turn, Turn::Working { .. }))
+    })
+    .await;
     let second = message("Reply with exactly: second");
     rig.engine
         .send(target.clone(), second.clone())
