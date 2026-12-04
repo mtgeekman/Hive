@@ -131,6 +131,18 @@ describe("7b.39: Load again on an Antigravity session (decided 2026-12-03)", () 
     });
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(esc.defaultPrevented).toBe(true);
+    // With the focus in something over it, that takes the Esc (review of b91e3de, finding 3).
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
+    const over = document.createElement("input");
+    document.body.appendChild(over);
+    const theirs = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      over.dispatchEvent(theirs);
+    });
+    expect(screen.getByRole("alertdialog")).toBeDefined();
+    expect(theirs.defaultPrevented).toBe(false);
+    over.remove();
   });
 
   test("it lets go of the session's rows, then starts its agy, which loads into a fresh log", async () => {

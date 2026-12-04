@@ -503,11 +503,17 @@ export function Tabs({
 
 /** The question before an Antigravity session leaves Hive's list (2026-12-04). */
 function RemoveAgy({ name, onCancel, onRemove }: { name: string; onCancel: () => void; onRemove: () => void }) {
-  // Esc closes it first, wherever the focus is: taken at the window before the window's own
-  // handler, whose every step skips a key already handled (review of 32e00f5, finding 4).
+  // Esc closes it first, with the focus in it or on the page: taken at the window before the
+  // window's own handler, whose every step skips a key already handled (review of 32e00f5,
+  // finding 4). With the focus in something over it (the palette, the close question), that
+  // takes the Esc (review of b91e3de, finding 3).
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
+      const at = e.target;
+      const here = at === document.body || at === document.documentElement || (at instanceof Node && box.current?.contains(at) === true);
+      if (!here) return;
       e.preventDefault();
       onCancel();
     };
@@ -515,7 +521,7 @@ function RemoveAgy({ name, onCancel, onRemove }: { name: string; onCancel: () =>
     return () => window.removeEventListener("keydown", onKey, true);
   }, [onCancel]);
   return (
-    <div className="dialog-backdrop">
+    <div className="dialog-backdrop" ref={box}>
       <section className="dialog task-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="agy-remove-title">
         <h2 id="agy-remove-title">Remove “{name}” from Hive?</h2>
         <p>Hive stops listing this Antigravity session, and its copy of the session's rows goes to the Recycle Bin. Antigravity keeps its own record of the conversation, which Hive does not touch.</p>
