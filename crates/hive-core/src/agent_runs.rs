@@ -1,7 +1,8 @@
 //! Agents a session starts on another model (Phase 7b.27, item 264; the spec's decision of
 //! 2026-11-11, option b). A session's own subagents run in its process and so on its login, so the
 //! Agent tool cannot name another server; these tools have Hive start the agent as a session of
-//! its own, on a local server Settings keeps (from 7b.30 also on a Codex model), in its own tab.
+//! its own, on a local server Settings keeps (from 7b.30 also on a Codex model, from 7b.39 on an
+//! Antigravity model), in its own tab.
 //! The first start in each session asks on a card; Always allow lets the session's later starts go
 //! without asking. A session may status, message or stop only the agents it started, and an agent
 //! may start none. This module is the tools' words: their schemas, each call's arguments read
@@ -59,6 +60,18 @@ impl AgentMode {
         match self {
             AgentMode::ReadOnly => hive_protocol::codex::Preset::ReadOnly,
             AgentMode::Edits | AgentMode::Everything => hive_protocol::codex::Preset::Default,
+        }
+    }
+
+    /// The agy mode an agent on an Antigravity model runs in (7b.39, decided by the user
+    /// 2026-12-03): read only in Plan, edits in Accept edits, everything in Auto. agy has no
+    /// read-only switch; a read-only agent rests on Plan mode, its commands asking on cards in
+    /// its tab (probe a12).
+    pub fn agy_mode(self) -> &'static str {
+        match self {
+            AgentMode::ReadOnly => "plan",
+            AgentMode::Edits => "accept-edits",
+            AgentMode::Everything => "auto",
         }
     }
 
@@ -459,12 +472,13 @@ pub fn compacted_text(
 pub fn models_text(
     servers: &[LocalServer],
     codex: Option<&Result<crate::engine::CodexModels, String>>,
+    agy: Option<&[crate::agy_sessions::AgyChoice]>,
 ) -> String {
     let codex_models = match codex {
         Some(Ok(listed)) => listed.models.as_slice(),
         _ => &[],
     };
-    if servers.is_empty() && codex_models.is_empty() {
+    if servers.is_empty() && codex_models.is_empty() && agy.is_none() {
         let mut out = String::from(
             "The user keeps no model server in Hive's Settings, so no agent can start. They add one under Settings, Local models.",
         );
@@ -493,7 +507,36 @@ pub fn models_text(
     } else if let Some(Err(why)) = codex {
         out.push_str(&format!("Codex's models could not be listed: {why}\n"));
     }
+    // Antigravity's (7b.39): its default model, then the models a session last read from agy.
+    if let Some(models) = agy {
+        out.push_str(
+            "Antigravity models, on the user's Google AI plan, whose limits a run spends; read_only \
+             runs in agy's Plan mode, whose commands still ask the user in its tab, edits in Accept \
+             edits, everything in Auto (id: name):\n",
+        );
+        out.push_str(&format!("- {AGY_PREFIX}: Antigravity's default model\n"));
+        for m in models {
+            out.push_str(&format!("- {AGY_PREFIX}{}: {}\n", m.value, m.name));
+        }
+    }
     out
+}
+
+/// What names an Antigravity model among an agent's models (7b.39): `agy:<model>`, `agy:` alone
+/// for agy's default.
+pub const AGY_PREFIX: &str = "agy:";
+
+/// What a start on an Antigravity model that does not wait answers (7b.39).
+pub fn agy_started_text(id: &str, model: &str, mode: AgentMode) -> String {
+    let model = if model.is_empty() {
+        "its default model"
+    } else {
+        model
+    };
+    format!(
+        "Agent {id} started on Antigravity ({model}), {}. Read how it goes with agent_status, or wait on message_agent.",
+        mode.word()
+    )
 }
 
 /// What names a Codex model among an agent's models (7b.30): `codex:<model>`.
@@ -841,6 +884,6 @@ API error: 500"
         assert!(!reply_text("a1", Some("short"), false, REPLY_CHARS).contains("[cut at"));
         assert!(reply_text("a1", Some("  "), false, REPLY_CHARS).contains("no reply"));
         assert!(reply_text("a1", Some("401"), true, REPLY_CHARS).contains("failed"));
-        assert!(models_text(&[], None).contains("no model server"));
+        assert!(models_text(&[], None, None).contains("no model server"));
     }
 }

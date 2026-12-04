@@ -79,6 +79,9 @@ struct CodexStart {
     mode: AgentMode,
     /// The most of the reply a waiting call answers; `None` for one that does not wait.
     wait: Option<usize>,
+    /// An Antigravity agent's start (7b.39), which waits on agy naming its session as a Codex one
+    /// waits on its thread.
+    agy: bool,
 }
 
 /// An agent start checked and waiting for its server's key.
@@ -179,6 +182,8 @@ struct Owner {
     /// Whether Codex is on this machine, looked for once, the first time a session starts
     /// (7b.35 review finding 7): a look walks PATH, on this one task.
     codex_here: std::cell::OnceCell<bool>,
+    /// Whether agy is on this machine (7b.39), read once.
+    agy_here: std::cell::OnceCell<bool>,
     /// Codex agents started whose thread Codex has not named yet, by the draft's id.
     codex_starts: HashMap<String, CodexStart>,
 }
@@ -263,6 +268,7 @@ impl Owner {
             bridge_seq: 0,
             codex_models,
             codex_here: std::cell::OnceCell::new(),
+            agy_here: std::cell::OnceCell::new(),
             codex_starts: HashMap::new(),
         };
         (owner, events, checks)
@@ -931,7 +937,9 @@ impl Owner {
                 if !self.key_reads.remove(&(parent.clone(), id.to_string())) {
                     return;
                 }
-                let text = agent_runs::models_text(&self.local_servers, Some(&models));
+                let agy = self.agy_models();
+                let text =
+                    agent_runs::models_text(&self.local_servers, Some(&models), agy.as_deref());
                 return self.answer_run(&parent, &request_id, &id, Outcome::Text(text));
             }
         };
@@ -1118,8 +1126,11 @@ impl Owner {
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
         entry.live.chat = entry.target.chat;
-        // No agent tools: their run on an Antigravity parent comes with 7b.39 (review finding 3).
-        entry.live.agent_tools = false;
+        // The agent tools while there is something to run an agent on, as for any session (7b.39;
+        // until then off, review finding 3). An agent gets none, as `is_agent` keeps.
+        let agents = !entry.live.is_agent && self.agents_to_run_on();
+        let entry = self.entries.get_mut(session).expect("ensured");
+        entry.live.agent_tools = agents;
         // No tools on Claude's own files, which mean nothing to agy (decided 2026-12-03).
         entry.live.claude_files = false;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
@@ -1196,6 +1207,8 @@ impl Owner {
                     if key != id && entry.target.start == Start::New {
                         self.config.agy_logs.rename(&key, &id);
                         self.rekey(&key, &id);
+                        // An agent's draft: its run, its row and its start go by agy's id (7b.39).
+                        self.codex_agent_named(&key, &id, now);
                         key = id.clone();
                     }
                     let _ = self.updates.send(Update::AgySession {
@@ -1514,7 +1527,12 @@ impl Owner {
         let outcome = match call {
             // Without Codex on this machine its models are none, and nothing is started for them.
             AgentRunCall::ListModels if !self.codex_models.installed() => {
-                Ok(agent_runs::models_text(&self.local_servers, None))
+                let agy = self.agy_models();
+                Ok(agent_runs::models_text(
+                    &self.local_servers,
+                    None,
+                    agy.as_deref(),
+                ))
             }
             // Codex's models are read off the owner (Codex's cache, or the list a session's process
             // read, 7b.31), the call answered once they come; a parent that ends or a cancel
@@ -1553,6 +1571,36 @@ impl Owner {
                                 model,
                                 mode,
                                 wait,
+                                agy: false,
+                            },
+                        );
+                        return;
+                    }
+                    Err(why) => Err(why),
+                }
+            }
+            // An Antigravity agent (7b.39): started as a Codex one is, answered once agy names its
+            // session.
+            AgentRunCall::Start {
+                model,
+                task,
+                mode,
+                cwd,
+                wait,
+            } if model.starts_with(agent_runs::AGY_PREFIX) => {
+                let model = model[agent_runs::AGY_PREFIX.len()..].to_owned();
+                match self.start_agy_agent(parent, &model, task, mode, cwd.as_deref(), now) {
+                    Ok(draft) => {
+                        self.codex_starts.insert(
+                            draft,
+                            CodexStart {
+                                parent: parent.to_owned(),
+                                request_id,
+                                id,
+                                model,
+                                mode,
+                                wait,
+                                agy: true,
                             },
                         );
                         return;
@@ -1947,6 +1995,81 @@ impl Owner {
         Ok(agent)
     }
 
+    /// Starts an agent on an Antigravity model (7b.39): a new agy session for `parent`, on `model`
+    /// (agy's default when empty) and the mode its agent mode maps to, its task its first
+    /// message, its run and row filed under the draft until agy names the session. An agent is
+    /// served none of Hive's tools (`spawn_agy`).
+    fn start_agy_agent(
+        &mut self,
+        parent: &str,
+        model: &str,
+        task: String,
+        mode: AgentMode,
+        cwd: Option<&str>,
+        now: Instant,
+    ) -> Result<String, String> {
+        let (own, project) = {
+            let entry = self.entry(parent)?;
+            (entry.target.cwd.clone(), entry.target.project.clone())
+        };
+        let cwd = agent_runs::agent_folder(&own, cwd)?;
+        let agent = agent_runs::new_session_id();
+        let target = Target {
+            session: agent.clone(),
+            cwd,
+            start: Start::New,
+            model: (!model.is_empty()).then(|| model.to_owned()),
+            effort: None,
+            mode: Some(mode.agy_mode().to_owned()),
+            resume_unknown: false,
+            project,
+            local: None,
+            local_env: Default::default(),
+            tools: None,
+            agent_of: Some(parent.to_owned()),
+            chat: false,
+            engine: Some(Engine::Antigravity),
+        };
+        if let Err(why) = self.ensure(target, now) {
+            self.entries.remove(&agent);
+            return Err(why);
+        }
+        self.agent_folder(parent, &agent);
+        let uuid = agent_runs::new_session_id();
+        let entry = self.entry(&agent)?;
+        let agy = entry
+            .agy
+            .as_mut()
+            .ok_or("The agent's Antigravity session did not start.")?;
+        let effects = agy.prompt(
+            &mut entry.live,
+            &uuid,
+            vec![hive_protocol::acp::PromptBlock::Text(task.clone())],
+            now,
+        );
+        self.runs.insert(
+            agent.clone(),
+            Run {
+                parent: parent.to_owned(),
+                waiting: Vec::new(),
+                stopped: false,
+            },
+        );
+        let entry = self.entry(parent)?;
+        entry.live.state.agents.push(agent_runs::AgentRun {
+            session: agent.clone(),
+            model: format!("{}{model}", agent_runs::AGY_PREFIX),
+            mode,
+            task: agent_runs::cut(&task, agent_runs::TASK_PREVIEW_CHARS),
+            started_ms: now_ms(),
+            state: AgentState::Running,
+            ended_ms: None,
+        });
+        entry.live.changed = true;
+        self.apply_agy(&agent, effects);
+        Ok(agent)
+    }
+
     /// An agent that runs in a folder inside its parent's has the shell show that folder's
     /// project inside the parent's (7b.30), so it is not a project of its own on the Hive view.
     fn agent_folder(&self, parent: &str, agent: &str) {
@@ -2000,7 +2123,11 @@ impl Owner {
             );
             return;
         }
-        let text = agent_runs::codex_started_text(thread, &start.model, start.mode);
+        let text = if start.agy {
+            agent_runs::agy_started_text(thread, &start.model, start.mode)
+        } else {
+            agent_runs::codex_started_text(thread, &start.model, start.mode)
+        };
         self.answer_run(
             &start.parent,
             &start.request_id,
@@ -2014,7 +2141,7 @@ impl Owner {
     /// any other session's end says nothing here, nor one whose thread was named (it is no draft).
     fn codex_agent_failed(&mut self, draft: &str, why: &str) {
         if let Some(entry) = self.entries.get_mut(draft)
-            && entry.codex.is_some()
+            && (entry.codex.is_some() || entry.agy.is_some())
             && entry.target.agent_of.is_some()
             && entry.target.start == Start::New
         {
@@ -2024,7 +2151,8 @@ impl Owner {
         let Some(start) = self.codex_starts.remove(draft) else {
             return;
         };
-        let text = format!("The Codex agent could not start: {why}");
+        let engine = if start.agy { "Antigravity" } else { "Codex" };
+        let text = format!("The {engine} agent could not start: {why}");
         self.answer_run(
             &start.parent,
             &start.request_id,
@@ -2041,6 +2169,28 @@ impl Owner {
             || *self
                 .codex_here
                 .get_or_init(|| self.codex_models.installed())
+            || self.agy_here()
+    }
+
+    /// Whether agy is on this machine (7b.39), found on the `PATH` a start would get.
+    fn agy_here(&self) -> bool {
+        *self.agy_here.get_or_init(|| {
+            let path = self
+                .config
+                .env
+                .iter()
+                .rev()
+                .find(|(k, _)| k.eq_ignore_ascii_case("PATH"))
+                .map(|(_, v)| v.clone())
+                .or_else(|| std::env::var_os("PATH"));
+            super::installed(&self.config.agy_program, path.as_deref())
+        })
+    }
+
+    /// Antigravity's models for `list_agent_models`: `None` while agy is not here.
+    fn agy_models(&self) -> Option<Vec<crate::agy_sessions::AgyChoice>> {
+        self.agy_here()
+            .then(|| self.shared.agy_models.lock().clone())
     }
 
     /// Holds `request_id` until `agent`'s reply, for at most [`agent_runs::WAIT_MAX`].
@@ -2091,6 +2241,12 @@ impl Owner {
             return Err(format!(
                 "Agent {agent} runs on Codex: compact_agent compacts an agent on one of the user's \
                  model servers only."
+            ));
+        }
+        if entry.target.engine == Some(Engine::Antigravity) || entry.agy.is_some() {
+            return Err(format!(
+                "Agent {agent} runs on Antigravity: compact_agent compacts an agent on one of the \
+                 user's model servers only."
             ));
         }
         if entry.target.local.is_none() {
@@ -2631,6 +2787,12 @@ mod agent_tests {
     /// The rig with fake-codex replaying `codex` (a 0.167.2 stream) as its Codex (7b.30); without,
     /// a Codex that is not on this machine, so no test reaches the user's own.
     fn rig_with(codex: Option<&str>) -> Rig {
+        rig_both(codex, None)
+    }
+
+    /// The rig with fake-agy replaying `agy` (a 1.5.23 stream) as its Antigravity CLI (7b.39);
+    /// without, an agy that is not on this machine, so no test reaches the user's own.
+    fn rig_both(codex: Option<&str>, agy: Option<&str>) -> Rig {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../fixtures/cli-2.1.322/stream/p10.jsonl");
         let mut config = EngineConfig::new(fake_claude().into());
@@ -2648,6 +2810,21 @@ mod agent_tests {
                     .push(("FAKE_CODEX_FIXTURE".into(), stream.into_os_string()));
             }
             None => config.codex_program = "hive-test-no-codex-here".into(),
+        }
+        match agy {
+            Some(probe) => {
+                let deps = std::env::current_exe().unwrap();
+                let dir = deps.parent().unwrap().parent().unwrap();
+                config.agy_program = dir
+                    .join(format!("fake-agy{}", std::env::consts::EXE_SUFFIX))
+                    .into_os_string();
+                let stream = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join(format!("../../fixtures/agy-1.5.23/stream/{probe}.jsonl"));
+                config
+                    .env
+                    .push(("FAKE_AGY_FIXTURE".into(), stream.into_os_string()));
+            }
+            None => config.agy_program = "hive-test-no-agy-here".into(),
         }
         config.check_before_resume = false;
         config.customize = Some(Arc::new(move |_: &Target, options| {
@@ -4388,12 +4565,14 @@ mod agent_tests {
         (owner, updates_rx, tmp, events)
     }
 
-    /// Review finding 3 (7b.38): an Antigravity session is not served the agent tools, whose run
-    /// on an agy parent comes with 7b.39.
+    /// Review finding 3 (7b.38) kept agent tools off an Antigravity session until 7b.39, which
+    /// runs agents from an agy parent: since, it is served them as any session is, while there is
+    /// something to run an agent on (here fake-agy is on this machine).
     #[tokio::test(flavor = "multi_thread")]
-    async fn r3_an_antigravity_session_is_served_no_agent_tools() {
+    async fn r3_an_antigravity_session_is_served_the_agent_tools_as_any_session() {
         let (mut owner, _updates, _tmp, _events) = agy_owner();
-        assert!(!owner.entries["draft"].live.agent_tools);
+        assert!(owner.agents_to_run_on());
+        assert!(owner.entries["draft"].live.agent_tools);
         // Nor the tools on Claude's own files (7b.39, decided by the user 2026-12-03).
         assert!(!owner.entries["draft"].live.served().claude_files);
         owner.stop("draft", Instant::now());
@@ -4475,5 +4654,100 @@ mod agent_tests {
                 if message["id"] == 3 && message["error"].is_object())
         });
         assert!(answered, "the waiting bridge hears why");
+    }
+
+    fn agy_start(mode: AgentMode) -> AgentRunCall {
+        AgentRunCall::Start {
+            model: "agy:".into(),
+            task: "Create a file named plan-probe.txt in this folder containing the word ok. Keep \
+                   your answer short."
+                .into(),
+            mode,
+            cwd: None,
+            wait: None,
+        }
+    }
+
+    /// 7b.39 (t386): a start on an Antigravity model is an Antigravity session of the parent's, on
+    /// agy's default model ("agy:") and the mode its agent mode maps to (read only: Plan, decided
+    /// by the user 2026-12-03); it answers once agy names the session, with that id, which the
+    /// run and the parent's row go by from then.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agy_start_answers_with_the_session_agy_named() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        assert_eq!(r.answer("s1"), None, "not before agy names the session");
+        let draft = r.agent();
+        {
+            let entry = &r.owner.entries[&draft];
+            assert_eq!(entry.target.engine, Some(Engine::Antigravity));
+            assert_eq!(entry.target.model, None, "agy's default model");
+            assert_eq!(entry.target.mode.as_deref(), Some("plan"));
+            assert_eq!(entry.target.agent_of.as_deref(), Some("parent"));
+        }
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.answer("s1").is_none() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before agy named the session")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        let named = r.agent();
+        assert_ne!(named, draft, "the row goes by agy's id");
+        let text = r.answer("s1").unwrap();
+        assert!(text.contains(&named), "{text}");
+        assert!(text.contains("Antigravity"), "{text}");
+        assert_eq!(r.owner.entries["parent"].live.state.agents[0].model, "agy:");
+        r.owner.stop(&named, Instant::now());
+    }
+
+    /// 7b.39 (t386): agy on this machine is something to run an agent on; an agy parent is served
+    /// the agent tools then (no longer always off, 81ee438), and the models offered name agy's.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn agy_here_is_something_to_run_an_agent_on() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.owner.local_servers.clear();
+        assert!(r.owner.agents_to_run_on());
+        r.owner
+            .shared
+            .agy_models
+            .lock()
+            .push(crate::agy_sessions::AgyChoice {
+                value: "gemini-4-neon".into(),
+                name: "Gemini 4 Neon".into(),
+            });
+        r.call("m1", AgentRunCall::ListModels);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        while r.answer("m1").is_none() {
+            let internal = tokio::time::timeout_at(deadline, r.checks.recv())
+                .await
+                .expect("the model list came")
+                .expect("the owner runs");
+            r.owner.internal(internal);
+        }
+        let text = r.answer("m1").unwrap();
+        assert!(text.contains("agy:gemini-4-neon"), "{text}");
+        assert!(text.contains("agy:"), "{text}");
+        let none = rig_both(None, None);
+        let mut none = none;
+        none.owner.local_servers.clear();
+        assert!(
+            !none.owner.agents_to_run_on(),
+            "no server, no Codex, no agy"
+        );
+    }
+
+    /// 7b.39 (t386): compact_agent refuses an Antigravity agent, as a Codex one, since it compacts
+    /// an agent on one of the user's model servers only.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn compact_agent_refuses_an_agy_agent() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        r.call("c1", AgentRunCall::Compact { id: agent.clone() });
+        let text = r.answer("c1").unwrap();
+        assert!(text.contains("Antigravity"), "{text}");
+        r.owner.stop(&agent, Instant::now());
     }
 }

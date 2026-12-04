@@ -282,6 +282,8 @@ pub fn start(app: &AppHandle, early: Option<EarlyScan>) -> Result<(), String> {
                 None => open_state(root, &layout_dir),
             }
             .with_agy_logs(agy_logs);
+            // Antigravity's models as Hive keeps them, for the models an agent can run on (7b.39).
+            engine.set_agy_models(state.agy_choices().models);
             let copies = state.for_engine();
             for problem in tauri::async_runtime::block_on(copies.give(&engine)) {
                 eprintln!("hive: {problem}");

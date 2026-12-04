@@ -70,6 +70,20 @@ export function useRunningAgents(session: string | null): number {
 /** The prefix a Codex agent's model carries (`agent_runs::CODEX_PREFIX`). */
 const CODEX_AGENT = "codex:";
 
+/** The prefix an Antigravity agent's model carries (`agent_runs::AGY_PREFIX`, 7b.39). */
+const AGY_AGENT = "agy:";
+
+/**
+ * An agent's model as its tab names it: a Codex agent's `codex:<model>` (7b.30) and an
+ * Antigravity agent's `agy:<model>` (7b.39) by the model alone, agy's default model as
+ * Antigravity; a local server's model as it is.
+ */
+export function agentName(model: string): string {
+  if (model.startsWith(CODEX_AGENT)) return model.slice(CODEX_AGENT.length);
+  if (model.startsWith(AGY_AGENT)) return model.slice(AGY_AGENT.length) || "Antigravity";
+  return model;
+}
+
 /**
  * The tabs left to right, newest first (7b.31, the user's request of 2026-11-12): a new agent takes
  * the leftmost tab, the others moving right. A job whose start is not known goes last; jobs that
@@ -145,8 +159,7 @@ export function runAsJob(run: AgentRun, serverName: string | null): SideJob {
   return {
     id: run.session,
     kind: "run",
-    // A Codex agent's model is named `codex:<model>` (7b.30); its model alone names it.
-    name: serverName ?? (run.model.startsWith(CODEX_AGENT) ? run.model.slice(CODEX_AGENT.length) : run.model),
+    name: serverName ?? agentName(run.model),
     detail: run.task,
     state: going ? "started" : run.state,
     started: new Date(run.startedMs).toISOString(),

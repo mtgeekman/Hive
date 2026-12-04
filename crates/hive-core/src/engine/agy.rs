@@ -546,6 +546,9 @@ impl AgySession {
                 }
                 self.prompting = false;
                 effects.extend(self.cancel_asked(live));
+                // The turn's reply, which an agent's caller reads (7b.39); failed when agy refused
+                // the message.
+                live.last_reply = Some((self.reply.clone().unwrap_or_default(), error.is_some()));
                 live.state.turn = Turn::Idle;
                 live.state.turns += 1;
                 match error {

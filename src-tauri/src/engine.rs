@@ -281,6 +281,8 @@ pub async fn forward(
             }
             Update::AgyChoices(choices) => {
                 let _ = app.emit(AGY_CHOICES_EVENT, &choices);
+                // The newest models for the models an agent can run on (7b.39).
+                hive.engine().set_agy_models(choices.models.clone());
                 // Kept off the forward, for the pickers across restarts (7b.38).
                 let hive = hive.clone();
                 tauri::async_runtime::spawn(async move {

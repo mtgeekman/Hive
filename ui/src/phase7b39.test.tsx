@@ -6,6 +6,7 @@ import { act, cleanup, fireEvent, render, screen, within } from "@testing-librar
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { Tabs } from "./chat/Tabs";
+import { agentName } from "./chat/ActiveAgents";
 import { CHAT_DEFAULT, createFake, type Fake } from "./fake";
 import type { Overview } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -156,5 +157,14 @@ describe("7b.39: Start in project makes a new project", () => {
     fireEvent.click(screen.getByRole("menuitem", { name: "Save to project notes..." }));
     const notes = screen.getByRole("dialog", { name: "Save to project notes" });
     expect(within(notes).queryByRole("button", { name: "New project..." })).toBeNull();
+  });
+});
+
+describe("7b.39: an Antigravity agent's tab", () => {
+  test("is named by its model, agy's default model as Antigravity; Codex's and a server's as before", () => {
+    expect(agentName("agy:gemini-4-neon")).toBe("gemini-4-neon");
+    expect(agentName("agy:")).toBe("Antigravity");
+    expect(agentName("codex:gpt-5.6-luna")).toBe("gpt-5.6-luna");
+    expect(agentName("qwen3-coder")).toBe("qwen3-coder");
   });
 });

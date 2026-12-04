@@ -1418,6 +1418,9 @@ struct Shared {
     /// How many times the owner has said an Antigravity session's rows settled
     /// ([`Update::AgyLog`]), for a quitting shell to wait on its saves (7b.39, task t514).
     agy_settled: std::sync::atomic::AtomicU64,
+    /// Antigravity's models as the newest session read them, which the shell gives the engine
+    /// for `list_agent_models` (7b.39).
+    agy_models: Mutex<Vec<crate::agy_sessions::AgyChoice>>,
 }
 
 impl Engine {
@@ -1788,6 +1791,11 @@ impl Engine {
 
     /// The pids that are Hive's for a check on `session`: the process it runs that session in, the
     /// CLI below it, and what a guess from the process list may take as Hive's ([`own_pids`]).
+    /// Antigravity's models, as the shell keeps them, for the models an agent can run on (7b.39).
+    pub fn set_agy_models(&self, models: Vec<crate::agy_sessions::AgyChoice>) {
+        *self.shared.agy_models.lock() = models;
+    }
+
     /// How many [`Update::AgyLog`]s the owner has sent: a shell that has saved as many has saved
     /// every Antigravity session's rows as they stood (7b.39, task t514).
     pub fn agy_settled(&self) -> u64 {
