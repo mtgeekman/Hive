@@ -17,6 +17,7 @@ import { Rail } from "./chat/Rail";
 import { LinkCard } from "./chrome/LinkCard";
 import { ProjectDialog } from "./chrome/ProjectDialog";
 import { RemoveAgyDialog } from "./chat/RemoveAgy";
+import { useNoBrowserMenu } from "./browserMenu";
 import { type HiveStore, projectName, useHive } from "./store";
 import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -73,6 +74,8 @@ function runningText(asked: CloseAsked, state: HiveStore): string | null {
  * what core holds, and it reads again when what should show changes.
  */
 export function App() {
+  // The browser's right-click menu only where it helps (7b.45).
+  useNoBrowserMenu();
   const start = useHive((s) => s.start);
   const view = useHive((s) => s.view);
   const paletteOpen = useHive((s) => s.paletteOpen);
