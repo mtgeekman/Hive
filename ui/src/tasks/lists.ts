@@ -2,7 +2,7 @@
 // fake backend the plain browser preview and the UI tests run on, with the same caps, refusals
 // and order rules. Ids count up from one counter, as core's do.
 
-import type { Author, Phase, Stamp, Task, TaskList, UserChange } from "../generated/core";
+import type { Author, OpenCount, Phase, Stamp, Task, TaskList, UserChange } from "../generated/core";
 
 export const TITLE_MAX_CHARS = 80;
 export const NOTE_MAX_CHARS = 200;
@@ -101,5 +101,29 @@ export function applyChange(store: FakeTasks, project: string, change: UserChang
 
 /** The items still to do: planned or active. */
 export function openItems(list: TaskList | undefined): number {
-  return (list?.phases ?? []).flatMap((p) => p.items).filter((t) => t.status === "planned" || t.status === "active").length;
+  return openCount(list).tasks;
+}
+
+/**
+ * What the Tasks button counts (7b.45, the user's choice B of 2026-12-04), as core's
+ * `TaskList::open_count`: the phases holding an open item, active or not, and those items.
+ */
+export function openCount(list: TaskList | undefined): OpenCount {
+  let phases = 0;
+  let tasks = 0;
+  for (const phase of list?.phases ?? []) {
+    const open = phase.items.filter((t) => t.status === "planned" || t.status === "active").length;
+    if (open > 0) {
+      phases += 1;
+      tasks += open;
+    }
+  }
+  return { phases, tasks };
+}
+
+/** The Tasks button's count, as "p2 t3", and as words for a screen reader. */
+export function countText(count: OpenCount): { short: string; long: string } {
+  const p = count.phases === 1 ? "1 phase" : `${count.phases} phases`;
+  const t = count.tasks === 1 ? "1 task" : `${count.tasks} tasks`;
+  return { short: `p${count.phases} t${count.tasks}`, long: `${p} and ${t} open` };
 }

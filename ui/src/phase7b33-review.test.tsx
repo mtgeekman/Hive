@@ -119,11 +119,11 @@ describe("7b.33 review", () => {
   });
 
   test("finding 8: a count read at startup does not bring back one a list read since has cleared", async () => {
-    let answer: (counts: Record<string, number>) => void = () => {};
+    let answer: (counts: Record<string, { phases: number; tasks: number }>) => void = () => {};
     fake.taskCounts = () => new Promise((resolve) => (answer = resolve));
     await paneWith(() => {});
     await waitFor(() => expect(useHive.getState().tasks[ATLAS]).toBeDefined());
-    await act(async () => answer({ [ATLAS]: 5 }));
+    await act(async () => answer({ [ATLAS]: { phases: 1, tasks: 5 } }));
     expect(screen.getByRole("button", { name: /^Tasks/ }).textContent).toBe("Tasks");
   });
 

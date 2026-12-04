@@ -1897,7 +1897,7 @@ impl State {
 
     /// How many items are still to do in each project's list that has any (7b.33): the count on
     /// the project's Tasks button.
-    pub fn task_counts(&self) -> BTreeMap<String, usize> {
+    pub fn task_counts(&self) -> BTreeMap<String, crate::tasks::OpenCount> {
         self.tasks.lock().open_counts()
     }
 

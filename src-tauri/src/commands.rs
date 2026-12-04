@@ -331,7 +331,9 @@ pub async fn tasks(hive: Hold<'_>, key: String) -> Result<hive_core::tasks::Task
 
 /// How many items are still to do in each project's task list that has any (7b.33).
 #[tauri::command]
-pub async fn task_counts(hive: Hold<'_>) -> Result<BTreeMap<String, usize>, String> {
+pub async fn task_counts(
+    hive: Hold<'_>,
+) -> Result<BTreeMap<String, hive_core::tasks::OpenCount>, String> {
     hive.with_state(|state| state.task_counts()).await
 }
 

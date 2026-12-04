@@ -133,14 +133,27 @@ pub struct TaskList {
     pub phases: Vec<Phase>,
 }
 
+/// What a project's Tasks button counts (7b.45, the user's choice B of 2026-12-04): the phases
+/// that hold an open task, active or not, and those tasks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenCount {
+    pub phases: u32,
+    pub tasks: u32,
+}
+
 impl TaskList {
-    /// The items still to do, in every phase.
-    pub fn open_items(&self) -> usize {
-        self.phases
-            .iter()
-            .flat_map(|p| &p.items)
-            .filter(|t| t.status.open())
-            .count()
+    /// The phases holding an open item, and the open items, in every phase.
+    pub fn open_count(&self) -> OpenCount {
+        let mut count = OpenCount::default();
+        for phase in &self.phases {
+            let open = phase.items.iter().filter(|t| t.status.open()).count() as u32;
+            if open > 0 {
+                count.phases += 1;
+                count.tasks += open;
+            }
+        }
+        count
     }
 
     fn phase_mut(&mut self, id: &str) -> Result<&mut Phase, String> {
@@ -248,12 +261,12 @@ impl TasksStore {
     }
 
     /// How many items are still to do in each project's list that has any.
-    pub fn open_counts(&self) -> BTreeMap<String, usize> {
+    pub fn open_counts(&self) -> BTreeMap<String, OpenCount> {
         self.file
             .projects
             .iter()
-            .map(|(k, list)| (k.clone(), list.open_items()))
-            .filter(|(_, n)| *n > 0)
+            .map(|(k, list)| (k.clone(), list.open_count()))
+            .filter(|(_, n)| n.tasks > 0)
             .collect()
     }
 
@@ -606,7 +619,42 @@ mod tests {
         // Kept on disk, and read back the same.
         let (again, _) = TasksStore::load(tmp.path());
         assert_eq!(again.get(P), list);
-        assert_eq!(again.open_counts().get(P), Some(&2));
+        assert_eq!(
+            again.open_counts().get(P),
+            Some(&OpenCount {
+                phases: 1,
+                tasks: 2
+            })
+        );
+    }
+
+    /// 7b.45 (the user's choice B, 2026-12-04): the Tasks button counts the phases that hold an
+    /// open task, active or not, and those tasks; a phase with none open is not counted, and a
+    /// project with none open has no count.
+    #[test]
+    fn the_count_is_the_phases_holding_open_tasks_and_those_tasks() {
+        let (_tmp, mut s) = store();
+        let (a, _) = s.add_phase(P, "A", Status::Active, None, user()).unwrap();
+        let (b, _) = s.add_phase(P, "B", Status::Planned, None, user()).unwrap();
+        let (c, _) = s.add_phase(P, "C", Status::Done, None, user()).unwrap();
+        for title in ["one", "two"] {
+            s.add_task(P, &a.id, title, Status::Planned, None, None, user())
+                .unwrap();
+        }
+        s.add_task(P, &b.id, "three", Status::Active, None, None, user())
+            .unwrap();
+        s.add_task(P, &c.id, "finished", Status::Done, None, None, user())
+            .unwrap();
+        assert_eq!(
+            s.open_counts().get(P),
+            Some(&OpenCount {
+                phases: 2,
+                tasks: 3
+            })
+        );
+        s.add_phase("E:/q", "Empty", Status::Active, None, user())
+            .unwrap();
+        assert!(!s.open_counts().contains_key("E:/q"));
     }
 
     #[test]

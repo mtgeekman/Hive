@@ -39,6 +39,7 @@ import type {
   ToolDetail,
   ProjectNotes,
   TaskList,
+  OpenCount,
   Search,
   SearchHit,
 } from "./generated/core";
@@ -48,7 +49,7 @@ import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
 import type { HistoryEvent, Ipc, NotesChanged, PreviewRect, TasksChanged } from "./ipc";
-import { applyChange, fakeTasks, openItems, type FakeTasks } from "./tasks/lists";
+import { applyChange, fakeTasks, openCount, type FakeTasks } from "./tasks/lists";
 
 const DIRECTIONS: Cell[] = [
   { q: 1, r: 0 },
@@ -1348,8 +1349,8 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async taskCounts() {
       fake.calls.push("taskCounts");
-      const counts: Record<string, number> = {};
-      for (const [key, list] of Object.entries(fake.tasksState.lists)) if (openItems(list) > 0) counts[key] = openItems(list);
+      const counts: Record<string, OpenCount> = {};
+      for (const [key, list] of Object.entries(fake.tasksState.lists)) if (openCount(list).tasks > 0) counts[key] = openCount(list);
       return counts;
     },
     async changeTasks(key, change) {

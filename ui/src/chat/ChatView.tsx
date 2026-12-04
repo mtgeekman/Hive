@@ -11,6 +11,7 @@ import { freshness, tint } from "../hive/fade";
 import { GitButton } from "../terminal/GitMenu";
 import { GitPane } from "../terminal/GitPane";
 import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
+import { countText } from "../tasks/lists";
 import { TasksPane } from "./TasksPane";
 import { Composer } from "./Composer";
 import type { Draft } from "./live";
@@ -209,7 +210,7 @@ export function ChatView() {
   const tasksOpen = useHive(tasksPaneOpen);
   const tasksShown = useHive(tasksOn);
   const setTasksOpen = useHive((s) => s.setTasksOpen);
-  const openTasks = useHive((s) => (view.kind === "session" ? (s.taskCounts[view.project] ?? 0) : 0));
+  const openTasks = useHive((s) => (view.kind === "session" ? (s.taskCounts[view.project] ?? null) : null));
   // A header too narrow for its buttons folds some into More (item 248).
   const [head, setHead] = useState<HTMLDivElement | null>(null);
   const [actions, setActions] = useState<HTMLDivElement | null>(null);
@@ -305,7 +306,13 @@ export function ChatView() {
             {tasksShown && (
               <Tip text="The project's task list: what is next, in phases, beside the session">
                 <button type="button" className="button" aria-pressed={tasksOpen} onClick={() => setTasksOpen(!tasksOpen)}>
-                  Tasks{openTasks > 0 && <span className="count-badge" aria-label={`${openTasks} open`}> {openTasks}</span>}
+                  Tasks
+                  {openTasks && (
+                    <span className="count-badge" aria-label={countText(openTasks).long}>
+                      {" "}
+                      {countText(openTasks).short}
+                    </span>
+                  )}
                 </button>
               </Tip>
             )}

@@ -48,6 +48,7 @@ import type {
   ProjectCommand,
   ProjectNotes,
   TaskList,
+  OpenCount,
   UserChange,
   UserMessage,
   Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, SavedFile, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
@@ -167,7 +168,7 @@ export interface Ipc {
   /** A project's task list (7b.33). */
   tasks(key: string): Promise<TaskList>;
   /** How many items are still to do in each project's list that has any. */
-  taskCounts(): Promise<Record<string, number>>;
+  taskCounts(): Promise<Record<string, OpenCount>>;
   /** The user's change to a project's task list: the list after it. */
   changeTasks(key: string, change: UserChange): Promise<TaskList>;
   /** Replaces a project's notes and wiki link (empty for none); refused for a link that is not http or https. */

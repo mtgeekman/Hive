@@ -77,10 +77,11 @@ import {
   type PeriodSpend,
   type SpendLimits,
   type TaskList,
+  type OpenCount,
   type UserChange,
   type ElicitReply,
 } from "./generated/core";
-import { openItems } from "./tasks/lists";
+import { openCount } from "./tasks/lists";
 import { holders, isChat, isChatSession, samePath } from "./chats";
 import { type FocusSet, setKey } from "./focus/sets";
 import { periodStarts } from "./chrome/spendLimits";
@@ -569,7 +570,7 @@ export type HiveStore = {
   /** Why a project's list could not be read, by key; the pane says so. */
   tasksFailed: Record<string, string>;
   /** How many items are still to do in each project's list, by key: the Tasks button's count. */
-  taskCounts: Record<string, number>;
+  taskCounts: Record<string, OpenCount>;
   /** Reads a project's task list for its pane. */
   loadTasks(project: string): Promise<void>;
   /** The user's change to a project's task list; false when core refused it, which `error` says. */
@@ -1169,12 +1170,13 @@ const SAVES_KEPT = 20;
 export type SidePane = "preview" | "agents" | "git" | "tasks";
 
 /** `counts` with `project`'s set from `list`: none listed when nothing is left to do. */
-function withCount(counts: Record<string, number>, project: string, list: TaskList): Record<string, number> {
-  const open = openItems(list);
-  if ((counts[project] ?? 0) === open) return counts;
+function withCount(counts: Record<string, OpenCount>, project: string, list: TaskList): Record<string, OpenCount> {
+  const open = openCount(list);
+  const was = counts[project];
+  if ((was?.phases ?? 0) === open.phases && (was?.tasks ?? 0) === open.tasks) return counts;
   const rest = { ...counts };
   delete rest[project];
-  return open > 0 ? { ...rest, [project]: open } : rest;
+  return open.tasks > 0 ? { ...rest, [project]: open } : rest;
 }
 
 /** `sidePane` with `project`'s set to `pane`, or taken away for `null`. */

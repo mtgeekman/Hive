@@ -809,6 +809,8 @@ repo: string | null, };
 
 export type TaskList = { phases: Array<Phase>, };
 
+export type OpenCount = { phases: number, tasks: number, };
+
 export type Phase = { id: string, name: string, status: Status, 
 /**
  * In order: the first is next in line.
