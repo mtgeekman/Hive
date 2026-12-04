@@ -294,6 +294,11 @@ mod config {
     /// page exists, a command taking one is refused and a lookup of one finds nothing: Add project
     /// failed, and the taskbar's flash and badge went quiet. The shell asks for the `Window`, which
     /// a preview page does not change. Names built up, so this test does not name them itself.
+    ///
+    /// One exception (7b.39, decided by the user 2026-12-03): a preview page's sign-in pop-up is
+    /// made as a webview window, the only form Tauri's `Create` takes to keep `window.opener`.
+    /// Only `preview.rs`'s `popup` may name the type, and it looks no window up; no lookup is
+    /// allowed anywhere.
     #[test]
     fn the_shell_never_asks_for_a_webview_window() {
         let sources = [
@@ -310,11 +315,37 @@ mod config {
             concat!("get_webview", "_window"),
             concat!("webview", "_windows"),
         ];
+        // `popup`, from its line to the closing brace that ends it.
+        let without_popup = |text: &str| -> (String, String) {
+            let Some(start) = text.find("\nfn popup(") else {
+                return (text.to_owned(), String::new());
+            };
+            let end = text[start..]
+                .find("\n}\n")
+                .map_or(text.len(), |e| start + e + 3);
+            (
+                format!("{}{}", &text[..start], &text[end..]),
+                text[start..end].to_owned(),
+            )
+        };
         for (file, text) in sources {
+            let (rest, popup) = if file == "preview.rs" {
+                without_popup(text)
+            } else {
+                (text.to_owned(), String::new())
+            };
             for name in names {
-                assert!(!text.contains(name), "{file} names {name}");
+                assert!(!rest.contains(name), "{file} names {name}");
+            }
+            // The pop-up makes a window and looks none up.
+            for name in &names[1..] {
+                assert!(!popup.contains(name), "{file}'s popup names {name}");
             }
         }
+        assert!(
+            include_str!("preview.rs").contains("\nfn popup("),
+            "the pop-up the exception names is gone: drop the exception"
+        );
         for name in names {
             assert!(
                 !include_str!("main.rs").lines().any(|l| l.contains(name)),

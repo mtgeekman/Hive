@@ -279,13 +279,24 @@ fn make(
         .on_navigation(move |to| may_go(&guard, &guarded, to))
         // A link or script that opens a new window opens a new tab instead (decided 2026-10-29),
         // the user's clicks and a session's alike; never a window of WebView2's own. A file opens
-        // so only from a file this page shows (item 251).
-        .on_new_window(move |to, _| {
-            if may_go(&opener, &opener_label, &to) {
-                let app = opener.clone();
-                let project = from.clone();
-                tauri::async_runtime::spawn(async move { opened(&app, &project, tab, to).await });
+        // so only from a file this page shows (item 251). A pop-up the page opens at a set size,
+        // as a sign-in opens, is a small window of Hive's that keeps its link to this page
+        // (`window.opener`), or the sign-in never reaches it (7b.39, decided by the user
+        // 2026-12-03, option A).
+        .on_new_window(move |to, features| {
+            if !may_go(&opener, &opener_label, &to) {
+                return NewWindowResponse::Deny;
             }
+            if is_popup(features.size()) {
+                match popup(&opener, &opener_label, &to, features) {
+                    Ok(window) => return NewWindowResponse::Create { window },
+                    Err(e) => eprintln!("hive: a preview page's pop-up did not open: {e}"),
+                }
+                return NewWindowResponse::Deny;
+            }
+            let app = opener.clone();
+            let project = from.clone();
+            tauri::async_runtime::spawn(async move { opened(&app, &project, tab, to).await });
             NewWindowResponse::Deny
         })
         .on_document_title_changed(move |_, title| {
@@ -687,6 +698,44 @@ pub const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartSc
      --disable-background-timer-throttling --disable-renderer-backgrounding \
      --disable-backgrounding-occluded-windows \
      --js-flags=\"--max-semi-space-size=8 --initial-old-space-size=16 --heap-growing-percent=30\"";
+
+/// Whether a page's request for a new window is a pop-up (7b.39, decided by the user 2026-12-03,
+/// option A): one opened at a set size, as a sign-in window is, which has to keep its link to the
+/// page that opened it. Any other new window is a tab.
+fn is_popup(size: Option<LogicalSize<f64>>) -> bool {
+    size.is_some()
+}
+
+/// The pop-ups opened so far, for their labels.
+static POPUPS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+/// A page's pop-up as a small window of Hive's: made in the page's own WebView2 environment
+/// (`window_features`), so `window.opener` holds and a sign-in's answer reaches the page. Its
+/// addresses are the page's own tab's (`may_go`); its first page is `about:blank`, which WebView2
+/// replaces with the pop-up's. It opens no window of its own, and is no webview the invoke handler
+/// takes (`may_invoke` lets only `main` call Hive).
+fn popup(
+    app: &AppHandle,
+    opener_label: &str,
+    to: &Url,
+    features: tauri::webview::NewWindowFeatures,
+) -> Result<tauri::WebviewWindow, String> {
+    let n = POPUPS.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+    let guard = app.clone();
+    let guarded = opener_label.to_owned();
+    tauri::WebviewWindowBuilder::new(
+        app,
+        format!("preview-popup-{n}"),
+        WebviewUrl::External("about:blank".parse().map_err(|e| format!("{e}"))?),
+    )
+    .window_features(features)
+    .additional_browser_args(BROWSER_ARGS)
+    .title(to.host_str().unwrap_or("Pop-up"))
+    .on_navigation(move |u| u.as_str() == "about:blank" || may_go(&guard, &guarded, u))
+    .on_new_window(|_, _| NewWindowResponse::Deny)
+    .build()
+    .map_err(|e| e.to_string())
+}
 
 /// A page asked for a new window at `to`: a new tab there, unless the project holds its cap of
 /// tabs, when the page it came from loads it instead, or its tab has closed since, when nothing
@@ -1671,6 +1720,13 @@ fn by_controller(_: &Webview, _: ByController) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// 7b.39 (option A, 2026-12-03): a sized request is a pop-up, any other a tab.
+    #[test]
+    fn a_sized_new_window_is_a_popup_and_any_other_a_tab() {
+        assert!(super::is_popup(Some(LogicalSize::new(500.0, 600.0))));
+        assert!(!super::is_popup(None));
+    }
+
     use super::*;
 
     /// Item 149: `reveal` on the wire, which the store reads by these names.
