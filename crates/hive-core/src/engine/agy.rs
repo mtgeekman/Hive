@@ -856,6 +856,23 @@ impl AgySession {
         Vec::new()
     }
 
+    /// The text of each message waiting, oldest first.
+    #[cfg(test)]
+    pub(super) fn queued_texts(&self) -> Vec<String> {
+        self.queued
+            .iter()
+            .map(|(_, blocks)| {
+                blocks
+                    .iter()
+                    .filter_map(|b| match b {
+                        PromptBlock::Text(t) => Some(t.clone()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
     /// Whether a message waits for the session or for its prompt.
     pub(super) fn waiting(&self) -> bool {
         !self.queued.is_empty()

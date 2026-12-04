@@ -1905,6 +1905,13 @@ impl Owner {
             self.apply_codex(agent, effects);
             return Ok(message.uuid);
         }
+        // An Antigravity agent's message is agy's prompt (7b.39 review finding 1).
+        if let Some(agy) = entry.agy.as_mut() {
+            let blocks = vec![hive_protocol::acp::PromptBlock::Text(message.text)];
+            let effects = agy.prompt(&mut entry.live, &message.uuid, blocks, now);
+            self.apply_agy(agent, effects);
+            return Ok(message.uuid);
+        }
         let effects = entry.live.prompt(message.input(), now);
         self.apply(agent, effects);
         Ok(message.uuid)
@@ -4746,6 +4753,31 @@ mod agent_tests {
             !none.owner.agents_to_run_on(),
             "no server, no Codex, no agy"
         );
+    }
+
+    /// 7b.39 review finding 1: message_agent to an Antigravity agent goes to agy as a prompt,
+    /// not down Claude's stream-json path; sent before agy names the session, it waits in the
+    /// session's queue behind the task.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn message_agent_to_an_agy_agent_is_agys_prompt() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: agent.clone(),
+                text: "And then?".into(),
+                wait: None,
+            },
+        );
+        let queued = r.owner.entries[&agent].agy.as_ref().unwrap().queued_texts();
+        assert_eq!(
+            queued.last().map(String::as_str),
+            Some("And then?"),
+            "{queued:?}"
+        );
+        r.owner.stop(&agent, Instant::now());
     }
 
     /// 7b.39 (t386): compact_agent refuses an Antigravity agent, as a Codex one, since it compacts
