@@ -238,6 +238,16 @@ pub(super) fn keep_others(
     };
     let kept: Value = serde_json::from_str(&text)
         .map_err(|e| format!("{}'s index does not read: {e}", dest.display()))?;
+    // A file beside the index recorded apart from the probes (`usage.json`) stays too; one the
+    // run has made is its own.
+    for file in fs::read_dir(dest).map_err(|e| format!("cannot read {}: {e}", dest.display()))? {
+        let file = file.map_err(|e| e.to_string())?;
+        let to = staging.join(file.file_name());
+        if file.path().is_file() && !to.exists() {
+            fs::copy(file.path(), &to)
+                .map_err(|e| format!("cannot keep {}: {e}", file.path().display()))?;
+        }
+    }
     for (probe, entry) in kept["probes"].as_object().into_iter().flatten() {
         if recorded.iter().any(|r| r == probe) {
             continue;
@@ -810,6 +820,32 @@ mod tests {
         assert_eq!(index["a01"]["rows"], 1);
         assert_eq!(index["c02"]["rows"], 2);
         assert_eq!(index["a12"]["rows"], 9, "the new recording's entry stays");
+    }
+
+    /// 2026-12-03: `record-agy --only a14` dropped `fixtures/agy-1.5.23/usage.json`, a recording
+    /// made apart from the probes. A file of the destination's own beside the index stays; the
+    /// index is the run's.
+    #[test]
+    fn only_keeps_the_destinations_other_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("fixtures");
+        let staging = tmp.path().join("staging");
+        for dir in [dest.join("stream"), staging.join("stream")] {
+            fs::create_dir_all(dir).unwrap();
+        }
+        fs::write(dest.join("index.json"), r#"{"version":"1","probes":{}}"#).unwrap();
+        fs::write(dest.join("usage.json"), "usage\n").unwrap();
+        fs::write(staging.join("index.json"), "new index\n").unwrap();
+        let mut index = BTreeMap::new();
+        keep_others(&dest, &staging, &[], &mut index).unwrap();
+        assert_eq!(
+            fs::read_to_string(staging.join("usage.json")).unwrap(),
+            "usage\n"
+        );
+        assert_eq!(
+            fs::read_to_string(staging.join("index.json")).unwrap(),
+            "new index\n"
+        );
     }
 
     /// A first recording into an empty destination has nothing to keep.
