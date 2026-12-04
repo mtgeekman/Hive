@@ -19,6 +19,8 @@ const ROOM = { width: 220, height: 120 };
  * browser's menu then copies it). Taken from any menu of a row it sits in.
  */
 export function openRowMenu(e: MouseEvent, label: string, items: RowMenuItem[]): void {
+  // A menu inside the row (a link's) has taken it (7b.45 review finding 1).
+  if (e.defaultPrevented) return;
   if ((window.getSelection()?.toString() ?? "").trim() !== "") return;
   e.preventDefault();
   e.stopPropagation();

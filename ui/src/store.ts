@@ -3089,6 +3089,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setFeature(name, on) {
       const features = { ...(get().settings?.features ?? { notes: true, commands: true, git: true, preview: true }), [name]: on };
       pick({ features });
+      // Its panel goes with it, or Esc would close the hidden one first (7b.45 review finding 4).
+      if (!on && name === "notes") set({ notesOpen: null });
+      if (!on && name === "commands") set({ commandsOpen: null });
       await kept(["features"], () => ipc().setFeatures(features));
     },
     async setTaskLists(on) {
@@ -3325,12 +3328,13 @@ export const useHive = create<HiveStore>()((set, get) => {
       // A link's, from a reply: a file on a network share is left out (7b.42, decided with the
       // user 2026-11-30), since opening it connects to a server the reply named, on one click.
       // The address bar takes a share's path the user types (`previewAddress`).
-      return get().view.kind === "session" && previewable(url) && !onAShare(url);
+      // Nor while the preview is switched off (7b.45 review finding 2).
+      return get().view.kind === "session" && featureOn(get(), "preview") && previewable(url) && !onAShare(url);
     },
     openInPreview(given) {
       const view = get().view;
       const url = previewAddress(given);
-      if (view.kind !== "session" || url === null) {
+      if (view.kind !== "session" || url === null || !featureOn(get(), "preview")) {
         get().openLink(given);
         return;
       }
@@ -3341,6 +3345,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     openCanvas(url) {
       const view = get().view;
       if (view.kind !== "session") return;
+      // The preview switched off: the browser (7b.45 review finding 2).
+      if (!featureOn(get(), "preview")) {
+        get().openLink(url);
+        return;
+      }
       showPane(view.project, "preview");
       const project = view.project;
       const wanted = url.trim();

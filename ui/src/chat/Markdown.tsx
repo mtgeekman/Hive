@@ -167,6 +167,8 @@ function open(href: string | undefined) {
 function menu(href: string | undefined, e: MouseEvent) {
   if (!href) return;
   e.preventDefault();
+  // Its own, not also the reply's around it (7b.45 review finding 1).
+  e.stopPropagation();
   useHive.getState().openLinkMenu(href, e.clientX, e.clientY);
 }
 

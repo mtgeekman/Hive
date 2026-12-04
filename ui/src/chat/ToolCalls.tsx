@@ -178,6 +178,8 @@ function Timeline({ session, calls, since, open }: { session: string; calls: Cal
   const openSheet = useHive((s) => s.openSheet);
   const openAgent = useHive((s) => s.openAgent);
   const [expanded, setExpanded] = useState<Record<string, Expanded>>({});
+  const expandedRef = useRef(expanded);
+  expandedRef.current = expanded;
   const toggle = (agent: string) => {
     if (expanded[agent]) {
       const { [agent]: _gone, ...rest } = expanded;
@@ -198,8 +200,23 @@ function Timeline({ session, calls, since, open }: { session: string; calls: Cal
   const saved = useHive((s) => s.settings?.timelineZoom ?? null);
   const setZoom = useHive((s) => s.setTimelineZoom);
   const zoom: number = ZOOMS.find((z) => z === saved) ?? ZOOMS[1];
-  // Only a running call's bar runs to now, so only then is it all drawn anew each second (item 69).
-  const running = calls.some((call) => call.ended === null && stillRunning(call.started, since));
+  // An expanded subagent's calls are read again as the session's are, so its calls end as they
+  // do (7b.45 review finding 5).
+  useEffect(() => {
+    for (const [agent, read] of Object.entries(expandedRef.current)) {
+      if (typeof read !== "object" || "failed" in read) continue;
+      ipc()
+        .toolCalls(read.view)
+        .then(
+          (again) => setExpanded((was) => (was[agent] && typeof was[agent] === "object" && !("failed" in was[agent]) ? { ...was, [agent]: { view: read.view, calls: again } } : was)),
+          () => undefined,
+        );
+    }
+  }, [calls]);
+  // Only a running call's bar runs to now, so only then is it all drawn anew each second (item 69);
+  // an expanded subagent's calls count too.
+  const subCalls = Object.values(expanded).flatMap((e) => (typeof e === "object" && !("failed" in e) ? e.calls : []));
+  const running = [...calls, ...subCalls].some((call) => call.ended === null && stillRunning(call.started, since));
   const ticked = useNow(running ? 1000 : 60_000);
   const now = running ? ticked : 0;
   const own = useMemo(() => lanes(calls, now, since), [calls, now, since]);
