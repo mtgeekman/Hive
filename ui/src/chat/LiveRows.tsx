@@ -718,6 +718,13 @@ function PermissionRow({ session, card }: { session: string; card: PermissionCar
         {card.title ?? card.tool} · not covered by your allow rules
         {card.blockedPath ? ` · ${card.blockedPath}` : ""}
       </div>
+      {/* The rule Always allow adds, on the card, not in the button: a long command overflowed
+          the button (7b.39, task t505). */}
+      {card.rule && (
+        <div className="card-rule">
+          Always allow adds the rule <span className="mono">{card.rule}</span>
+        </div>
+      )}
       <div className="card-actions">
         <button type="button" className="button" onClick={() => answer(session, card.requestId, { kind: "deny", message: null })}>
           Deny
@@ -727,7 +734,7 @@ function PermissionRow({ session, card }: { session: string; card: PermissionCar
         </button>
         {card.rule && (
           <button type="button" className="button accent" onClick={() => answer(session, card.requestId, { kind: "always" })}>
-            Always allow <span className="mono">{card.rule}</span>
+            Always allow
           </button>
         )}
       </div>

@@ -496,6 +496,20 @@
   overflow: auto;
 }
 
+/* The rule Always allow adds (7b.39): wraps and scrolls, so a long command keeps to the card. */
+.card-rule {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+  max-height: 96px;
+  overflow: auto;
+}
+
+.card-rule .mono {
+  color: var(--text);
+}
+
 .card-description {
   font-size: 13px;
   color: var(--text-muted);

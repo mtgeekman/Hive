@@ -233,7 +233,10 @@ describe("the live chat", () => {
     const card = await screen.findByRole("region", { name: "Claude wants to run a command" });
     expect(within(card).getByText("git commit -m wip")).toBeDefined();
     expect(within(card).getByText("waiting 1m")).toBeDefined();
-    expect(within(card).getByRole("button", { name: /Always allow Bash\(git commit:\*\)/ })).toBeDefined();
+    // The button says only what it does; the rule it adds is the card's own line (7b.39, task
+    // t505: a long command made the button's label overflow).
+    expect(within(card).getByRole("button", { name: "Always allow" })).toBeDefined();
+    expect(within(card).getByText("Bash(git commit:*)").closest(".card-rule")).not.toBeNull();
     expect(await screen.findByText("1 needs you")).toBeDefined();
     expect(message().getAttribute("placeholder")).toBe("Reply, or answer the request above");
     fireEvent.click(within(card).getByRole("button", { name: "Allow once" }));
