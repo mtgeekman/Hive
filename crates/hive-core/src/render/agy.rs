@@ -36,18 +36,32 @@ impl Foreign for Agy {
         {
             self.last_reply = Some((pos, text.clone()));
         }
-        let moved_from = match &entry {
-            Entry::Tool { id, .. } => self
-                .calls
-                .insert(id.clone(), pos)
-                .filter(|at| *at < pos)
-                .inspect(|at| {
-                    self.items.remove(at);
-                }),
+        // A call's later row (its end, after it ran) takes its earlier row's place, so the call
+        // keeps where it began among the rows (7b.45 review finding 3); the item is read from the
+        // later line, which its payloads point at.
+        let earlier = match &entry {
+            Entry::Tool { id, .. } => self.calls.get(id).copied().filter(|at| *at < pos),
             _ => None,
         };
-        self.items.insert(pos, item_of(entry, pos, len));
-        Added::Item { pos, moved_from }
+        let mut item = item_of(entry, pos, len);
+        if let Some(at) = earlier {
+            item.pos = at;
+            self.items.insert(at, item);
+            return Added::Item {
+                pos: at,
+                moved_from: None,
+            };
+        }
+        if let ItemBody::Reply(reply) = &item.body
+            && let Some(ReplyBlock::Tool(call)) = reply.blocks.first()
+        {
+            self.calls.insert(call.id.clone(), pos);
+        }
+        self.items.insert(pos, item);
+        Added::Item {
+            pos,
+            moved_from: None,
+        }
     }
 
     fn item(&self, pos: u64) -> Option<&Item> {
@@ -244,6 +258,41 @@ mod tests {
             .filter(|i| i.id == "agy:call_1")
             .count();
         assert_eq!(tools, 1);
+    }
+
+    /// 7b.45 review finding 3: a call that ends after others began keeps its place, above them,
+    /// rather than moving below them to where its end was written.
+    #[test]
+    fn an_ended_call_keeps_the_place_it_ran_in() {
+        let log = Log::new();
+        let row = |id: &str, ended_ms: Option<u64>| Entry::Tool {
+            id: id.into(),
+            name: "run_command".into(),
+            title: Some(id.into()),
+            tool_kind: None,
+            failed: false,
+            input: json!({}),
+            output: ended_ms.map(|_| format!("{id} done")),
+            started_ms: Some(1),
+            ended_ms,
+        };
+        log.push(&row("helper", None));
+        log.push(&row("inner", Some(5)));
+        let mut open = OpenTranscript::open_agy(log.clone(), "s");
+        log.push(&row("helper", Some(9)));
+        open.read_growth().unwrap();
+        let order: Vec<String> = open.model().items().into_iter().map(|i| i.id).collect();
+        assert_eq!(order, ["agy:helper", "agy:inner"]);
+        let calls = open.model().calls();
+        assert_eq!(calls[0].id, "helper");
+        assert!(calls[0].ended.is_some(), "its end is read: {calls:?}");
+        // The whole output is read from the ended row's own line.
+        let opened = open.model().call("helper").unwrap();
+        assert_eq!(opened.result.unwrap().text.text, "helper done");
+        // Read whole from the start, the same.
+        let again = OpenTranscript::open_agy(log, "s");
+        let order: Vec<String> = again.model().items().into_iter().map(|i| i.id).collect();
+        assert_eq!(order, ["agy:helper", "agy:inner"]);
     }
 
     /// 7b.45 (t546): a row's times are the call's start and end on the calls list and the
