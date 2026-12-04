@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 31;
+pub const SETTINGS_VERSION: u32 = 32;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -72,6 +72,11 @@ pub struct Settings {
     /// mark. Off until the user turns it on.
     #[serde(default)]
     pub compact_banner: bool,
+    /// Since version 32 (7b.45, t552, the user's request of 2026-12-04): the notes, the
+    /// commands, the git pane and the preview, each on until the user turns it off; off, its
+    /// buttons and panes are hidden and new sessions are served none of its tools.
+    #[serde(default)]
+    pub features: Features,
     /// Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
     /// face or one installed on the machine, by family name; `None` is Hive's own default.
     #[serde(default)]
@@ -475,6 +480,32 @@ pub fn is_colour(colour: &str) -> bool {
         && colour[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// The features the user may turn off (7b.45, t552), each on by default: a file from before them,
+/// or one missing a field, reads with it on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Features {
+    /// The project's notes and its wiki and repository links, and the session tools on them.
+    pub notes: bool,
+    /// The project's commands (kept in the notes' file, a switch of their own), and their tools.
+    pub commands: bool,
+    /// The git pane and menu; they have no session tools.
+    pub git: bool,
+    /// The preview pane, and the preview tool server.
+    pub preview: bool,
+}
+
+impl Default for Features {
+    fn default() -> Self {
+        Self {
+            notes: true,
+            commands: true,
+            git: true,
+            preview: true,
+        }
+    }
+}
+
 /// A switch that is on until the user turns it off (7b.45): its default, for a new install and a
 /// file from before it, is on; it is kept as a plain `true` or `false`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -558,6 +589,27 @@ mod tests {
 
     use super::*;
 
+    /// 7b.45 (t552): every feature is on in a new install, in a file from before them and for a
+    /// field a file lacks; one turned off stays off.
+    #[test]
+    fn the_features_are_on_unless_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = SettingsStore::load(dir.path());
+        assert_eq!(store.settings().features, Features::default());
+        assert!(Features::default().notes && Features::default().preview);
+        fs::write(dir.path().join(FILE), r#"{"version": 31}"#).unwrap();
+        let (old, _) = SettingsStore::load(dir.path());
+        assert_eq!(old.settings().features, Features::default());
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"version": 32, "features": {"git": false}}"#,
+        )
+        .unwrap();
+        let (some, _) = SettingsStore::load(dir.path());
+        let f = some.settings().features;
+        assert!(!f.git && f.notes && f.commands && f.preview);
+    }
+
     /// 7b.45 (t554, the user's request of 2026-12-04): the compact banner is off until the user
     /// turns it on, and kept; a version 30 file reads with it off.
     #[test]
@@ -568,7 +620,7 @@ mod tests {
         store.change(|s| s.compact_banner = true).unwrap();
         let (again, _) = SettingsStore::load(dir.path());
         assert!(again.settings().compact_banner);
-        assert_eq!(again.settings().version, 31);
+        assert_eq!(again.settings().version, SETTINGS_VERSION);
         fs::write(dir.path().join(FILE), r#"{"version": 30}"#).unwrap();
         let (old, notice) = SettingsStore::load(dir.path());
         assert!(!old.settings().compact_banner);
@@ -690,7 +742,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 31);
+        assert_eq!(SETTINGS_VERSION, 32);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

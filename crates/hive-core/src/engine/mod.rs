@@ -1387,6 +1387,8 @@ enum Command {
     /// The Settings switch for the task lists (7b.33): a process started from then on is served
     /// the task tools or not; one running keeps what it started with.
     TaskLists(bool),
+    /// The features' switches (7b.45), for the sessions that start from now on.
+    Features(crate::settings::Features),
     ServeEditors(crate::claude_md::Editors),
     /// The user's Accept or Decline on a proposal card.
     AnswerProposal {
@@ -1663,6 +1665,12 @@ impl Engine {
     /// The Settings switch for the task lists (7b.33).
     pub async fn task_lists(&self, on: bool) -> Result<(), String> {
         self.call(Command::TaskLists(on)).await
+    }
+
+    /// The features' switches (7b.45, t552): each session starting from now on is served the
+    /// tools they leave, and the preview server while the preview is on.
+    pub async fn features(&self, features: crate::settings::Features) -> Result<(), String> {
+        self.call(Command::Features(features)).await
     }
 
     /// The user's answer to an MCP server's question (7b.35): checked against the card's form,

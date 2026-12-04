@@ -116,6 +116,7 @@ pub struct ForEngine {
     notes: notes::Shared,
     tasks: crate::tasks::Shared,
     task_lists: bool,
+    features: crate::settings::Features,
     editors: crate::claude_md::Editors,
 }
 
@@ -156,6 +157,11 @@ impl ForEngine {
         if let Err(e) = engine.task_lists(self.task_lists).await {
             problems.push(format!(
                 "the task lists' switch was not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.features(self.features).await {
+            problems.push(format!(
+                "the features' switches were not given to the engine: {e}"
             ));
         }
         if let Err(e) = engine.serve_tasks(self.tasks).await {
@@ -1311,6 +1317,7 @@ impl State {
             notes: self.notes_store(),
             tasks: self.tasks.clone(),
             task_lists: settings.task_lists.is_on(),
+            features: settings.features,
             editors: self.editors.clone(),
         }
     }
@@ -1420,6 +1427,17 @@ impl State {
         let saved = self
             .settings
             .change(|s| s.task_lists = crate::settings::On(on));
+        saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Keeps the features' switches (7b.45, t552). The change holds for this run even when the
+    /// file cannot be written, which the error says.
+    pub fn set_features(
+        &mut self,
+        features: crate::settings::Features,
+    ) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.features = features);
         saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }

@@ -172,6 +172,7 @@ const NO_SETTINGS: Settings = {
   railOpen: false,
   showThinking: false,
   compactBanner: false,
+  features: { notes: true, commands: true, git: true, preview: true },
   chatFont: null,
   chatFontSize: null,
   chatGround: null,

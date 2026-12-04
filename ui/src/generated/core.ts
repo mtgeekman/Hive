@@ -485,6 +485,12 @@ showThinking: boolean,
  */
 compactBanner: boolean, 
 /**
+ * Since version 32 (7b.45, t552, the user's request of 2026-12-04): the notes, the
+ * commands, the git pane and the preview, each on until the user turns it off; off, its
+ * buttons and panes are hidden and new sessions are served none of its tools.
+ */
+features: Features, 
+/**
  * Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
  * face or one installed on the machine, by family name; `None` is Hive's own default.
  */
@@ -1717,6 +1723,24 @@ export type ProjectSpends = { spend: ProjectSpend, sessions: Array<SessionSpend>
 export type SpendPoint = { atMs: number, micros: number, };
 
 export type SpendLimits = { day: number | null, week: number | null, month: number | null, };
+
+export type Features = { 
+/**
+ * The project's notes and its wiki and repository links, and the session tools on them.
+ */
+notes: boolean, 
+/**
+ * The project's commands (kept in the notes' file, a switch of their own), and their tools.
+ */
+commands: boolean, 
+/**
+ * The git pane and menu; they have no session tools.
+ */
+git: boolean, 
+/**
+ * The preview pane, and the preview tool server.
+ */
+preview: boolean, };
 
 export type PeriodSpend = { points: Array<SpendPoint>, 
 /**

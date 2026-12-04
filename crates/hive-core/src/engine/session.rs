@@ -181,6 +181,9 @@ pub(super) struct LiveSession {
     /// Whether the agent tools are served (7b.35): set by the owner before each start, as there
     /// is something to run an agent on; served until it says otherwise.
     pub agent_tools: bool,
+    /// The features' switches as the session started (7b.45): the notes and command tools, and
+    /// the preview server. Set by the owner before each start; all on until it says otherwise.
+    pub features: crate::settings::Features,
     /// A chat's session (7b.40): the project's tools are the chat's set
     /// (`project_tools::handle_chat`). Set by the owner before each start, from the target.
     pub chat: bool,
@@ -242,6 +245,7 @@ impl LiveSession {
             notes_at: None,
             tasks: None,
             agent_tools: true,
+            features: crate::settings::Features::default(),
             chat: false,
             claude_md_at: None,
             highlight_read: None,
@@ -351,7 +355,9 @@ impl LiveSession {
         self.changed = true;
         let mut host_servers = Vec::new();
         if hosted {
-            host_servers.push(preview_tools::SERVER.to_owned());
+            if self.features.preview {
+                host_servers.push(preview_tools::SERVER.to_owned());
+            }
             if self.notes_at.is_some() {
                 host_servers.push(project_tools::SERVER.to_owned());
             }
@@ -1192,6 +1198,8 @@ impl LiveSession {
         project_tools::Served {
             tasks: self.tasks.is_some(),
             agents: self.agent_tools,
+            notes: self.features.notes,
+            commands: self.features.commands,
         }
     }
 

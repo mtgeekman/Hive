@@ -161,6 +161,8 @@ struct Owner {
     tasks: Option<crate::tasks::Shared>,
     /// The Settings switch for the task lists (7b.33): off, a process starts with no task tools.
     task_lists: bool,
+    /// The features' switches (7b.45), copied onto each session as it starts.
+    features: crate::settings::Features,
     editors: Option<crate::claude_md::Editors>,
     /// The local servers agents run on, as Settings keeps them (item 264).
     local_servers: Vec<crate::local::LocalServer>,
@@ -258,6 +260,7 @@ impl Owner {
             notes: None,
             tasks: None,
             task_lists: false,
+            features: crate::settings::Features::default(),
             editors: None,
             local_servers: Vec::new(),
             agent_sessions: BTreeSet::new(),
@@ -426,6 +429,10 @@ impl Owner {
             }
             Command::TaskLists(on) => {
                 self.task_lists = on;
+                Ok(())
+            }
+            Command::Features(features) => {
+                self.features = features;
                 Ok(())
             }
             Command::ServeEditors(editors) => {
@@ -1040,6 +1047,7 @@ impl Owner {
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.features = self.features;
         entry.live.agent_tools = agents;
         entry.live.chat = entry.target.chat;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
@@ -1086,6 +1094,7 @@ impl Owner {
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.features = self.features;
         entry.live.agent_tools = agents;
         entry.live.chat = entry.target.chat;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
@@ -1094,7 +1103,9 @@ impl Owner {
         entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
         let mut tools = Vec::new();
         if hosted(self.config.host_tools, &entry.target) && !entry.live.is_agent {
-            tools.push(crate::preview_tools::codex_tools());
+            if entry.live.features.preview {
+                tools.push(crate::preview_tools::codex_tools());
+            }
             if entry.live.notes_at.is_some() {
                 tools.push(crate::project_tools::codex_tools_for(
                     entry.live.served(),
@@ -1140,6 +1151,7 @@ impl Owner {
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.features = self.features;
         entry.live.chat = entry.target.chat;
         // The agent tools while there is something to run an agent on, as for any session (7b.39;
         // until then off, review finding 3). An agent gets none, as `is_agent` keeps.
@@ -1158,7 +1170,10 @@ impl Owner {
             let token = hive_protocol::acp::bridge_token();
             self.bridge_tokens.retain(|_, s| s.as_str() != session);
             self.bridge_tokens.insert(token.clone(), session.to_owned());
-            let mut named = vec![crate::preview_tools::SERVER];
+            let mut named = Vec::new();
+            if entry.live.features.preview {
+                named.push(crate::preview_tools::SERVER);
+            }
             if entry.live.notes_at.is_some() {
                 named.push(crate::project_tools::SERVER);
             }

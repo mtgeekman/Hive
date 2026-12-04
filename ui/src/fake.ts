@@ -809,6 +809,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       railOpen: false,
       showThinking: false,
       compactBanner: false,
+      features: { notes: true, commands: true, git: true, preview: true },
       chatFont: null,
       chatFontSize: null,
       chatGround: null,

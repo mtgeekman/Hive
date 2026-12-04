@@ -76,6 +76,23 @@ fn initialize_names_both_servers_when_the_session_has_a_projects_notes() {
     );
 }
 
+/// 7b.45 (t552): with the preview switched off a session is given no preview server, and the
+/// project's still.
+#[test]
+fn the_preview_switch_off_names_no_preview_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, _) = NotesStore::load(dir.path());
+    let now = Instant::now();
+    let mut s = LiveSession::new("s", now);
+    s.notes_at = Some((PROJECT.into(), Arc::new(Mutex::new(store))));
+    s.features.preview = false;
+    let sent = match s.spawned(7, true, now).as_slice() {
+        [super::session::Effect::Send(request)] => request.to_value(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(sent["request"]["sdkMcpServers"], json!(["hive-project"]));
+}
+
 #[test]
 fn the_project_servers_asks_are_allowed_with_no_card() {
     let (_dir, mut s, _, _) = with_notes("# Marigold");

@@ -62,6 +62,7 @@ macro_rules! tasks_sentence {
 /// What Codex is told (7b.30), within its limit ([`host_server::CODEX_DESCRIPTION_MAX`]): as a
 /// Claude session's, but a Codex session, reading AGENTS.md, does not hold the CLAUDE.md files
 /// from its start.
+#[cfg(test)]
 macro_rules! codex_base {
     () => {
         "These tools work on what the user keeps on this project in Hive: its notes (where the \
@@ -80,18 +81,33 @@ pub struct Served {
     pub tasks: bool,
     /// The agent tools: the user keeps a model server, or Codex is set up (7b.35, sub-phase H).
     pub agents: bool,
+    /// The notes and link tools: the notes are on in Settings (7b.45).
+    pub notes: bool,
+    /// The command tools: the commands are on in Settings (7b.45).
+    pub commands: bool,
 }
 
 impl Served {
     pub const ALL: Served = Served {
         tasks: true,
         agents: true,
+        notes: true,
+        commands: true,
     };
 }
 
+/// The tools on the project's notes and its links, served while the notes are on (7b.45).
+pub const NOTES_TOOLS: [&str; 4] = [
+    "read_notes",
+    "propose_notes",
+    "propose_wiki_link",
+    "propose_repo_link",
+];
+
+/// The tools on the project's commands, served while the commands are on (7b.45).
+pub const COMMAND_TOOLS: [&str; 3] = ["list_commands", "propose_command", "propose_remove_command"];
+
 const INSTRUCTIONS: &str = concat!(instructions_base!(), agents_sentence!(), tasks_sentence!());
-const CODEX_INSTRUCTIONS: &str = concat!(codex_base!(), agents_sentence!());
-const CODEX_INSTRUCTIONS_NO_AGENTS: &str = codex_base!();
 
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
@@ -188,6 +204,30 @@ const PROJECT: Server<'static, ProjectTool> = Server {
     tools: &tools,
     read: &tool,
 };
+
+/// What the server works on, as its switches leave it (7b.45): with the notes and the commands on,
+/// [`instructions_base`]'s first two sentences word for word.
+fn about(served: Served) -> String {
+    let kept = match (served.notes, served.commands) {
+        (true, true) => {
+            "its notes (where the project stands, a wiki link, and the commands the user runs in \
+             its terminal), and, "
+        }
+        (true, false) => "its notes (where the project stands and a wiki link), and, ",
+        (false, true) => "the commands the user runs in its terminal, and, ",
+        (false, false) => "",
+    };
+    format!(
+        "These tools work on what the user keeps on this project in Hive: {kept}in Hive's \
+         editor, this project's CLAUDE.md and the global one, the user's skills and agents. A \
+         change to any of them is a proposal: the user accepts or declines it on a card, and \
+         the call answers which."
+    )
+}
+
+/// The sentence a Claude session is told after [`about`]: it holds the CLAUDE.md files.
+const HOLD_SENTENCE: &str = " You hold both CLAUDE.md files from your start, possibly older: read \
+    a part where that is enough.";
 
 /// What a chat's session is told (7b.40).
 const CHAT_INSTRUCTIONS: &str = "These tools work on the user's global instructions in Hive's \
@@ -294,7 +334,8 @@ pub fn handle_with(message: &Value, served: Served) -> Handled {
 /// What the server tells a session of itself: the base, then a sentence for each optional set it
 /// is served (in the order the fixed variants had them, so the words are the same).
 fn instructions(served: Served) -> String {
-    let mut words = String::from(instructions_base!());
+    let mut words = about(served);
+    words.push_str(HOLD_SENTENCE);
     if served.agents {
         words.push_str(agents_sentence!());
     }
@@ -312,6 +353,8 @@ fn tools_served(served: Served) -> Value {
             let name = t["name"].as_str().unwrap_or_default();
             (served.tasks || !crate::tasks::TOOLS.contains(&name))
                 && (served.agents || !crate::agent_runs::TOOLS.contains(&name))
+                && (served.notes || !NOTES_TOOLS.contains(&name))
+                && (served.commands || !COMMAND_TOOLS.contains(&name))
         });
     }
     all
@@ -331,16 +374,26 @@ fn tool_served(served: Served, name: &str, args: &Value) -> Result<ProjectTool, 
              agent tools."
         ));
     }
+    if !served.notes && NOTES_TOOLS.contains(&name) {
+        return Err(format!(
+            "{name} is not served: the notes are off in Hive's Settings."
+        ));
+    }
+    if !served.commands && COMMAND_TOOLS.contains(&name) {
+        return Err(format!(
+            "{name} is not served: the commands are off in Hive's Settings."
+        ));
+    }
     tool(name, args)
 }
 
 /// The server's tools as a Codex session takes them, one `dynamicTools` namespace (7b.30).
 pub fn codex_tools(served: Served) -> Value {
-    let description = if served.agents {
-        CODEX_INSTRUCTIONS
-    } else {
-        CODEX_INSTRUCTIONS_NO_AGENTS
-    };
+    let mut description = about(served);
+    if served.agents {
+        description.push_str(agents_sentence!());
+    }
+    let description = description.as_str();
     host_server::codex_namespace(
         &Server {
             name: SERVER,
@@ -1059,11 +1112,87 @@ mod tests {
         );
     }
 
+    /// 7b.45 (t552, the user's choices of 2026-12-04): with the notes switched off a session is
+    /// served no notes or link tool and is told of no notes; with the commands off, no command
+    /// tool and no commands; each leaves the other's tools (commands live in the notes' file but
+    /// are a switch of their own).
+    #[test]
+    fn the_notes_and_commands_switches_each_take_their_own_tools() {
+        let listed = |served: Served| -> Vec<String> {
+            let Handled::Reply(reply) = handle_with(
+                &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+                served,
+            ) else {
+                panic!("a reply")
+            };
+            reply["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let no_notes = Served {
+            notes: false,
+            ..Served::ALL
+        };
+        let no_commands = Served {
+            commands: false,
+            ..Served::ALL
+        };
+        let tools = listed(no_notes);
+        for name in NOTES_TOOLS {
+            assert!(!tools.iter().any(|t| t == name), "{name}");
+        }
+        for name in COMMAND_TOOLS {
+            assert!(tools.iter().any(|t| t == name), "{name}");
+        }
+        let tools = listed(no_commands);
+        for name in COMMAND_TOOLS {
+            assert!(!tools.iter().any(|t| t == name), "{name}");
+        }
+        for name in NOTES_TOOLS {
+            assert!(tools.iter().any(|t| t == name), "{name}");
+        }
+        let Handled::Reply(refused) = handle_with(
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "read_notes", "arguments": {}}}),
+            no_notes,
+        ) else {
+            panic!("a refusal")
+        };
+        assert!(
+            refused["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("notes are off"),
+            "{refused}"
+        );
+        assert!(!instructions(no_notes).contains("its notes"));
+        assert!(instructions(no_notes).contains("commands"));
+        assert!(!instructions(no_commands).contains("commands"));
+        assert!(instructions(no_commands).contains("its notes"));
+        let neither = Served {
+            notes: false,
+            commands: false,
+            ..Served::ALL
+        };
+        assert!(!instructions(neither).contains("notes"));
+        assert!(!instructions(neither).contains("commands"));
+        assert!(instructions(neither).contains("CLAUDE.md"));
+    }
+
     /// 7b.45: the server made as it runs says, for each set of switches, the words its fixed
     /// variant said (a changed word would break each session's prompt cache).
     #[test]
     fn each_set_of_switches_has_its_variants_words() {
-        let with = |tasks, agents| instructions(Served { tasks, agents });
+        let with = |tasks, agents| {
+            instructions(Served {
+                tasks,
+                agents,
+                ..Served::ALL
+            })
+        };
         assert_eq!(with(true, true), INSTRUCTIONS);
         assert_eq!(
             with(false, true),
@@ -1074,6 +1203,11 @@ mod tests {
             concat!(instructions_base!(), tasks_sentence!())
         );
         assert_eq!(with(false, false), instructions_base!());
+        // Codex's description too, with the notes and commands on.
+        assert_eq!(
+            format!("{}{}", about(Served::ALL), agents_sentence!()),
+            concat!(codex_base!(), agents_sentence!())
+        );
     }
 
     /// 7b.34 (the user's report): an agent asked the user to "look at t72", an id the pane never
@@ -1961,6 +2095,7 @@ mod tests {
             let none = Served {
                 tasks,
                 agents: false,
+                ..Served::ALL
             };
             let names: Vec<String> = reply(handle_with(&list, none))["result"]["tools"]
                 .as_array()

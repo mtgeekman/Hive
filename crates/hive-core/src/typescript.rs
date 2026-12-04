@@ -179,6 +179,7 @@ pub fn typescript() -> String {
         crate::spend::ProjectSpends::decl(&cfg),
         crate::spend_period::SpendPoint::decl(&cfg),
         crate::settings::SpendLimits::decl(&cfg),
+        crate::settings::Features::decl(&cfg),
         crate::spend_period::PeriodSpend::decl(&cfg),
         crate::claude_md::ClaudeMdKind::decl(&cfg),
         crate::claude_md::ClaudeMd::decl(&cfg),

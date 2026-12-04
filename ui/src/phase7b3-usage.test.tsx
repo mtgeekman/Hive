@@ -39,6 +39,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     ...settings,
     railOpen: false,
     compactBanner: false,
+    features: { notes: true, commands: true, git: true, preview: true },
     showThinking: false,
     chatFont: null,
     chatFontSize: null,
