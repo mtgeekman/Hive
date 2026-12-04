@@ -1272,8 +1272,10 @@ pub async fn agy_remove(hive: Hold<'_>, session: String) -> Result<SessionsMoved
                 .into(),
         );
     }
-    let mut ids = vec![session];
-    ids.extend(agents);
+    // Its agents first, the session last: a removal that fails partway leaves the session
+    // listed, through which the rest can be removed again (review of b91e3de, finding 2).
+    let mut ids = agents;
+    ids.push(session);
     let overview = remove_agys(&hive, ids).await?;
     Ok(SessionsMoved {
         overview,
@@ -1292,8 +1294,8 @@ fn agy_running(hive: &Hold<'_>, id: &str) -> bool {
 }
 
 /// Removes Antigravity sessions `ids` from Hive: their copies of the rows to the Recycle Bin
-/// first, so a move that fails leaves every one listed, to remove again; then each off the list.
-/// The overview after.
+/// first, so a move that fails leaves every one listed, to remove again; then each off the list,
+/// in order (a parent after its agents). The overview after.
 async fn remove_agys(hive: &Hold<'_>, ids: Vec<String>) -> Result<Overview, String> {
     let copies = {
         let ids = ids.clone();
