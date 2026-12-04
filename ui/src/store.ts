@@ -3722,17 +3722,15 @@ export const useHive = create<HiveStore>()((set, get) => {
         set({ error: "A Codex session cannot be forked in this version of Hive." });
         return;
       }
-      if (engineOf(session) === "antigravity") {
-        set({ error: "An Antigravity session cannot be forked in this version of Hive." });
-        return;
-      }
       const project = projectOf(session);
       const cwd = cwdOf(session);
       if (project === null || cwd === null) {
         set({ error: "Hive does not know this session's folder, so it cannot fork it." });
         return;
       }
-      draftTab(project, crypto.randomUUID(), { project, cwd, start: { kind: "fork", from: session } });
+      // An Antigravity session forks on Antigravity, through session/fork (7b.39, agy 1.5.23+).
+      const agy = engineOf(session) === "antigravity";
+      draftTab(project, crypto.randomUUID(), { project, cwd, start: { kind: "fork", from: session }, ...(agy ? { engine: "antigravity" as const } : {}) });
     },
     async addProject() {
       try {

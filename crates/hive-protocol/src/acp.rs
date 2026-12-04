@@ -524,6 +524,16 @@ impl Outbound {
         }
     }
 
+    /// `session/fork` (agy 1.5.23+): a new session holding `session`'s conversation, ready for
+    /// prompts at once and replaying nothing (probe a13); it answers as `session/new` does.
+    pub fn session_fork(id: u64, session: &str, cwd: &str, servers: &[Value]) -> Self {
+        Self::Request {
+            id,
+            method: "session/fork",
+            params: json!({"sessionId": session, "cwd": cwd, "mcpServers": servers}),
+        }
+    }
+
     pub fn prompt(id: u64, session: &str, blocks: &[PromptBlock]) -> Self {
         Self::Request {
             id,

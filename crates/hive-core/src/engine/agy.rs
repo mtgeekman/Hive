@@ -42,6 +42,9 @@ pub(super) enum Begin {
     New,
     /// The session with this id, replayed (`session/load`).
     Load(String),
+    /// A new session holding the conversation of the one with this id (`session/fork`, agy
+    /// 1.5.23+, 7b.39): ready at once, with no replay (probe a13).
+    Fork(String),
 }
 
 /// What the owner should do after a change.
@@ -138,7 +141,7 @@ impl AgySession {
         Self {
             session: match &begin {
                 Begin::Load(id) => Some(id.clone()),
-                Begin::New => None,
+                Begin::New | Begin::Fork(_) => None,
             },
             begin,
             cwd: cwd.to_owned(),
@@ -162,6 +165,12 @@ impl AgySession {
             seq: 0,
             reply: None,
         }
+    }
+
+    /// How the process takes its session, for the owner's tests.
+    #[cfg(test)]
+    pub(super) fn begin(&self) -> &Begin {
+        &self.begin
     }
 
     /// The session's last reply, which an agent's caller reads (`start_agent` on Antigravity
@@ -493,6 +502,12 @@ impl AgySession {
                 self.initialized = true;
                 match self.begin.clone() {
                     Begin::New => self.open_new(),
+                    Begin::Fork(from) => {
+                        let (cwd, servers) = (self.cwd.clone(), self.servers.clone());
+                        vec![self.request(Pending::Session, |id| {
+                            Outbound::session_fork(id, &from, &cwd, &servers)
+                        })]
+                    }
                     Begin::Load(session) => {
                         let (cwd, servers) = (self.cwd.clone(), self.servers.clone());
                         vec![self.request(Pending::Session, |id| {
@@ -505,6 +520,7 @@ impl AgySession {
                 if let Some(why) = error {
                     return vec![AgyEffect::Failed(match self.begin {
                         Begin::New => format!("Antigravity could not start a session: {why}"),
+                        Begin::Fork(_) => format!("Antigravity could not fork the session: {why}"),
                         Begin::Load(_) => format!("Antigravity could not load the session: {why}"),
                     })];
                 }
@@ -516,9 +532,9 @@ impl AgySession {
                     effects.push(AgyEffect::Options(self.options.clone()));
                 }
                 let session = match (&self.begin, setup.session_id) {
-                    (Begin::New, Some(id)) => id,
+                    (Begin::New | Begin::Fork(_), Some(id)) => id,
                     (Begin::Load(id), _) => id.clone(),
-                    (Begin::New, None) => {
+                    (Begin::New | Begin::Fork(_), None) => {
                         return vec![AgyEffect::Failed(
                             "Antigravity's new session named no id.".into(),
                         )];

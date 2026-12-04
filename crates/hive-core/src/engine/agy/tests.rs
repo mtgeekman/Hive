@@ -639,3 +639,57 @@ fn a03_on_1_5_21_a_refused_model_is_said() {
         live.state.notice
     );
 }
+
+/// 7b.39 (t516, agy 1.5.23): a fork starts with session/fork on the session it copies, takes the
+/// id agy answers, and prompts on it; agy replays nothing (probe a13). The probe's answers are
+/// fed under the ids Hive's own requests carry.
+#[test]
+fn a_fork_takes_the_session_agy_forks_into() {
+    let source = "15dc2f5b-8ed9-44ea-b099-3501d9739a43";
+    let lines: Vec<Value> = agent_lines("a13-fork")
+        .iter()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let answer = |id: u64, as_id: u64| {
+        let mut found = lines
+            .iter()
+            .find(|m| m["id"] == id && m.get("method").is_none())
+            .unwrap()
+            .clone();
+        found["id"] = as_id.into();
+        found.to_string()
+    };
+    let mut agy = AgySession::new(
+        Begin::Fork(source.into()),
+        "E:/p",
+        AgySettings::default(),
+        Log::new(),
+    );
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let out = sent(&agy.spawned(&mut live, 7));
+    assert_eq!(out[0]["method"], "initialize");
+    let out = sent(&agy.on_message(&mut live, parse(&answer(1, 1)), now));
+    assert_eq!(out[0]["method"], "session/fork");
+    assert_eq!(out[0]["params"]["sessionId"], source);
+    let effects = agy.on_message(&mut live, parse(&answer(4, 2)), now);
+    let named = effects.iter().find_map(|e| match e {
+        AgyEffect::Session(id) => Some(id.clone()),
+        _ => None,
+    });
+    assert_eq!(
+        named.as_deref(),
+        Some("18b72ae8-fc5b-4f76-b144-4164e560744b")
+    );
+    let out = sent(&agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("Which word?".into())],
+        now,
+    ));
+    assert_eq!(out[0]["method"], "session/prompt");
+    assert_eq!(
+        out[0]["params"]["sessionId"],
+        "18b72ae8-fc5b-4f76-b144-4164e560744b"
+    );
+}

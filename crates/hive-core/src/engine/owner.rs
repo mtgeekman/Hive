@@ -879,10 +879,11 @@ impl Owner {
         // for a draft (whose first message opens it), or the session's own, loaded and replayed
         // into a fresh log. agy keeps no listing of where a session is live, so none is checked.
         if entry.target.engine == Some(Engine::Antigravity) {
-            let begin = if entry.target.start == Start::New {
-                AgyBegin::New
-            } else {
-                AgyBegin::Load(session.clone())
+            let begin = match &entry.target.start {
+                Start::New => AgyBegin::New,
+                // A fork (7b.39, agy 1.5.23+): session/fork on the session it copies.
+                Start::Fork { from } => AgyBegin::Fork(from.clone()),
+                Start::Resume => AgyBegin::Load(session.clone()),
             };
             let settings = AgySettings {
                 model: entry.target.model.clone(),
@@ -894,9 +895,18 @@ impl Owner {
             entry.live.state.mode = settings.mode.clone();
             // A session opened this run keeps its log: its rows stay, and a load replays nothing
             // into it again; else a fresh one.
-            let log = match entry.target.start {
+            let log = match &entry.target.start {
                 Start::New => crate::agy::Log::new(),
-                _ => self.config.agy_logs.get(&session).unwrap_or_default(),
+                // A fork shows the rows it copies (Hive's own copy; agy replays nothing, a13), its
+                // own rows written after them.
+                Start::Fork { from } => crate::agy::Log::from_bytes(
+                    self.config
+                        .agy_logs
+                        .get(from)
+                        .map(|l| l.from(0))
+                        .unwrap_or_default(),
+                ),
+                Start::Resume => self.config.agy_logs.get(&session).unwrap_or_default(),
             };
             self.config.agy_logs.insert(&session, log.clone());
             entry.agy = Some(AgySession::new(begin, &entry.target.cwd, settings, log));
@@ -1204,7 +1214,7 @@ impl Owner {
                     let cwd = entry.target.cwd.clone();
                     // A draft's session is named: the session is agy's from now. Only a new one's:
                     // a loaded session is the one asked for.
-                    if key != id && entry.target.start == Start::New {
+                    if key != id && matches!(entry.target.start, Start::New | Start::Fork { .. }) {
                         self.config.agy_logs.rename(&key, &id);
                         self.rekey(&key, &id);
                         // An agent's draft: its run, its row and its start go by agy's id (7b.39).
@@ -4749,5 +4759,48 @@ mod agent_tests {
         let text = r.answer("c1").unwrap();
         assert!(text.contains("Antigravity"), "{text}");
         r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.39 (t516): a fork of an Antigravity session starts with session/fork on it, its log
+    /// holding the source's rows (Hive's own copy), since agy replays nothing into a fork.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agy_fork_starts_from_the_source_with_its_rows() {
+        let mut r = rig_both(None, Some("a13-fork"));
+        let source = crate::agy::Log::new();
+        source.push(&crate::agy::Entry::Prompt {
+            id: "u1".into(),
+            text: "Remember the word cobalt.".into(),
+            images: 0,
+        });
+        r.owner.config.agy_logs.insert("src", source.clone());
+        let target = Target {
+            session: "fork-draft".into(),
+            cwd: r.tmp.path().to_string_lossy().into_owned(),
+            start: Start::Fork { from: "src".into() },
+            model: None,
+            effort: None,
+            mode: None,
+            resume_unknown: false,
+            project: None,
+            local: None,
+            local_env: Default::default(),
+            tools: None,
+            agent_of: None,
+            chat: false,
+            engine: Some(Engine::Antigravity),
+        };
+        r.owner.command(Command::Warm(target)).unwrap();
+        let fork = r
+            .owner
+            .config
+            .agy_logs
+            .get("fork-draft")
+            .expect("the fork's log");
+        assert_eq!(fork.from(0), source.from(0));
+        assert!(matches!(
+            r.owner.entries["fork-draft"].agy.as_ref().map(|a| a.begin().clone()),
+            Some(super::super::agy::Begin::Fork(from)) if from == "src"
+        ));
+        r.owner.stop("fork-draft", Instant::now());
     }
 }

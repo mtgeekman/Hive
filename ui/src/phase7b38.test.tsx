@@ -218,10 +218,14 @@ describe("7b.38: a past Antigravity session", () => {
     expect(options("Model")).toEqual(["Antigravity, default model", "Gemini 4 Neon", "Gemini 4 Hydrogen"]);
   });
 
-  test("it is not forked", async () => {
+  // Refused in 7b.38; since 7b.39 (agy 1.5.23's session/fork) a fork is a draft of its own, on
+  // Antigravity, copying the session it came from.
+  test("its fork is an Antigravity draft copying it", async () => {
     await past();
     act(() => useHive.getState().fork("agy-1"));
-    expect(useHive.getState().error).toBe("An Antigravity session cannot be forked in this version of Hive.");
+    expect(useHive.getState().error).toBeNull();
+    const draft = Object.values(useHive.getState().drafts).find((d) => d.start.kind === "fork");
+    expect(draft).toMatchObject({ start: { kind: "fork", from: "agy-1" }, engine: "antigravity" });
   });
 });
 
