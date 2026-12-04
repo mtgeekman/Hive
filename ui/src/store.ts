@@ -1596,7 +1596,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     // page's own routes may have moved it since (third round T1).
     previewShown.set(key, url);
     if (tabUrl(get(), project, tab) !== url) void get().setPreviewTabUrl(project, tab, url);
-    set({ sidePane: withPane(get().sidePane, project, "preview") });
+    // A session started with the preview on keeps its tools; switched off since, the pane in
+    // view stays (7b.45 re-review).
+    if (featureOn(get(), "preview")) set({ sidePane: withPane(get().sidePane, project, "preview") });
   }
 
   /**
@@ -2548,7 +2550,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           takeTabs(project, tabs);
           // A session's switch_tab shows its tab, and its close_tab of the last one closes the
           // pane, as the user's does (review F7), in the session's project, which keeps its own.
-          if (reveal) set({ sidePane: withPane(get().sidePane, project, "preview") });
+          if (reveal && featureOn(get(), "preview")) set({ sidePane: withPane(get().sidePane, project, "preview") });
           else if (get().previewTabs[project]?.tabs.length === 0) closePreviewIn(project);
         }),
         ipc().onPreviewViewport((project, tab, size) => {

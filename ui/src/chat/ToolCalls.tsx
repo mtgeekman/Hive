@@ -3,7 +3,7 @@
 // another. Core lists the calls slim, as far as the session has been read; a call opens in the
 // inspector, whose Back returns here.
 
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useNow } from "../clock";
 import type { CallRecord } from "../generated/core";
 import { errorText, ipc } from "../ipc";
@@ -19,6 +19,9 @@ const ZOOMS = [2, 10, 50] as const;
 /** The widest a pause with no call running is drawn, in pixels. */
 const GAP_PX = 40;
 const LANE_PX = 24;
+/** How often an expanded subagent still running is read again, in milliseconds (7b.45 re-review). */
+const SUB_REREAD_MS = 2000;
+
 /** The width of an Agent bar's expand button, drawn just before the bar (7b.45). */
 const EXPAND_PX = 14;
 
@@ -200,19 +203,34 @@ function Timeline({ session, calls, since, open }: { session: string; calls: Cal
   const saved = useHive((s) => s.settings?.timelineZoom ?? null);
   const setZoom = useHive((s) => s.setTimelineZoom);
   const zoom: number = ZOOMS.find((z) => z === saved) ?? ZOOMS[1];
-  // An expanded subagent's calls are read again as the session's are, so its calls end as they
-  // do (7b.45 review finding 5).
-  useEffect(() => {
+  // An expanded subagent's calls are read again as the session's are (7b.45 review finding 5), and
+  // every few seconds while one of them runs, since a foreground subagent's session writes
+  // nothing while it works (re-review). A reply older than the newest asked for is dropped.
+  const asked = useRef(0);
+  const readAgain = useCallback(() => {
     for (const [agent, read] of Object.entries(expandedRef.current)) {
       if (typeof read !== "object" || "failed" in read) continue;
+      const ask = ++asked.current;
       ipc()
         .toolCalls(read.view)
         .then(
-          (again) => setExpanded((was) => (was[agent] && typeof was[agent] === "object" && !("failed" in was[agent]) ? { ...was, [agent]: { view: read.view, calls: again } } : was)),
+          (again) => {
+            if (ask < newestTaken.current[agent]!) return;
+            newestTaken.current[agent] = ask;
+            setExpanded((was) => (was[agent] && typeof was[agent] === "object" && !("failed" in was[agent]) ? { ...was, [agent]: { view: read.view, calls: again } } : was));
+          },
           () => undefined,
         );
     }
-  }, [calls]);
+  }, []);
+  const newestTaken = useRef<Record<string, number>>({});
+  useEffect(readAgain, [calls, readAgain]);
+  const subRunning = Object.values(expanded).some((e) => typeof e === "object" && !("failed" in e) && e.calls.some((c) => c.ended === null));
+  useEffect(() => {
+    if (!subRunning) return;
+    const timer = setInterval(readAgain, SUB_REREAD_MS);
+    return () => clearInterval(timer);
+  }, [subRunning, readAgain]);
   // Only a running call's bar runs to now, so only then is it all drawn anew each second (item 69);
   // an expanded subagent's calls count too.
   const subCalls = Object.values(expanded).flatMap((e) => (typeof e === "object" && !("failed" in e) ? e.calls : []));

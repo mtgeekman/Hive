@@ -14,12 +14,15 @@ import { useHive } from "./store";
 
 const initial = useHive.getState();
 const ALL = { notes: true, commands: true, git: true, preview: true };
+let made: ReturnType<typeof createFake>;
+const fake = () => made;
 
 beforeEach(async () => {
   useHive.setState(initial, true);
-  const fake = createFake({ now: Date.now() });
-  setIpc(fake);
-  const settings = await fake.settings();
+  made = createFake({ now: Date.now() });
+  setIpc(made);
+  await useHive.getState().start();
+  const settings = await made.settings();
   act(() => useHive.setState({ settings: { ...settings, features: ALL } }));
 });
 
@@ -118,5 +121,47 @@ describe("7b.45 review", () => {
     // The session grows: its calls are read again, and the subagent's with them.
     act(() => useHive.setState({ sessions: { s: { items: [], more: false, complete: true, loading: false, waiting: false, error: null, grown: 1 } } as never }));
     await waitFor(() => expect(sub()?.classList.contains("open")).toBe(false));
+  });
+
+  test("re-review 1: an expanded subagent still running is read again with the session unchanged", async () => {
+    const T = Date.now();
+    const call = (id: string, name: string, from: number, to: number | null, job: string | null = null): CallRecord => ({
+      id,
+      name,
+      subject: null,
+      item: `r-${id}`,
+      started: new Date(T + from * 1000).toISOString(),
+      ended: to === null ? null : new Date(T + to * 1000).toISOString(),
+      failed: false,
+      error: null,
+      job,
+      inputBytes: 1,
+      outputBytes: to === null ? null : 1,
+    });
+    let childEnded = false;
+    setIpc({
+      ...createFake({ now: T }),
+      toolCalls: async (session: string) => (session === "s" ? [call("t1", "Agent", 0, null, "agent")] : [call("c1", "Bash", 1, childEnded ? 3 : null)]),
+      openAgent: async () => ({ session: "agent:t1", items: [], more: false, complete: true }),
+    });
+    act(() => useHive.setState({ sessions: { s: { items: [], more: false, complete: true, loading: false, waiting: false, error: null } } as never }));
+    render(<Calls session="s" view="timeline" />);
+    fireEvent.click(await screen.findByRole("button", { name: "Show the subagent's calls" }));
+    const sub = () => document.querySelector(".timeline-bar.sub");
+    await waitFor(() => expect(sub()?.classList.contains("open")).toBe(true));
+    childEnded = true;
+    // No change of the session's own rows: the subagent's are read again on their own.
+    await waitFor(() => expect(sub()?.classList.contains("open")).toBe(false), { timeout: 4000 });
+  });
+
+  test("re-review 2: with the preview off, a running session's preview tools leave the pane in view", () => {
+    act(() =>
+      useHive.setState({
+        settings: { ...useHive.getState().settings!, features: { ...ALL, preview: false } },
+        sidePane: { "E:/p": "git" },
+      }),
+    );
+    act(() => fake().emitPreviewDriven("E:/p", "http://localhost:5173/"));
+    expect(useHive.getState().sidePane["E:/p"]).toBe("git");
   });
 });

@@ -3,7 +3,7 @@
 // replies, tool rows, the sheet, a project's notes), so there is one for the window, drawn here.
 // Esc, a choice or a press elsewhere closes it.
 
-import { useHive } from "../store";
+import { featureOn, useHive } from "../store";
 
 /** How far from the window's right and bottom edges the menu keeps, in pixels. */
 const ROOM = { width: 230, height: 140 };
@@ -11,6 +11,7 @@ const ROOM = { width: 230, height: 140 };
 export function LinkMenu() {
   const menu = useHive((s) => s.linkMenu);
   const canPreview = useHive((s) => (s.linkMenu ? s.canPreview(s.linkMenu.url) : false));
+  const previewOn = useHive((s) => featureOn(s, "preview"));
   if (!menu) return null;
   const { closeLinkMenu, openInPreview, openLink } = useHive.getState();
   const choose = (act: () => void) => {
@@ -40,7 +41,7 @@ export function LinkMenu() {
           role="menuitem"
           autoFocus
           disabled={!canPreview}
-          title={canPreview ? menu.url : "The preview opens beside a session, for an http or https address"}
+          title={canPreview ? menu.url : previewOn ? "The preview opens beside a session, for an http or https address" : "The preview is switched off in Settings"}
           onClick={() => choose(() => openInPreview(menu.url))}
         >
           Open in the preview
