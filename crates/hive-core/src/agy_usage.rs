@@ -188,6 +188,19 @@ mod tests {
         }
     }
 
+    /// 1.5.24's (7b.45, recorded 2026-12-04): the same shape, the Gemini group about 12% into its
+    /// week (the text rounds it to 88% remaining).
+    #[test]
+    fn agy_1_5_24s_usage_reads_the_same() {
+        let usage = read(&fixture("1.5.24"), 7).unwrap();
+        assert_eq!(usage.groups.len(), 1, "{usage:?}");
+        let weekly = &usage.groups[0].windows[0];
+        assert_eq!(weekly.minutes, Some(10080));
+        assert!((weekly.used - 0.12).abs() < 0.01, "{weekly:?}");
+        assert_eq!(weekly.resets_at, Some(1_796_768_468));
+        assert_eq!(usage.groups[0].windows[1].minutes, Some(300));
+    }
+
     /// The last read is kept across restarts in Hive's own list of Antigravity sessions.
     #[test]
     fn the_last_read_is_kept_across_restarts() {

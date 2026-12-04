@@ -16,7 +16,7 @@ use tokio::sync::mpsc::UnboundedReceiver;
 
 fn fixture(probe: &str) -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/agy-1.5.23/stream")
+        .join("../../fixtures/agy-1.5.24/stream")
         .join(format!("{probe}.jsonl"))
 }
 

@@ -2832,7 +2832,7 @@ mod agent_tests {
         rig_both(codex, None)
     }
 
-    /// The rig with fake-agy replaying `agy` (a 1.5.23 stream) as its Antigravity CLI (7b.39);
+    /// The rig with fake-agy replaying `agy` (a 1.5.24 stream, the newest tested) as its Antigravity CLI (7b.39);
     /// without, an agy that is not on this machine, so no test reaches the user's own.
     fn rig_both(codex: Option<&str>, agy: Option<&str>) -> Rig {
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -2861,7 +2861,7 @@ mod agent_tests {
                     .join(format!("fake-agy{}", std::env::consts::EXE_SUFFIX))
                     .into_os_string();
                 let stream = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join(format!("../../fixtures/agy-1.5.23/stream/{probe}.jsonl"));
+                    .join(format!("../../fixtures/agy-1.5.24/stream/{probe}.jsonl"));
                 config
                     .env
                     .push(("FAKE_AGY_FIXTURE".into(), stream.into_os_string()));

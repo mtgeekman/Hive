@@ -1,5 +1,5 @@
-//! The Antigravity session's state machine alone (7b.38), fed agy's recorded lines (1.5.23, the
-//! newest tested, since 7b.39): what it sends, the cards it raises, and the rows it writes to its
+//! The Antigravity session's state machine alone (7b.38), fed agy's recorded lines (1.5.24, the
+//! newest tested, since 7b.45): what it sends, the cards it raises, and the rows it writes to its
 //! log.
 
 use super::*;
@@ -8,7 +8,7 @@ use std::path::Path;
 
 /// The agent's lines of a recorded probe on the newest tested agy, in order.
 fn agent_lines(probe: &str) -> Vec<String> {
-    agent_lines_of("1.5.23", probe)
+    agent_lines_of("1.5.24", probe)
 }
 
 /// The agent's lines of a probe recorded on agy `version`, in order.
@@ -642,7 +642,7 @@ fn a03_on_1_5_21_a_refused_model_is_said() {
     );
 }
 
-/// 7b.39 (t516, agy 1.5.23): a fork starts with session/fork on the session it copies, takes the
+/// 7b.39 (t516, agy 1.5.23 and later): a fork starts with session/fork on the session it copies, takes the
 /// id agy answers, and prompts on it; agy replays nothing (probe a13). The probe's answers are
 /// fed under the ids Hive's own requests carry.
 #[test]
@@ -679,10 +679,10 @@ fn a_fork_takes_the_session_agy_forks_into() {
         AgyEffect::Session(id) => Some(id.clone()),
         _ => None,
     });
-    assert_eq!(
-        named.as_deref(),
-        Some("18b72ae8-fc5b-4f76-b144-4164e560744b")
-    );
+    // The id agy's fork answered with, in the recording replayed.
+    let forked: Value = serde_json::from_str(&answer(4, 2)).unwrap();
+    assert_eq!(named.as_deref(), forked["result"]["sessionId"].as_str());
+    assert!(named.is_some());
     let out = sent(&agy.prompt(
         &mut live,
         "u1",
@@ -690,10 +690,7 @@ fn a_fork_takes_the_session_agy_forks_into() {
         now,
     ));
     assert_eq!(out[0]["method"], "session/prompt");
-    assert_eq!(
-        out[0]["params"]["sessionId"],
-        "18b72ae8-fc5b-4f76-b144-4164e560744b"
-    );
+    assert_eq!(out[0]["params"]["sessionId"], forked["result"]["sessionId"]);
 }
 
 /// The a15 run up to and including the line `upto` (or all), cards allowed as they come.
@@ -730,8 +727,19 @@ fn a15_a_helper_runs_until_the_turn_ends() {
     assert_eq!(jobs.len(), 1, "{jobs:?}");
     let job = &jobs[0];
     assert_eq!(job.kind, "agent");
-    assert_eq!(job.tool_use_id.as_deref(), Some("call_4215360129812199545"));
-    assert_eq!(job.description.as_deref(), Some("Folder File Lister"));
+    // The helper's call and the role it gave, in the recording replayed.
+    let call = agent_lines("a15-subagent")
+        .iter()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|m| m["params"]["update"]["name"] == "invoke_subagent")
+        .expect("a15 starts a helper");
+    let update = &call["params"]["update"];
+    assert_eq!(job.tool_use_id.as_deref(), update["toolCallId"].as_str());
+    assert_eq!(
+        job.description.as_deref(),
+        update["rawInput"]["Role"].as_str()
+    );
+    assert!(job.description.is_some());
     assert!(
         job.prompt
             .as_deref()

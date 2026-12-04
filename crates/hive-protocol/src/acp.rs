@@ -16,7 +16,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The Antigravity CLI versions Hive is tested against: a fixtures folder for each.
-pub const TESTED: &[&str] = &["1.5.18", "1.5.21", "1.5.23"];
+pub const TESTED: &[&str] = &["1.5.18", "1.5.21", "1.5.23", "1.5.24"];
 
 /// The arguments every `agy` Hive starts runs with: the ACP server, telemetry off.
 pub const ARGS: &[&str] = &["acp", "--disable-telemetry"];
