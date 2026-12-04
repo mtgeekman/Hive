@@ -124,8 +124,10 @@ fn a03_runs_as_recorded() {
     assert!(lists.thought.iter().any(|t| t.value == "low"), "{lists:?}");
     let rows = entries(&log);
     assert!(matches!(&rows[0], Entry::Prompt { id, .. } if id == "u1"));
+    // The call's row as it ended, the last of its rows (one is written as it runs, 7b.45).
     let tool = rows
         .iter()
+        .rev()
         .find_map(|r| match r {
             Entry::Tool { output, failed, .. } => Some((output.clone(), *failed)),
             _ => None,
@@ -808,21 +810,34 @@ fn a15_a_calls_row_says_when_it_ran() {
             agy.answer(&mut live, &card, Choice::Allow, now).unwrap();
         }
     }
-    let tools: Vec<(Option<u64>, Option<u64>)> = entries(&log)
+    let tools: Vec<(String, Option<u64>, Option<u64>)> = entries(&log)
         .into_iter()
         .filter_map(|e| match e {
             Entry::Tool {
+                id,
                 started_ms,
                 ended_ms,
                 ..
-            } => Some((started_ms, ended_ms)),
+            } => Some((id, started_ms, ended_ms)),
             _ => None,
         })
         .collect();
-    assert_eq!(tools.len(), 2, "{tools:?}");
-    for (started, ended) in tools {
-        let (started, ended) = (started.expect("a start"), ended.expect("an end"));
-        assert!(started <= ended);
+    // Each call's row is written as agy first reports it, running (no end), and again as it
+    // ends (the user's check of 2026-12-04: a command showed only once it had finished).
+    assert_eq!(tools.len(), 4, "{tools:?}");
+    let ids: std::collections::BTreeSet<&String> = tools.iter().map(|(id, ..)| id).collect();
+    assert_eq!(ids.len(), 2, "{tools:?}");
+    for id in ids {
+        let rows: Vec<_> = tools.iter().filter(|(i, ..)| i == id).collect();
+        assert_eq!(rows.len(), 2, "{id}: {rows:?}");
+        let (_, first_start, first_end) = rows[0];
+        let (_, start, end) = rows[1];
+        assert!(
+            first_start.is_some() && first_end.is_none(),
+            "{id}: running first"
+        );
+        assert_eq!(first_start, start, "{id}: one start");
+        assert!(start.unwrap() <= end.expect("an end"));
     }
 }
 

@@ -662,6 +662,26 @@ impl AgySession {
         }
     }
 
+    /// A running call's row: its start, no end and no output.
+    fn write_running(&mut self, call: &ToolCall) -> Vec<AgyEffect> {
+        self.log.push(&Entry::Tool {
+            id: call.id.clone(),
+            name: call
+                .name
+                .clone()
+                .or(call.kind.clone())
+                .unwrap_or_else(|| "tool".into()),
+            title: call.title.clone(),
+            tool_kind: call.kind.clone(),
+            failed: false,
+            input: call.raw_input.clone().unwrap_or(Value::Null),
+            output: None,
+            started_ms: self.seen.get(&call.id).copied(),
+            ended_ms: None,
+        });
+        vec![AgyEffect::Grew]
+    }
+
     fn write_call(&mut self, call: ToolCall) -> Vec<AgyEffect> {
         // A call of the session open now has its times; one a load replays has none.
         let started_ms = self.seen.remove(&call.id);
@@ -731,6 +751,12 @@ impl AgySession {
                     self.calls.remove(&call.id);
                     effects.extend(self.write_call(call));
                 } else {
+                    // A call of the open session is a row as agy first reports it, running, so
+                    // the chat and the timeline show it before it ends; its row as it ends takes
+                    // its place (7b.45, the user's check of 2026-12-04).
+                    if self.ready && !self.calls.contains_key(&call.id) {
+                        effects.extend(self.write_running(&call));
+                    }
                     self.calls.insert(call.id.clone(), call);
                 }
                 effects

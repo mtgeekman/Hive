@@ -20,6 +20,9 @@ pub(crate) struct Agy {
     items: BTreeMap<u64, Item>,
     last_reply: Option<(u64, String)>,
     unknown: Vec<(String, u64)>,
+    /// Each call's row, by the call's id: a later row of the call (its end after it ran) takes
+    /// the earlier one's place (7b.45).
+    calls: std::collections::HashMap<String, u64>,
 }
 
 impl Foreign for Agy {
@@ -33,11 +36,18 @@ impl Foreign for Agy {
         {
             self.last_reply = Some((pos, text.clone()));
         }
+        let moved_from = match &entry {
+            Entry::Tool { id, .. } => self
+                .calls
+                .insert(id.clone(), pos)
+                .filter(|at| *at < pos)
+                .inspect(|at| {
+                    self.items.remove(at);
+                }),
+            _ => None,
+        };
         self.items.insert(pos, item_of(entry, pos, len));
-        Added::Item {
-            pos,
-            moved_from: None,
-        }
+        Added::Item { pos, moved_from }
     }
 
     fn item(&self, pos: u64) -> Option<&Item> {
@@ -197,6 +207,42 @@ mod tests {
         assert!(open.model().call("call_2").is_none());
         let ids: Vec<String> = open.model().calls().into_iter().map(|c| c.id).collect();
         assert_eq!(ids, ["call_1"]);
+    }
+
+    /// 7b.45 (the user's check of 2026-12-04): a call's row written as it runs is replaced by its
+    /// row written as it ends: one row, one call, running until then.
+    #[test]
+    fn a_running_calls_row_gives_way_to_its_ended_one() {
+        let log = Log::new();
+        let row = |ended_ms: Option<u64>, output: Option<&str>| Entry::Tool {
+            id: "call_1".into(),
+            name: "run_command".into(),
+            title: Some("Start-Sleep -Seconds 20".into()),
+            tool_kind: Some("execute".into()),
+            failed: false,
+            input: json!({"CommandLine": "Start-Sleep -Seconds 20"}),
+            output: output.map(str::to_owned),
+            started_ms: Some(1_796_300_000_000),
+            ended_ms,
+        };
+        log.push(&row(None, None));
+        let mut open = OpenTranscript::open_agy(log.clone(), "s");
+        let calls = open.model().calls();
+        assert_eq!(calls.len(), 1);
+        assert!(calls[0].started.is_some());
+        assert_eq!(calls[0].ended, None, "running");
+        log.push(&row(Some(1_796_300_020_000), Some("")));
+        open.read_growth().unwrap();
+        let calls = open.model().calls();
+        assert_eq!(calls.len(), 1, "one row: {calls:?}");
+        assert_eq!(calls[0].ended.as_deref(), Some("2026-12-03T12:13:40.000Z"));
+        let tools = open
+            .model()
+            .items()
+            .into_iter()
+            .filter(|i| i.id == "agy:call_1")
+            .count();
+        assert_eq!(tools, 1);
     }
 
     /// 7b.45 (t546): a row's times are the call's start and end on the calls list and the
