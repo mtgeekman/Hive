@@ -334,6 +334,11 @@ fn scrub_keyed(row: &Value, ours: &[String]) -> Value {
         Value::Object(m) => Value::Object(
             m.iter()
                 .map(|(k, v)| {
+                    // A rollout's saved state lists every command the user approved in Codex,
+                    // from all their projects (2026-12-04); a recording keeps none of them.
+                    if k == "approved_command_prefixes" && v.is_array() {
+                        return (k.clone(), json!([]));
+                    }
                     let keyed = KEYED.iter().find(|(key, _)| key == k);
                     match (keyed, v) {
                         (Some(_), Value::String(s))
@@ -350,8 +355,32 @@ fn scrub_keyed(row: &Value, ours: &[String]) -> Value {
                 .collect(),
         ),
         Value::Array(a) => Value::Array(a.iter().map(|v| scrub_keyed(v, ours)).collect()),
+        Value::String(s) => Value::String(without_approved_list(s)),
         other => other.clone(),
     }
+}
+
+/// What starts the approved commands in Codex's permissions instructions.
+const APPROVED: &str = "The following prefix rules have already been approved: ";
+
+/// `s` with the approved commands Codex writes into its permissions instructions (a line `- [...]`
+/// each, then maybe `[Some commands were truncated]`) taken out: they are the user's, from all
+/// their projects (2026-12-04). The text around them stays.
+fn without_approved_list(s: &str) -> String {
+    let Some(at) = s.find(APPROVED).map(|i| i + APPROVED.len()) else {
+        return s.to_owned();
+    };
+    let rest = &s[at..];
+    let mut end = 0;
+    for line in rest.split_inclusive('\n') {
+        let line_text = line.trim_end();
+        if line_text.starts_with("- [") || line_text == "[Some commands were truncated]" {
+            end += line.len();
+        } else {
+            break;
+        }
+    }
+    format!("{}- (not recorded)\n{}", &s[..at], &rest[end..])
 }
 
 /// The MCP servers a probe's `config` names (`mcp_servers.<name>.<field>=...`).
@@ -774,6 +803,42 @@ fn fill(value: &Value, kept: &BTreeMap<String, Value>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-04: a rollout's saved state carries every command the user ever approved in Codex,
+    /// from all their projects (`permissions.approved_command_prefixes`); a recording keeps none.
+    #[test]
+    fn the_users_approved_commands_are_not_recorded() {
+        let row = json!({"payload": {"state": {"permissions": {
+            "instructions": "abc",
+            "approved_command_prefixes": [["powershell.exe", "-Command", "git commit -m \"other work\""]],
+        }}}});
+        let scrubbed = scrub_keyed(&row, &[]);
+        let permissions = &scrubbed["payload"]["state"]["permissions"];
+        assert_eq!(permissions["approved_command_prefixes"], json!([]));
+        assert_eq!(permissions["instructions"], "abc", "the rest is kept");
+        let other = json!({"args": [["git", "status"]]});
+        assert_eq!(scrub_keyed(&other, &[]), other, "another list is kept");
+    }
+
+    /// 2026-12-04: the same commands come again as text in the permissions instructions Codex
+    /// gives the model; the list goes and the text around it stays.
+    #[test]
+    fn the_approved_commands_text_is_not_recorded() {
+        let text = "## Approved command prefixes\r\nThe following prefix rules have already been approved: - [\"git\", \"commit\", \"-m\", \"other work\"]\n- [\"rg\", \"--files\", \"src/private\"]\n- [\"powershell.exe\", \"-Comm...\n[Some commands were truncated]\n The writable root is `E:\\sb`.\n</permissions instructions>";
+        let row = json!({"payload": {"content": [{"type": "input_text", "text": text}]}});
+        let scrubbed = scrub_keyed(&row, &[]);
+        let kept = scrubbed["payload"]["content"][0]["text"].as_str().unwrap();
+        assert_eq!(
+            kept,
+            "## Approved command prefixes\r\nThe following prefix rules have already been approved: - (not recorded)\n The writable root is `E:\\sb`.\n</permissions instructions>"
+        );
+        let plain = json!({"text": "- [\"npm\", \"run\", \"dev\"]\n"});
+        assert_eq!(
+            scrub_keyed(&plain, &[]),
+            plain,
+            "a list under another heading is kept"
+        );
+    }
 
     /// 2026-12-03: `--only` keeps the destination's other probes (their streams, rollouts and
     /// index entries) and lets go of the ones it recorded again.

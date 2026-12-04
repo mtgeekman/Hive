@@ -104,7 +104,10 @@ pub fn run(args: &Args) -> Result<(), String> {
         let recorded = recorded?;
         let mut text = String::new();
         for row in &recorded.rows {
-            text.push_str(&scrub_text(&serde_json::to_string(row).unwrap(), &id));
+            text.push_str(&scrub_text(
+                &serde_json::to_string(&sandbox_sessions(row, &cwd)).unwrap(),
+                &id,
+            ));
             text.push('\n');
         }
         let mut leaks = leaks_in(&text, &id);
@@ -230,6 +233,45 @@ fn identity() -> Result<Identity, String> {
     })
 }
 
+/// `row` with every session list (`sessions`, as session/list answers) cut to the sandbox's
+/// sessions. Since 1.5.23 agy ignores session/list's `cwd` and lists every folder's sessions, whose
+/// titles name the user's other work.
+fn sandbox_sessions(row: &Value, sandbox: &str) -> Value {
+    match row {
+        Value::Object(m) => Value::Object(
+            m.iter()
+                .map(|(k, v)| match v {
+                    Value::Array(list) if k == "sessions" => (
+                        k.clone(),
+                        Value::Array(
+                            list.iter()
+                                .filter(|s| {
+                                    s["cwd"].as_str().is_some_and(|c| same_folder(c, sandbox))
+                                })
+                                .cloned()
+                                .collect(),
+                        ),
+                    ),
+                    _ => (k.clone(), sandbox_sessions(v, sandbox)),
+                })
+                .collect(),
+        ),
+        Value::Array(a) => Value::Array(a.iter().map(|v| sandbox_sessions(v, sandbox)).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Whether two spellings name one folder: agy writes `/E:/a/b`, Windows `E:\a\b`.
+fn same_folder(a: &str, b: &str) -> bool {
+    let plain = |s: &str| {
+        s.replace('\\', "/")
+            .trim_start_matches('/')
+            .trim_end_matches('/')
+            .to_lowercase()
+    };
+    plain(a) == plain(b)
+}
+
 /// Every email address in `text` but the scrub's own placeholders (`@example.com`).
 fn emails_in(text: &str) -> Vec<String> {
     let found = Regex::new(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}").unwrap();
@@ -246,6 +288,31 @@ fn emails_in(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 2026-12-04: since 1.5.23 session/list ignores its `cwd` and lists every folder's sessions,
+    /// their titles naming the user's other work; a recording keeps the sandbox's only.
+    #[test]
+    fn only_the_sandboxs_sessions_are_recorded() {
+        let row = json!({"dir": "out", "msg": {"id": 2, "result": {"sessions": [
+            {"sessionId": "a", "cwd": "/E:/Development/Hive-agy-sandbox", "title": "Echo"},
+            {"sessionId": "b", "cwd": "/E:/Development/Other", "title": "Private work"},
+            {"sessionId": "c", "cwd": "/e:/development/hive-agy-sandbox/", "title": "Echo again"},
+        ]}}});
+        let kept = sandbox_sessions(&row, r"E:\Development\Hive-agy-sandbox");
+        let ids: Vec<&str> = kept["msg"]["result"]["sessions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["sessionId"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, ["a", "c"]);
+        let other = json!({"msg": {"result": {"sessionId": "b", "cwd": "/E:/Development/Other"}}});
+        assert_eq!(
+            sandbox_sessions(&other, r"E:\Development\Hive-agy-sandbox"),
+            other,
+            "a row with no session list is kept as it is"
+        );
+    }
 
     #[test]
     fn the_version_is_the_first_lines_number() {
