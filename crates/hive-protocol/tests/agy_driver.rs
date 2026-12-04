@@ -23,7 +23,7 @@ fn fake_agy() -> PathBuf {
 
 fn fixture(probe: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/agy-1.5.21/stream")
+        .join("../../fixtures/agy-1.5.23/stream")
         .join(format!("{probe}.jsonl"))
 }
 

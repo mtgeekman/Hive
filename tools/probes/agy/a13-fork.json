@@ -1,0 +1,77 @@
+{
+  "description": "agy 1.5.23 over ACP: session/fork (new in 1.5.23, advertised as sessionCapabilities.fork in initialize). A session is told a word, forked, and the fork asked for the word, so the recording shows what the fork's answer carries and whether the fork holds the conversation without a replay (7b.39, decided 2026-12-03).",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "session/request_permission": {
+          "pickKind": "reject_once"
+        }
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "session": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Remember the word cobalt. Reply with exactly the word: ok. Nothing else."
+          }
+        ]
+      },
+      "timeout": 240
+    },
+    {
+      "method": "session/fork",
+      "params": {
+        "sessionId": "$session",
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "fork": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$fork",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Which word did I ask you to remember? Reply with just that word."
+          }
+        ]
+      },
+      "timeout": 240
+    }
+  ]
+}

@@ -1,14 +1,20 @@
-//! The Antigravity session's state machine alone (7b.38), fed agy 1.5.21's recorded lines: what
-//! it sends, the cards it raises, and the rows it writes to its log.
+//! The Antigravity session's state machine alone (7b.38), fed agy's recorded lines (1.5.23, the
+//! newest tested, since 7b.39): what it sends, the cards it raises, and the rows it writes to its
+//! log.
 
 use super::*;
 use hive_protocol::acp::parse;
 use std::path::Path;
 
-/// The agent's lines of a recorded probe, in order.
+/// The agent's lines of a recorded probe on the newest tested agy, in order.
 fn agent_lines(probe: &str) -> Vec<String> {
+    agent_lines_of("1.5.23", probe)
+}
+
+/// The agent's lines of a probe recorded on agy `version`, in order.
+fn agent_lines_of(version: &str, probe: &str) -> Vec<String> {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/agy-1.5.21/stream")
+        .join(format!("../../fixtures/agy-{version}/stream"))
         .join(format!("{probe}.jsonl"));
     std::fs::read_to_string(path)
         .unwrap()
@@ -130,18 +136,11 @@ fn a03_runs_as_recorded() {
     assert!(matches!(rows.last(), Some(Entry::Reply { .. })));
     assert_eq!(live.state.turn, Turn::Idle);
     assert!(live.state.cards.is_empty());
-    // 1.5.21 no longer offers the model the probe asked for (it asked gemini-3.8-flash): agy
-    // refused it and stayed on its default, which the session shows, with the refusal said.
-    assert_eq!(live.state.model.as_deref(), Some("gemini-4-neon"));
+    // 1.5.23 takes the model and the level the probe asked for (1.5.21's recording asked for a
+    // model it had dropped: a03_on_1_5_21_a_refused_model_is_said keeps that case).
+    assert_eq!(live.state.model.as_deref(), Some("gemini-4-hydrogen"));
     assert_eq!(live.state.effort.as_deref(), Some("low"));
-    assert!(
-        live.state
-            .notice
-            .as_deref()
-            .is_some_and(|n| n.contains("did not take the setting")),
-        "{:?}",
-        live.state.notice
-    );
+    assert!(live.state.notice.is_none(), "{:?}", live.state.notice);
 }
 
 /// a04: Deny sends agy's reject option; the call is a failed row, its output agy's why.
@@ -602,4 +601,41 @@ fn t3_allow_with_no_allow_offered_points_to_deny() {
         .answer(&mut live, &card.request_id, Choice::Allow, now)
         .unwrap_err();
     assert!(why.contains("only Deny"), "{why}");
+}
+
+/// a03 as 1.5.21 recorded it, the probe then asking for a model agy had dropped
+/// (gemini-3.8-flash): agy refused it and stayed on its default, which the session shows, with
+/// the refusal said.
+#[test]
+fn a03_on_1_5_21_a_refused_model_is_said() {
+    let settings = AgySettings {
+        model: Some("gemini-4-hydrogen".into()),
+        thought: Some("low".into()),
+        mode: None,
+    };
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, Log::new());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let _ = agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("Run echo hive".into())],
+        now,
+    );
+    for line in agent_lines_of("1.5.21", "a03-permission-allow") {
+        let _ = agy.on_message(&mut live, parse(&line), now);
+        if let Some(card) = live.state.cards.last().map(|c| c.request_id.clone()) {
+            let _ = agy.answer(&mut live, &card, Choice::Allow, now);
+        }
+    }
+    assert_eq!(live.state.model.as_deref(), Some("gemini-4-neon"));
+    assert!(
+        live.state
+            .notice
+            .as_deref()
+            .is_some_and(|n| n.contains("did not take the setting")),
+        "{:?}",
+        live.state.notice
+    );
 }
