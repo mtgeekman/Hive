@@ -41,6 +41,16 @@ macro_rules! instructions_base {
     };
 }
 
+/// As [`instructions_base`] for a session served none of the tools on Claude's own files (an
+/// Antigravity session, 7b.39): its notes alone.
+macro_rules! notes_base {
+    () => {
+        "These tools work on what the user keeps on this project in Hive: its notes (where the \
+    project stands, a wiki link, and the commands the user runs in its terminal). A change to any \
+    of them is a proposal: the user accepts or declines it on a card, and the call answers which."
+    };
+}
+
 /// The agent tools, served while there is something to run an agent on (7b.35, sub-phase H).
 macro_rules! agents_sentence {
     () => {
@@ -80,19 +90,38 @@ pub struct Served {
     pub tasks: bool,
     /// The agent tools: the user keeps a model server, or Codex is set up (7b.35, sub-phase H).
     pub agents: bool,
+    /// The tools on Claude's own files, [`CLAUDE_FILE_TOOLS`]: every session but an Antigravity
+    /// one (7b.39, decided by the user 2026-12-03), to which they mean nothing.
+    pub claude_files: bool,
 }
 
 impl Served {
     pub const ALL: Served = Served {
         tasks: true,
         agents: true,
+        claude_files: true,
     };
 }
+
+/// The tools on Claude's own files: the CLAUDE.md files, the user's skills and agents.
+pub const CLAUDE_FILE_TOOLS: [&str; 7] = [
+    "list_skills",
+    "list_agents",
+    "outline_instructions",
+    "read_instructions",
+    "propose_instructions",
+    "read_highlighted",
+    "replace_highlighted",
+];
 
 const INSTRUCTIONS: &str = concat!(instructions_base!(), agents_sentence!(), tasks_sentence!());
 const INSTRUCTIONS_NO_TASKS: &str = concat!(instructions_base!(), agents_sentence!());
 const INSTRUCTIONS_NO_AGENTS: &str = concat!(instructions_base!(), tasks_sentence!());
 const INSTRUCTIONS_NEITHER: &str = instructions_base!();
+const NOTES_INSTRUCTIONS: &str = concat!(notes_base!(), agents_sentence!(), tasks_sentence!());
+const NOTES_INSTRUCTIONS_NO_TASKS: &str = concat!(notes_base!(), agents_sentence!());
+const NOTES_INSTRUCTIONS_NO_AGENTS: &str = concat!(notes_base!(), tasks_sentence!());
+const NOTES_INSTRUCTIONS_NEITHER: &str = notes_base!();
 const CODEX_INSTRUCTIONS: &str = concat!(codex_base!(), agents_sentence!());
 const CODEX_INSTRUCTIONS_NO_AGENTS: &str = codex_base!();
 
@@ -185,78 +214,65 @@ const CLAUDE_MD_MAX_CHARS: usize = 500_000;
 /// What the server makes of one JSON-RPC message.
 pub type Handled = host_server::Handled<ProjectTool>;
 
-const PROJECT: Server<ProjectTool> = Server {
-    name: SERVER,
-    instructions: INSTRUCTIONS,
-    tools,
-    read: tool,
-};
-
-/// The server without the task tools (7b.33, the Settings switch).
-const PROJECT_NO_TASKS: Server<ProjectTool> = Server {
-    name: SERVER,
-    instructions: INSTRUCTIONS_NO_TASKS,
-    tools: || {
-        tools_served(Served {
-            tasks: false,
-            agents: true,
-        })
-    },
-    read: |name, args| {
-        tool_served(
-            Served {
-                tasks: false,
-                agents: true,
+/// One variant of the project server: its words, and the optional tools it serves. Its tools and
+/// reads are functions, as [`Server`] holds, so each variant is a constant of its own.
+macro_rules! project_server {
+    ($name:ident, $words:expr, $tasks:expr, $agents:expr, $claude_files:expr) => {
+        const $name: Server<ProjectTool> = Server {
+            name: SERVER,
+            instructions: $words,
+            tools: || {
+                tools_served(Served {
+                    tasks: $tasks,
+                    agents: $agents,
+                    claude_files: $claude_files,
+                })
             },
-            name,
-            args,
-        )
-    },
-};
-
-/// The server without the agent tools (7b.35): nothing to run an agent on.
-const PROJECT_NO_AGENTS: Server<ProjectTool> = Server {
-    name: SERVER,
-    instructions: INSTRUCTIONS_NO_AGENTS,
-    tools: || {
-        tools_served(Served {
-            tasks: true,
-            agents: false,
-        })
-    },
-    read: |name, args| {
-        tool_served(
-            Served {
-                tasks: true,
-                agents: false,
+            read: |name, args| {
+                tool_served(
+                    Served {
+                        tasks: $tasks,
+                        agents: $agents,
+                        claude_files: $claude_files,
+                    },
+                    name,
+                    args,
+                )
             },
-            name,
-            args,
-        )
-    },
-};
+        };
+    };
+}
 
-/// The server with neither.
-const PROJECT_NEITHER: Server<ProjectTool> = Server {
-    name: SERVER,
-    instructions: INSTRUCTIONS_NEITHER,
-    tools: || {
-        tools_served(Served {
-            tasks: false,
-            agents: false,
-        })
-    },
-    read: |name, args| {
-        tool_served(
-            Served {
-                tasks: false,
-                agents: false,
-            },
-            name,
-            args,
-        )
-    },
-};
+// Every tool (a Claude session with the task lists on and something to run an agent on), and
+// without the task tools (7b.33, the Settings switch), the agent tools (7b.35: nothing to run an
+// agent on), or both; each again without the tools on Claude's own files (an Antigravity
+// session, 7b.39).
+project_server!(PROJECT, INSTRUCTIONS, true, true, true);
+project_server!(PROJECT_NO_TASKS, INSTRUCTIONS_NO_TASKS, false, true, true);
+project_server!(PROJECT_NO_AGENTS, INSTRUCTIONS_NO_AGENTS, true, false, true);
+project_server!(PROJECT_NEITHER, INSTRUCTIONS_NEITHER, false, false, true);
+project_server!(NOTES, NOTES_INSTRUCTIONS, true, true, false);
+project_server!(
+    NOTES_NO_TASKS,
+    NOTES_INSTRUCTIONS_NO_TASKS,
+    false,
+    true,
+    false
+);
+project_server!(
+    NOTES_NO_AGENTS,
+    NOTES_INSTRUCTIONS_NO_AGENTS,
+    true,
+    false,
+    false
+);
+project_server!(
+    NOTES_NEITHER,
+    NOTES_INSTRUCTIONS_NEITHER,
+    false,
+    false,
+    false
+);
 
 /// What a chat's session is told (7b.40).
 const CHAT_INSTRUCTIONS: &str = "These tools work on the user's global instructions in Hive's \
@@ -340,11 +356,15 @@ pub fn handle_chat(message: &Value) -> Handled {
 }
 
 fn server(served: Served) -> &'static Server<ProjectTool> {
-    match (served.tasks, served.agents) {
-        (true, true) => &PROJECT,
-        (false, true) => &PROJECT_NO_TASKS,
-        (true, false) => &PROJECT_NO_AGENTS,
-        (false, false) => &PROJECT_NEITHER,
+    match (served.tasks, served.agents, served.claude_files) {
+        (true, true, true) => &PROJECT,
+        (false, true, true) => &PROJECT_NO_TASKS,
+        (true, false, true) => &PROJECT_NO_AGENTS,
+        (false, false, true) => &PROJECT_NEITHER,
+        (true, true, false) => &NOTES,
+        (false, true, false) => &NOTES_NO_TASKS,
+        (true, false, false) => &NOTES_NO_AGENTS,
+        (false, false, false) => &NOTES_NEITHER,
     }
 }
 
@@ -366,6 +386,7 @@ fn tools_served(served: Served) -> Value {
             let name = t["name"].as_str().unwrap_or_default();
             (served.tasks || !crate::tasks::TOOLS.contains(&name))
                 && (served.agents || !crate::agent_runs::TOOLS.contains(&name))
+                && (served.claude_files || !CLAUDE_FILE_TOOLS.contains(&name))
         });
     }
     all
@@ -383,6 +404,12 @@ fn tool_served(served: Served, name: &str, args: &Value) -> Result<ProjectTool, 
             "{name} is not served: Hive keeps no model server for agents and Codex is not set \
              up here. Once the user adds a server in Hive's Settings, a new session has the \
              agent tools."
+        ));
+    }
+    if !served.claude_files && CLAUDE_FILE_TOOLS.contains(&name) {
+        return Err(format!(
+            "{name} is not served: it works on Claude Code's CLAUDE.md files, skills and agents, \
+             which an Antigravity session does not use."
         ));
     }
     tool(name, args)
@@ -992,6 +1019,65 @@ mod tests {
     fn call(name: &str, arguments: Value) -> Handled {
         handle(&json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
                        "params": {"name": name, "arguments": arguments}}))
+    }
+
+    /// 7b.39 (decided by the user 2026-12-03): an Antigravity session is served none of the tools
+    /// on Claude's own files, and is told of none; every other tool stays, and a Claude session's
+    /// list is unchanged.
+    #[test]
+    fn without_claudes_files_no_claude_md_skills_or_agents_tool_is_served() {
+        let list = |served: Served| -> Vec<String> {
+            let Handled::Reply(reply) = handle_with(
+                &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+                served,
+            ) else {
+                panic!("a reply")
+            };
+            reply["result"]["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|t| t["name"].as_str().unwrap().to_owned())
+                .collect()
+        };
+        let agy = Served {
+            claude_files: false,
+            ..Served::ALL
+        };
+        let without = list(agy);
+        for name in CLAUDE_FILE_TOOLS {
+            assert!(!without.iter().any(|t| t == name), "{name} served");
+        }
+        for name in ["read_notes", "propose_command", "start_agent", "read_tasks"] {
+            assert!(without.iter().any(|t| t == name), "{name} missing");
+        }
+        let all = list(Served::ALL);
+        for name in CLAUDE_FILE_TOOLS {
+            assert!(all.iter().any(|t| t == name), "{name} missing for Claude");
+        }
+        // A call is refused with why, and the server's own words name no CLAUDE.md.
+        let Handled::Reply(reply) = handle_with(
+            &json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                    "params": {"name": "read_instructions", "arguments": {}}}),
+            agy,
+        ) else {
+            panic!("a reply")
+        };
+        assert_eq!(reply["result"]["isError"], true, "{reply}");
+        assert!(
+            reply["result"]["content"][0]["text"]
+                .as_str()
+                .is_some_and(|t| t.contains("is not served")),
+            "{reply}"
+        );
+        let Handled::Reply(init) = handle_with(
+            &json!({"jsonrpc": "2.0", "id": 3, "method": "initialize", "params": {}}),
+            agy,
+        ) else {
+            panic!("a reply")
+        };
+        let words = init["result"]["instructions"].as_str().unwrap();
+        assert!(!words.contains("CLAUDE.md"), "{words}");
     }
 
     /// Every empty string an `enum` in `schema` holds, by its path.
@@ -1984,6 +2070,7 @@ mod tests {
             let none = Served {
                 tasks,
                 agents: false,
+                claude_files: true,
             };
             let names: Vec<String> = reply(handle_with(&list, none))["result"]["tools"]
                 .as_array()

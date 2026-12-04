@@ -1120,6 +1120,8 @@ impl Owner {
         entry.live.chat = entry.target.chat;
         // No agent tools: their run on an Antigravity parent comes with 7b.39 (review finding 3).
         entry.live.agent_tools = false;
+        // No tools on Claude's own files, which mean nothing to agy (decided 2026-12-03).
+        entry.live.claude_files = false;
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -4388,6 +4390,8 @@ mod agent_tests {
     async fn r3_an_antigravity_session_is_served_no_agent_tools() {
         let (mut owner, _updates, _tmp, _events) = agy_owner();
         assert!(!owner.entries["draft"].live.agent_tools);
+        // Nor the tools on Claude's own files (7b.39, decided by the user 2026-12-03).
+        assert!(!owner.entries["draft"].live.served().claude_files);
         owner.stop("draft", Instant::now());
     }
     /// Review finding 8 (7b.38): a session's stop lets go of its bridge token, and a bridge's line

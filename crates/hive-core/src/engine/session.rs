@@ -181,6 +181,9 @@ pub(super) struct LiveSession {
     /// Whether the agent tools are served (7b.35): set by the owner before each start, as there
     /// is something to run an agent on; served until it says otherwise.
     pub agent_tools: bool,
+    /// Whether the tools on Claude's own files (CLAUDE.md, skills, agents) are served: every
+    /// session but an Antigravity one (7b.39), whose owner turns it off before each start.
+    pub claude_files: bool,
     /// A chat's session (7b.40): the project's tools are the chat's set
     /// (`project_tools::handle_chat`). Set by the owner before each start, from the target.
     pub chat: bool,
@@ -242,6 +245,7 @@ impl LiveSession {
             notes_at: None,
             tasks: None,
             agent_tools: true,
+            claude_files: true,
             chat: false,
             claude_md_at: None,
             highlight_read: None,
@@ -1192,6 +1196,7 @@ impl LiveSession {
         project_tools::Served {
             tasks: self.tasks.is_some(),
             agents: self.agent_tools,
+            claude_files: self.claude_files,
         }
     }
 
