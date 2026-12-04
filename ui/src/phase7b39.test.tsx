@@ -73,6 +73,23 @@ describe("7b.39: Load again on an Antigravity session (decided 2026-12-03)", () 
     expect(screen.queryByRole("menuitem", { name: "Load again from Antigravity" })).toBeNull();
   });
 
+  // 7b.39 review finding 4: Fork on an Antigravity session (t516) had no way in from the UI.
+  test("an Antigravity tab's menu forks it on Antigravity; a Claude tab's offers no Fork", async () => {
+    const overview = (await fake.overview()) as Overview;
+    const tile = overview.tiles[0]!;
+    tile.sessions = [summary("g1", "antigravity"), ...tile.sessions];
+    act(() => useHive.setState({ overview }));
+    render(<Tabs project={tile.key} sessions={[summary("g1", "antigravity"), summary("c1")]} current="g1" root={tile.path} />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Fork" }));
+    const forks = Object.values(useHive.getState().drafts).filter((d) => d.start.kind === "fork");
+    expect(forks).toEqual([expect.objectContaining({ project: tile.key, start: { kind: "fork", from: "g1" }, engine: "antigravity" })]);
+    cleanup();
+    render(<Tabs project="E:/p" sessions={[summary("c1")]} current="c1" root="E:/p" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /c1/ }));
+    expect(screen.queryByRole("menuitem", { name: "Fork" })).toBeNull();
+  });
+
   test("it lets go of the session's rows, then starts its agy, which loads into a fresh log", async () => {
     const overview = (await fake.overview()) as Overview;
     const tile = overview.tiles[0]!;

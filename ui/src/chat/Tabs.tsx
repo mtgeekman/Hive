@@ -106,6 +106,7 @@ export function Tabs({
   const setSessionHidden = useHive((s) => s.setSessionHidden);
   const openCleanup = useHive((s) => s.openCleanup);
   const loadAgainAgy = useHive((s) => s.loadAgainAgy);
+  const fork = useHive((s) => s.fork);
   const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
@@ -426,6 +427,20 @@ export function Tabs({
               }}
             >
               Load again from Antigravity
+            </button>
+          )}
+          {/* Fork (7b.39, t516; review finding 4): a new session from this one through agy's
+              session/fork, agy 1.5.23 or later. A Claude session forks from the banner. */}
+          {sessions.find((s) => s.id === menu.session)?.engine === "antigravity" && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                fork(menu.session);
+              }}
+            >
+              Fork
             </button>
           )}
           {/* A Codex session's rollout is Codex's file, which Hive never moves (7b.28 review), and
