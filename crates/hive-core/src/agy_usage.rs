@@ -19,6 +19,31 @@ pub const ARGS: &[&str] = &["usage", "--json"];
 /// The least time between two reads.
 pub const EVERY: Duration = Duration::from_secs(5 * 60);
 
+/// How long `agy usage --json` may run before it is killed (7b.39 review finding 5): a read that
+/// hangs (a sign-in, a stalled network) would otherwise hold a thread, and the next due read
+/// would start another.
+pub const WITHIN: Duration = Duration::from_secs(20);
+
+/// Runs `agy usage --json` with `program`, `path` its `PATH`: [`run_bounded`] within [`WITHIN`].
+pub async fn run(
+    program: &std::ffi::OsStr,
+    path: Option<std::ffi::OsString>,
+) -> std::io::Result<std::process::Output> {
+    run_bounded(program, path, ARGS, WITHIN).await
+}
+
+/// Runs `program` with `args` to its end through the driver's short-command runner: in a process
+/// tree of its own, killed tree and all past `within`, with no window.
+async fn run_bounded(
+    program: &std::ffi::OsStr,
+    path: Option<std::ffi::OsString>,
+    args: &[&str],
+    within: Duration,
+) -> std::io::Result<std::process::Output> {
+    let env: Vec<_> = path.map(|p| ("PATH".into(), p)).into_iter().collect();
+    hive_protocol::driver::run_cli(program, args, &env, within).await
+}
+
 /// Antigravity's limits as one read found them.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -108,6 +133,31 @@ fn reset_secs(time: &str) -> Option<u64> {
 
 #[cfg(test)]
 mod tests {
+    /// 7b.39 review finding 5: a usage read that hangs is killed at its deadline, not left to
+    /// hold a thread while the next read starts another.
+    #[tokio::test]
+    async fn a_read_that_hangs_is_killed_at_its_deadline() {
+        let (program, args): (&str, &[&str]) = if std::env::consts::FAMILY == "windows" {
+            (
+                "powershell.exe",
+                &["-NoProfile", "-Command", "Start-Sleep -Seconds 30"],
+            )
+        } else {
+            ("sh", &["-c", "sleep 30"])
+        };
+        let began = std::time::Instant::now();
+        let ran = super::run_bounded(
+            std::ffi::OsStr::new(program),
+            None,
+            args,
+            std::time::Duration::from_secs(1),
+        )
+        .await;
+        let err = ran.expect_err("it timed out");
+        assert_eq!(err.kind(), std::io::ErrorKind::TimedOut, "{err}");
+        assert!(began.elapsed() < std::time::Duration::from_secs(10));
+    }
+
     use super::*;
 
     fn fixture(version: &str) -> String {

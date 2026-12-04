@@ -77,20 +77,9 @@ fn usage_due() -> bool {
 /// that fails is said in the log and changes nothing shown.
 async fn read_agy_usage(app: AppHandle, hive: Arc<Hive>) {
     let (program, path) = hive.engine().agy_command();
-    let ran = tauri::async_runtime::spawn_blocking(move || {
-        let mut cmd = std::process::Command::new(&program);
-        cmd.args(hive_core::agy_usage::ARGS)
-            .stdin(std::process::Stdio::null());
-        if let Some(path) = path {
-            cmd.env("PATH", path);
-        }
-        hive_platform::no_window(&mut cmd);
-        cmd.output()
-    })
-    .await;
-    let output = match ran {
-        Ok(Ok(output)) => output,
-        Ok(Err(e)) => return eprintln!("hive: agy usage did not run: {e}"),
+    // Killed past its deadline, in a process tree of its own (7b.39 review finding 5).
+    let output = match hive_core::agy_usage::run(&program, path).await {
+        Ok(output) => output,
         Err(e) => return eprintln!("hive: agy usage did not run: {e}"),
     };
     let usage = match hive_core::agy_usage::read(&String::from_utf8_lossy(&output.stdout), now_ms())
