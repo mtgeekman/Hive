@@ -693,7 +693,8 @@ function SectionBody({ section }: { section: SettingsSection }) {
   return <About />;
 }
 
-/** Parts of Hive the user turns on or off (7b.33): the task lists, off by default. */
+/** Parts of Hive the user turns on or off: the task lists (7b.33) and the notes, commands, git
+ * pane and preview (7b.45), each on by default. */
 function Features() {
   const settings = useHive((s) => s.settings);
   const setTaskLists = useHive((s) => s.setTaskLists);
