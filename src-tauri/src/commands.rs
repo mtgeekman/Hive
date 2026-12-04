@@ -1184,8 +1184,19 @@ pub fn live_states(hive: Hold<'_>) -> Vec<LiveState> {
 /// UI never sends: the project's tools read and propose that project's notes (Phase 7b.7).
 async fn with_project(hive: &Hold<'_>, mut target: Target) -> Result<Target, String> {
     let cwd = target.cwd.clone();
+    // An Antigravity fork copies its source's rows, which may be Hive's copy on disk alone
+    // (7b.39 review finding 6).
+    let source = match (&target.engine, &target.start) {
+        (Some(hive_core::index::Engine::Antigravity), hive_core::engine::Start::Fork { from }) => {
+            Some(from.clone())
+        }
+        _ => None,
+    };
     let (key, chat) = hive
         .with_state(move |state| {
+            if let Some(from) = &source {
+                state.agy_log(from);
+            }
             Ok::<_, String>((state.project_key_at(&cwd), state.chat_at(&cwd)?))
         })
         .await??;

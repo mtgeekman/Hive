@@ -1653,6 +1653,21 @@ impl State {
         Ok(())
     }
 
+    /// Antigravity session `id`'s log: the one in memory, else Hive's copy of its rows read into
+    /// a new one (an empty one when there is none), which the engine and the window then share.
+    /// A fork's source is read so before the fork starts, since the engine copies only a log in
+    /// memory (7b.39 review finding 6).
+    pub fn agy_log(&self, id: &str) -> crate::agy::Log {
+        self.agy_logs.get(id).unwrap_or_else(|| {
+            let log = match self.agy_sessions.read_log(id) {
+                Some(bytes) => crate::agy::Log::from_bytes(bytes),
+                None => crate::agy::Log::new(),
+            };
+            self.agy_logs.insert(id, log.clone());
+            log
+        })
+    }
+
     /// Keeps Hive's copy of Antigravity session `id`'s rows as they stand (the user's choice of
     /// 2026-12-02): a past session opens to them, with no process started.
     pub fn save_agy_log(&self, id: &str) -> Result<(), String> {
@@ -2236,16 +2251,7 @@ impl State {
         // says so beside Load conversation, which replays it into this log. No placeholder row,
         // which stayed above the loaded conversation and reached Hive's copy (review finding 5).
         // No process starts here.
-        let log = (session.engine == crate::index::Engine::Antigravity).then(|| {
-            self.agy_logs.get(id).unwrap_or_else(|| {
-                let log = match self.agy_sessions.read_log(id) {
-                    Some(bytes) => crate::agy::Log::from_bytes(bytes),
-                    None => crate::agy::Log::new(),
-                };
-                self.agy_logs.insert(id, log.clone());
-                log
-            })
-        });
+        let log = (session.engine == crate::index::Engine::Antigravity).then(|| self.agy_log(id));
         Ok(Opening {
             id: id.to_owned(),
             file: session.file.clone(),
