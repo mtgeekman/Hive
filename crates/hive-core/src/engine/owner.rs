@@ -856,6 +856,11 @@ impl Owner {
         }
         entry.target = target;
         entry.live.starting();
+        // A draft started again (after a failed start) has no reply yet: the last failure's
+        // reason goes, so the next one is said (7b.39 third round).
+        if entry.target.start == Start::New {
+            entry.live.last_reply = None;
+        }
         // A Codex session's process takes its thread anew each start (7b.28): a new one's for a
         // draft (whose first message starts it, 7b.29), or the session's own. Codex has no
         // listing of where a thread is live, so none is checked.
@@ -4821,6 +4826,15 @@ mod agent_tests {
         // Re-review: the stop after it keeps the reason the agent's status reads.
         let kept = r.owner.entries[&agent].live.last_reply.clone();
         assert_eq!(kept, Some(("model not found".into(), true)));
+        // Third round: a draft started again and failing again says the new reason.
+        let target = r.owner.entries[&agent].target.clone();
+        r.owner.ensure(target, Instant::now()).unwrap();
+        r.owner.apply_agy(
+            &agent,
+            vec![super::super::agy::AgyEffect::Failed("quota spent".into())],
+        );
+        let kept = r.owner.entries[&agent].live.last_reply.clone();
+        assert_eq!(kept, Some(("quota spent".into(), true)));
     }
 
     /// 7b.39 (t386): compact_agent refuses an Antigravity agent, as a Codex one, since it compacts
