@@ -1668,11 +1668,35 @@ impl State {
         })
     }
 
-    /// Hive's copy of listed Antigravity session `id`'s rows, when there is one: the shell moves it
-    /// to the Recycle Bin before [`State::remove_agy`], so a move that fails leaves the session
-    /// listed, to remove again (the review of 32e00f5). Changes nothing.
-    pub fn agy_copy(&self, id: &str) -> Result<Option<PathBuf>, String> {
-        self.agy_sessions.copy(id)
+    /// The Antigravity agents `parents` started through the agent tools that Hive still lists: they
+    /// are no tabs of their own, so they go with their parent (the user's choice of 2026-12-04,
+    /// option A). Agents start no agents, so one level.
+    pub fn agy_agents_of(&self, parents: &[String]) -> Vec<String> {
+        self.settings
+            .settings()
+            .agent_parents
+            .iter()
+            .filter(|(agent, parent)| parents.contains(parent) && self.agy_sessions.lists(agent))
+            .map(|(agent, _)| agent.clone())
+            .collect()
+    }
+
+    /// Hive's copies of the rows of listed Antigravity sessions `ids`, those that have one: the
+    /// shell moves them to the Recycle Bin before [`State::remove_agy`], so a move that fails
+    /// leaves every session listed, to remove again (the review of 32e00f5). Changes nothing;
+    /// refused for a session not listed.
+    pub fn agy_copies(&self, ids: &[String]) -> Result<Vec<PathBuf>, String> {
+        ids.iter()
+            .filter_map(|id| self.agy_sessions.copy(id).transpose())
+            .collect()
+    }
+
+    /// Those of `ids` no project lists now: the sessions a move to the Recycle Bin took.
+    pub fn unlisted(&self, ids: &[String]) -> Vec<String> {
+        ids.iter()
+            .filter(|id| overview::session_of(&self.index, id).is_none())
+            .cloned()
+            .collect()
     }
 
     /// Remove from Hive on Antigravity session `id` (the user's choice of 2026-12-04, option A):

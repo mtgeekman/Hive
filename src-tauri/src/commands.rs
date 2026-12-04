@@ -1256,38 +1256,68 @@ pub async fn agy_load_again(hive: Hold<'_>, session: String) -> Result<(), Strin
 /// conversation is agy's and stays). Refused while its process runs.
 #[tauri::command]
 pub async fn agy_remove(hive: Hold<'_>, session: String) -> Result<SessionsMoved, String> {
-    let running = hive.engine().state(&session).is_some_and(|s| {
-        matches!(
-            s.process,
-            hive_core::engine::Process::Live { .. } | hive_core::engine::Process::Starting
-        )
-    });
-    if running {
+    if agy_running(&hive, &session) {
         return Err("This Antigravity session is running: stop it first to remove it.".into());
     }
-    // The copy goes first: a move that fails leaves the session listed, to remove again.
-    let copy = {
+    // Its Antigravity agents go with it (2026-12-04, option A).
+    let agents = {
         let session = session.clone();
-        hive.with_state(move |state| state.agy_copy(&session))
-            .await??
+        hive.with_state(move |state| state.agy_agents_of(&[session]))
+            .await?
     };
-    if let Some(copy) = copy {
-        tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&[copy]))
-            .await
-            .map_err(|e| e.to_string())?
-            .map_err(|e| {
-                format!(
-                    "Hive's copy of the session's rows was not moved, so it is still listed: {e}"
-                )
-            })?;
+    if agents.iter().any(|a| agy_running(&hive, a)) {
+        return Err(
+            "An agent this Antigravity session started is running: stop it first to \
+                    remove the session."
+                .into(),
+        );
     }
-    let (_, overview) = hive
-        .with_state(move |state| state.remove_agy(&session))
-        .await??;
+    let mut ids = vec![session];
+    ids.extend(agents);
+    let overview = remove_agys(&hive, ids).await?;
     Ok(SessionsMoved {
         overview,
         problem: None,
     })
+}
+
+/// Whether Antigravity session `id`'s process runs or is starting.
+fn agy_running(hive: &Hold<'_>, id: &str) -> bool {
+    hive.engine().state(id).is_some_and(|s| {
+        matches!(
+            s.process,
+            hive_core::engine::Process::Live { .. } | hive_core::engine::Process::Starting
+        )
+    })
+}
+
+/// Removes Antigravity sessions `ids` from Hive: their copies of the rows to the Recycle Bin
+/// first, so a move that fails leaves every one listed, to remove again; then each off the list.
+/// The overview after.
+async fn remove_agys(hive: &Hold<'_>, ids: Vec<String>) -> Result<Overview, String> {
+    let copies = {
+        let ids = ids.clone();
+        hive.with_state(move |state| state.agy_copies(&ids))
+            .await??
+    };
+    if !copies.is_empty() {
+        tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&copies))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| {
+                format!(
+                    "Hive's copy of the rows was not moved, so the sessions are still listed: {e}"
+                )
+            })?;
+    }
+    hive.with_state(move |state| {
+        let mut overview = None;
+        for id in &ids {
+            overview = Some(state.remove_agy(id)?.1);
+        }
+        overview.ok_or_else(|| "no session was named".to_owned())
+    })
+    .await?
 }
 
 /// An image agy made for Antigravity session `session`, by its file's name, as a `data:` address
@@ -1666,13 +1696,27 @@ pub async fn delete_sessions(
         .await
         .map_err(|e| e.to_string())?;
     // Read again whether or not it all went: some may have, and a later rescan would see no change.
-    let overview = hive
-        .with_state(move |state| state.sessions_moved(&key, &sessions))
+    let (mut overview, agents) = hive
+        .with_state(move |state| {
+            let overview = state.sessions_moved(&key, &sessions);
+            // The Antigravity agents of the sessions that went, which are no tabs, go with them
+            // (2026-12-04, option A); one still running stays.
+            let gone = state.unlisted(&sessions);
+            (overview, state.agy_agents_of(&gone))
+        })
         .await?;
-    Ok(SessionsMoved {
-        overview,
-        problem: moved.err().map(|e| e.to_string()),
-    })
+    let mut problem = moved.err().map(|e| e.to_string());
+    let agents: Vec<String> = agents
+        .into_iter()
+        .filter(|a| !agy_running(&hive, a))
+        .collect();
+    if !agents.is_empty() {
+        match remove_agys(&hive, agents).await {
+            Ok(after) => overview = after,
+            Err(e) => problem = Some(problem.map_or(e.clone(), |p| format!("{p}; {e}"))),
+        }
+    }
+    Ok(SessionsMoved { overview, problem })
 }
 
 /// Where the session is live by the last listing: the chat opens one live elsewhere read-only,
