@@ -2164,6 +2164,9 @@ impl Owner {
             && (entry.codex.is_some() || entry.agy.is_some())
             && entry.target.agent_of.is_some()
             && entry.target.start == Start::New
+            // The first reason stands: the stop after a failure would replace it with its own
+            // word (7b.39 re-review).
+            && !entry.live.last_reply.as_ref().is_some_and(|(_, failed)| *failed)
         {
             // Whether or not its call still waits (re-review RR1: a cancelled one's agent too).
             entry.live.last_reply = Some((why.to_owned(), true));
@@ -4815,6 +4818,9 @@ mod agent_tests {
         let text = r.answer("s1").expect("the start is answered");
         assert!(text.contains("model not found"), "{text}");
         assert!(!text.contains("Codex"), "{text}");
+        // Re-review: the stop after it keeps the reason the agent's status reads.
+        let kept = r.owner.entries[&agent].live.last_reply.clone();
+        assert_eq!(kept, Some(("model not found".into(), true)));
     }
 
     /// 7b.39 (t386): compact_agent refuses an Antigravity agent, as a Codex one, since it compacts
