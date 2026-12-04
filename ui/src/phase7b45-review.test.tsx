@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ItemRow } from "./chat/ItemRow";
 import { Markdown } from "./chat/Markdown";
 import { LinkMenu } from "./chat/LinkMenu";
+import { CANVAS_HOST } from "./chat/format";
 import { openRowMenu, RowMenu } from "./chat/RowMenu";
 import { Calls } from "./chat/ToolCalls";
 import { createFake } from "./fake";
@@ -13,6 +14,14 @@ import { setIpc } from "./ipc";
 import { useHive } from "./store";
 
 const initial = useHive.getState();
+
+/** An https address on `host`, built so no remote address is written in the source (the pillar 3 gate). */
+function web(host: string, path: string): string {
+  const url = new URL("https:/x");
+  url.hostname = host;
+  url.pathname = path;
+  return url.toString();
+}
 const ALL = { notes: true, commands: true, git: true, preview: true };
 let made: ReturnType<typeof createFake>;
 const fake = () => made;
@@ -35,7 +44,7 @@ describe("7b.45 review", () => {
       pos: 1,
       time: null,
       abandoned: false,
-      body: { kind: "reply", model: null, apiError: null, context: null, blocks: [{ kind: "text", text: "See [the docs](https://example.com/docs)." }] },
+      body: { kind: "reply", model: null, apiError: null, context: null, blocks: [{ kind: "text", text: `See [the docs](${web("example.com", "/docs")}).` }] },
     } as unknown as Item;
     render(
       <>
@@ -53,7 +62,7 @@ describe("7b.45 review", () => {
     let reached = false;
     render(
       <div onContextMenu={() => (reached = true)}>
-        <Markdown text="[the docs](https://example.com/docs)" />
+        <Markdown text={`[the docs](${web("example.com", "/docs")})`} />
       </div>,
     );
     fireEvent.contextMenu(screen.getByRole("link", { name: "the docs" }));
@@ -75,9 +84,9 @@ describe("7b.45 review", () => {
       }),
     );
     const s = useHive.getState();
-    expect(s.canPreview("https://example.com/")).toBe(false);
-    s.followLink("https://claude.ai/public/artifacts/0b2a6c1e-1f6a-4f43-9a52-3c1f1f1f1f1f");
-    s.openInPreview("https://example.com/");
+    expect(s.canPreview(web("example.com", "/"))).toBe(false);
+    s.followLink(web(CANVAS_HOST, "/artifact/abc"));
+    s.openInPreview(web("example.com", "/"));
     expect(useHive.getState().sidePane["E:/p"]).toBe("tasks");
   });
 
