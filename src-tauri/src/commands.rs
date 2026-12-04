@@ -1266,6 +1266,12 @@ pub async fn agy_choices(hive: Hold<'_>) -> Result<hive_core::agy_sessions::AgyC
     hive.with_state(|state| state.agy_choices()).await
 }
 
+/// Antigravity's last usage read (7b.39), kept across restarts; none before the first.
+#[tauri::command]
+pub async fn agy_usage(hive: Hold<'_>) -> Result<Option<hive_core::agy_usage::AgyUsage>, String> {
+    hive.with_state(|state| state.agy_usage()).await
+}
+
 /// Whether the `agy` Hive runs is on this machine (7b.38): the picker offers Antigravity only
 /// then. Nothing is started.
 #[tauri::command]

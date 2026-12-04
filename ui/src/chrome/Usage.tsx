@@ -180,6 +180,33 @@ export function CodexUsageBars() {
   );
 }
 
+/**
+ * Antigravity's limits on the user's Google AI plan (7b.39, the spec's amendment of 2026-12-03):
+ * beside Codex's, only while agy is on this machine, each model group in use with its windows,
+ * "as of" the last read until one comes this run.
+ */
+export function AgyUsageBars() {
+  const usage = useHive((s) => s.agyUsage);
+  const installed = useHive((s) => s.agyInstalled);
+  const fresh = useHive((s) => s.agyUsageFresh);
+  const now = useNow();
+  if (installed !== true || !usage || usage.groups.length === 0) return null;
+  const current = fresh && now - usage.seenMs < STALE_MS;
+  return (
+    <span className={`chip usage agy-usage${current ? "" : " stale"}`} aria-label="Antigravity's limits">
+      <span className="usage-name">Antigravity</span>
+      {usage.groups.flatMap((g) => {
+        // "Gemini Models" reads Gemini, "Claude and GPT models" Claude and GPT.
+        const group = g.name.replace(/ models$/i, "");
+        return g.windows.map((w, i) => {
+          const [name, long] = codexWindowName(w.minutes);
+          return <Window key={`${g.name}${i}`} name={`${group.split(" ")[0]} ${name}`} long={`${group} ${long || "usage"}`.trim()} window={w} seenMs={usage.seenMs} current={current} now={now} goal={null} />;
+        });
+      })}
+    </span>
+  );
+}
+
 export function Usage() {
   const usage = useHive((s) => s.settings?.planUsage ?? null);
   const fresh = useHive((s) => s.usageFresh);

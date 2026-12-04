@@ -10,6 +10,7 @@ import type {
   CallRecord,
   ElicitReply,
   AgyChoices,
+  AgyUsage,
   CodexModels,
   ModelChoice,
   GitCommit,
@@ -125,6 +126,8 @@ export type Fake = Ipc & {
   agyLists: AgyChoices;
   /** The images `agyImage` answers, by `session/name`; any other is refused, as core does. */
   agyImages: Record<string, string>;
+  /** What `agyUsage` answers (7b.39): none before any read. */
+  agyKeptUsage: AgyUsage | null;
   /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
   links: Followed[];
   follow(text: string): void;
@@ -883,6 +886,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       return structuredClone(fake.agyLists);
     },
     agyImages: {},
+    agyKeptUsage: null,
+    async agyUsage() {
+      fake.calls.push("agyUsage");
+      return structuredClone(fake.agyKeptUsage);
+    },
     async agyLoadAgain(session) {
       fake.calls.push(`agyLoadAgain ${session}`);
     },
@@ -929,6 +937,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     onCodexUsage: live.onCodexUsage,
     onCodexModels: live.onCodexModels,
     onAgyChoices: live.onAgyChoices,
+    onAgyUsage: live.onAgyUsage,
     onContext: live.onContext,
     readContext: live.readContext,
     setRemoteControl: live.setRemoteControl,

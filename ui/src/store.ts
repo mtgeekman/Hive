@@ -34,6 +34,7 @@ import {
   type Choice,
   type CliStatus,
   type AgyChoices,
+  type AgyUsage,
   type CodexModels,
   type ModelChoice,
   type ContextBreakdown,
@@ -481,6 +482,13 @@ export type HiveStore = {
    * `null` until read.
    */
   agyChoices: AgyChoices | null;
+  /**
+   * Antigravity's limits (7b.39): the last read, kept across restarts, and replaced by each read
+   * the shell makes after a session's rows settle; null before any.
+   */
+  agyUsage: AgyUsage | null;
+  /** A usage read of Antigravity's came this run; until then it is the last run's. */
+  agyUsageFresh: boolean;
   /**
    * Starts a past Antigravity session's agy, which replays its conversation (7b.38): the composer's
    * Load conversation. Only this and a message sent start one; its composer's focus does not.
@@ -2265,6 +2273,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     codexInstalled: null,
     agyInstalled: null,
     agyChoices: null,
+    agyUsage: null,
+    agyUsageFresh: false,
     contexts: {},
     contextList: null,
     openContextList(session, list) {
@@ -2420,6 +2430,9 @@ export const useHive = create<HiveStore>()((set, get) => {
           agyListed = true;
           set({ agyChoices });
         }),
+        // A read this run replaces the kept one, and a read of that answered after does not take
+        // it back (7b.39).
+        ipc().onAgyUsage((agyUsage) => set({ agyUsage, agyUsageFresh: true })),
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // A session's task tool changed a project's list (7b.33): at once, with no card.
         ipc().onTasks(({ project, list }) => set({ tasks: { ...get().tasks, [project]: list }, taskCounts: withCount(get().taskCounts, project, list) })),
@@ -2542,6 +2555,10 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc()
           .agyChoices()
           .then((agyChoices) => agyListed || set({ agyChoices }))
+          .catch((e: unknown) => set({ error: errorText(e) }));
+        ipc()
+          .agyUsage()
+          .then((agyUsage) => get().agyUsageFresh || set({ agyUsage }))
           .catch((e: unknown) => set({ error: errorText(e) }));
         ipc()
           .settings()

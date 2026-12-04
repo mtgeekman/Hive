@@ -109,6 +109,7 @@ fn main() -> std::process::ExitCode {
                 commands::agy_choices,
                 commands::agy_image,
                 commands::agy_load_again,
+                commands::agy_usage,
                 commands::agy_installed,
                 commands::answer,
                 commands::answer_site,

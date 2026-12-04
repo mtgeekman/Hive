@@ -2,11 +2,12 @@
 // folder, as Add project does, and the session opens there with the reply in its box, unsent
 // (the user's request of 2026-12-03).
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { Tabs } from "./chat/Tabs";
 import { agentName } from "./chat/ActiveAgents";
+import { AgyUsageBars } from "./chrome/Usage";
 import { CHAT_DEFAULT, createFake, type Fake } from "./fake";
 import type { Overview } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -166,5 +167,49 @@ describe("7b.39: an Antigravity agent's tab", () => {
     expect(agentName("agy:")).toBe("Antigravity");
     expect(agentName("codex:gpt-5.6-luna")).toBe("gpt-5.6-luna");
     expect(agentName("qwen3-coder")).toBe("qwen3-coder");
+  });
+});
+
+describe("7b.39: Antigravity's limits in the top bar (the spec's amendment of 2026-12-03)", () => {
+  const usage = {
+    groups: [
+      {
+        name: "Gemini Models",
+        windows: [
+          { used: 0.2, minutes: 10080, resetsAt: Math.floor(Date.now() / 1000) + 86_400 },
+          { used: 0.5, minutes: 300, resetsAt: Math.floor(Date.now() / 1000) + 3_600 },
+        ],
+      },
+    ],
+    seenMs: Date.now(),
+  };
+
+  test("each group in use shows its windows while agy is here", () => {
+    act(() => useHive.setState({ agyInstalled: true, agyUsage: usage, agyUsageFresh: true }));
+    render(<AgyUsageBars />);
+    expect(screen.getByRole("meter", { name: "Gemini 7-day limit" }).getAttribute("aria-valuenow")).toBe("20");
+    expect(screen.getByRole("meter", { name: "Gemini 5-hour limit" }).getAttribute("aria-valuenow")).toBe("50");
+  });
+
+  test("nothing shows while agy is not here, or before any read", () => {
+    act(() => useHive.setState({ agyInstalled: false, agyUsage: usage }));
+    render(<AgyUsageBars />);
+    expect(screen.queryByRole("meter")).toBeNull();
+    cleanup();
+    act(() => useHive.setState({ agyInstalled: true, agyUsage: null }));
+    render(<AgyUsageBars />);
+    expect(screen.queryByRole("meter")).toBeNull();
+  });
+
+  test("read at start, and a new read from the shell replaces it", async () => {
+    fake.agyKeptUsage = usage;
+    act(() => {
+      useHive.getState().start();
+    });
+    await waitFor(() => expect(useHive.getState().agyUsage).toEqual(usage));
+    const newer = { ...usage, seenMs: usage.seenMs + 1 };
+    act(() => fake.live.emitAgyUsage(newer));
+    expect(useHive.getState().agyUsage).toEqual(newer);
+    expect(useHive.getState().agyUsageFresh).toBe(true);
   });
 });

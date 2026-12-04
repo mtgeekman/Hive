@@ -201,6 +201,8 @@ pub fn typescript() -> String {
         crate::engine::CodexModels::decl(&cfg),
         crate::agy_sessions::AgyChoice::decl(&cfg),
         crate::agy_sessions::AgyChoices::decl(&cfg),
+        crate::agy_usage::AgyUsage::decl(&cfg),
+        crate::agy_usage::AgyUsageGroup::decl(&cfg),
         CommandChoice::decl(&cfg),
         Focus::decl(&cfg),
         Placement::decl(&cfg),

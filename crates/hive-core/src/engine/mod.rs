@@ -1751,6 +1751,12 @@ impl Engine {
         installed(&self.agy.0, self.agy.1.as_deref())
     }
 
+    /// The `agy` Hive runs and the `PATH` its process gets, for a one-off run of it (7b.39:
+    /// `agy usage --json`).
+    pub fn agy_command(&self) -> (std::ffi::OsString, Option<std::ffi::OsString>) {
+        (self.agy.0.clone(), self.agy.1.clone())
+    }
+
     /// Messages of `session`'s that its transcript shows taken into a turn already running (a
     /// `queued_command` line, 7b.30): they owe no turn of their own, which a wait on one and the
     /// session's own count of results owed must know, or they wait for a turn that never comes.

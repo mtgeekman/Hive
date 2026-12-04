@@ -45,6 +45,68 @@ pub const SAVED_EVENT: &str = "instructions-saved";
 /// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
 
+/// When Antigravity's usage was last read, in milliseconds since the Unix epoch.
+static AGY_USAGE_READ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Antigravity's usage as one read found it (7b.39), for the top bar.
+pub const AGY_USAGE_EVENT: &str = "agy-usage";
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Whether a usage read is due ([`hive_core::agy_usage::EVERY`] since the last), taking it.
+fn usage_due() -> bool {
+    let now = now_ms();
+    let last = AGY_USAGE_READ.load(std::sync::atomic::Ordering::SeqCst);
+    let every = hive_core::agy_usage::EVERY.as_millis() as u64;
+    now.saturating_sub(last) >= every
+        && AGY_USAGE_READ
+            .compare_exchange(
+                last,
+                now,
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+            )
+            .is_ok()
+}
+
+/// Runs `agy usage --json` (no window, no input), keeps what it reads and tells the UI; a read
+/// that fails is said in the log and changes nothing shown.
+async fn read_agy_usage(app: AppHandle, hive: Arc<Hive>) {
+    let (program, path) = hive.engine().agy_command();
+    let ran = tauri::async_runtime::spawn_blocking(move || {
+        let mut cmd = std::process::Command::new(&program);
+        cmd.args(hive_core::agy_usage::ARGS)
+            .stdin(std::process::Stdio::null());
+        if let Some(path) = path {
+            cmd.env("PATH", path);
+        }
+        hive_platform::no_window(&mut cmd);
+        cmd.output()
+    })
+    .await;
+    let output = match ran {
+        Ok(Ok(output)) => output,
+        Ok(Err(e)) => return eprintln!("hive: agy usage did not run: {e}"),
+        Err(e) => return eprintln!("hive: agy usage did not run: {e}"),
+    };
+    let usage = match hive_core::agy_usage::read(&String::from_utf8_lossy(&output.stdout), now_ms())
+    {
+        Ok(usage) => usage,
+        Err(e) => return eprintln!("hive: {e}"),
+    };
+    let _ = app.emit(AGY_USAGE_EVENT, &usage);
+    let saved = hive
+        .with_state(move |state| state.set_agy_usage(usage))
+        .await;
+    if let Ok(Err(e)) | Err(e) = saved {
+        eprintln!("hive: {e}");
+    }
+}
+
 /// How many of the engine's [`Update::AgyLog`]s have been saved, or failed to save: a quitting Hive
 /// waits until it reaches [`hive_core::engine::Engine::agy_settled`] (7b.39, task t514).
 pub static AGY_SAVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -268,9 +330,9 @@ pub async fn forward(
             Update::AgyLog { session } => {
                 // Saved off the forward, so the session opens to its rows after a restart; counted
                 // once done, saved or not, for a quitting Hive to wait on (task t514).
-                let hive = hive.clone();
+                let saving = hive.clone();
                 tauri::async_runtime::spawn(async move {
-                    let saved = hive
+                    let saved = saving
                         .with_state(move |state| state.save_agy_log(&session))
                         .await;
                     if let Ok(Err(e)) | Err(e) = saved {
@@ -278,6 +340,11 @@ pub async fn forward(
                     }
                     AGY_SAVED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 });
+                // After a session's rows settle, Antigravity's usage, at most every 5 minutes
+                // (7b.39, the spec's amendment of 2026-12-03); never from a view.
+                if usage_due() {
+                    tauri::async_runtime::spawn(read_agy_usage(app.clone(), hive.clone()));
+                }
             }
             Update::AgyChoices(choices) => {
                 let _ = app.emit(AGY_CHOICES_EVENT, &choices);

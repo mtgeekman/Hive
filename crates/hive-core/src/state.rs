@@ -1662,6 +1662,16 @@ impl State {
         self.agy_sessions.save_log(id, &log.from(0))
     }
 
+    /// Antigravity's last usage read (7b.39), kept across restarts.
+    pub fn agy_usage(&self) -> Option<crate::agy_usage::AgyUsage> {
+        self.agy_sessions.usage()
+    }
+
+    /// Keeps Antigravity's newest usage read (7b.39).
+    pub fn set_agy_usage(&mut self, usage: crate::agy_usage::AgyUsage) -> Result<(), String> {
+        self.agy_sessions.set_usage(usage)
+    }
+
     /// Antigravity's model, thinking and mode lists as the newest session read them (7b.38).
     pub fn agy_choices(&self) -> crate::agy_sessions::AgyChoices {
         self.agy_sessions.choices()

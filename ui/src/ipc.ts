@@ -6,6 +6,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AgyChoices,
+  AgyUsage,
   CodexModels,
   ModelChoice,
   GitAct,
@@ -224,6 +225,8 @@ export interface Ipc {
    * own record; rejects with why while its process runs.
    */
   agyLoadAgain(session: string): Promise<void>;
+  /** Antigravity's last usage read (7b.39), kept across restarts; null before the first. */
+  agyUsage(): Promise<AgyUsage | null>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
@@ -482,6 +485,8 @@ export interface Ipc {
   onCodexModels(handler: (models: CodexModels) => void): Promise<Unsubscribe>;
   /** An Antigravity session read agy's lists (7b.38): the pickers' from now on. */
   onAgyChoices(handler: (choices: AgyChoices) => void): Promise<Unsubscribe>;
+  /** A usage read of Antigravity's (7b.39): the top bar's from now on. */
+  onAgyUsage(handler: (usage: AgyUsage) => void): Promise<Unsubscribe>;
   /** A session's process said what fills its context, as `readContext` asked. */
   onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
 }
@@ -564,6 +569,7 @@ export const tauriIpc: Ipc = {
   agyChoices: () => invoke("agy_choices"),
   agyImage: (session, name) => invoke("agy_image", { session, name }),
   agyLoadAgain: (session) => invoke("agy_load_again", { session }),
+  agyUsage: () => invoke("agy_usage"),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),
@@ -695,6 +701,7 @@ export const tauriIpc: Ipc = {
   onCodexUsage: (handler) => subscribe("codex-usage", handler),
   onCodexModels: (handler) => subscribe("codex-models", handler),
   onAgyChoices: (handler) => subscribe("agy-choices", handler),
+  onAgyUsage: (handler) => subscribe("agy-usage", handler),
   onContext: (handler) => subscribe("context-usage", handler),
   onText: (handler) => subscribe("live-text", handler),
   onGrew: (handler) => subscribe("session-grew", handler),

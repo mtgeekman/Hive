@@ -109,6 +109,9 @@ struct AgyFile {
     sessions: BTreeMap<String, AgyRecord>,
     #[serde(default)]
     choices: AgyChoices,
+    /// The last usage read (7b.39), shown "as of" its time until the next.
+    #[serde(default)]
+    usage: Option<crate::agy_usage::AgyUsage>,
 }
 
 pub struct AgySessions {
@@ -158,6 +161,25 @@ impl AgySessions {
     /// Whether session `id` is one Hive lists.
     pub fn lists(&self, id: &str) -> bool {
         self.file.sessions.contains_key(id)
+    }
+
+    /// The last usage read, if any (7b.39).
+    pub fn usage(&self) -> Option<crate::agy_usage::AgyUsage> {
+        self.file.usage.clone()
+    }
+
+    /// Keeps `usage`, the newest read, across restarts.
+    pub fn set_usage(&mut self, usage: crate::agy_usage::AgyUsage) -> Result<(), String> {
+        let mut file = self.file.clone();
+        file.usage = Some(usage);
+        file.version = VERSION;
+        let saved = match &self.read_only {
+            Some(why) => Err(io::Error::new(io::ErrorKind::PermissionDenied, why.clone())),
+            None => write_whole(&self.dir, FILE, &file),
+        };
+        saved.map_err(|e| format!("Antigravity's usage was not saved: {e}"))?;
+        self.file = file;
+        Ok(())
     }
 
     /// Hive's copy of session `id`'s rows, if it keeps one.

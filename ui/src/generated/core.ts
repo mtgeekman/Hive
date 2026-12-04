@@ -1886,6 +1886,26 @@ export type AgyChoice = { value: string, name: string, };
 
 export type AgyChoices = { models: Array<AgyChoice>, thought: Array<AgyChoice>, modes: Array<AgyChoice>, };
 
+export type AgyUsage = { 
+/**
+ * The model groups in use, each with its windows.
+ */
+groups: Array<AgyUsageGroup>, 
+/**
+ * When it was read, in milliseconds since the Unix epoch.
+ */
+seenMs: number, };
+
+export type AgyUsageGroup = { 
+/**
+ * agy's name for it ("Gemini Models").
+ */
+name: string, 
+/**
+ * Its windows, as Codex's are kept (share used, length, reset).
+ */
+windows: Array<CodexWindow>, };
+
 export type CommandChoice = { name: string, description: string | null, hint: string | null, 
 /**
  * The other names it answers to, which the composer's list matches too.

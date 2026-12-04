@@ -11,6 +11,7 @@ import type {
   PermissionCard,
   PlanUsage,
   AgyChoices,
+  AgyUsage,
   CodexModels,
   CodexUsage,
   Question,
@@ -60,6 +61,7 @@ export type FakeLive = {
   onCodexUsage(handler: (usage: CodexUsage) => void): Promise<Unsubscribe>;
   onCodexModels(handler: (models: CodexModels) => void): Promise<Unsubscribe>;
   onAgyChoices(handler: (choices: AgyChoices) => void): Promise<Unsubscribe>;
+  onAgyUsage(handler: (usage: AgyUsage) => void): Promise<Unsubscribe>;
   onContext(handler: (breakdown: ContextBreakdown) => void): Promise<Unsubscribe>;
   readContext(session: string): Promise<void>;
   setRemoteControl(session: string, enabled: boolean, name: string | null): Promise<void>;
@@ -104,6 +106,8 @@ export type FakeLive = {
   emitCodexModels(models: CodexModels): void;
   /** Delivers Antigravity's lists as the shell's event would (7b.38). */
   emitAgyChoices(choices: AgyChoices): void;
+  /** Delivers a usage read of Antigravity's as the shell's event would (7b.39). */
+  emitAgyUsage(usage: AgyUsage): void;
   /** Delivers a context breakdown as the shell's event would. */
   emitContext(breakdown: ContextBreakdown): void;
 };
@@ -181,6 +185,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   const codexUsageHandlers = new Set<(usage: CodexUsage) => void>();
   const codexModelsHandlers = new Set<(models: CodexModels) => void>();
   const agyChoicesHandlers = new Set<(choices: AgyChoices) => void>();
+  const agyUsageHandlers = new Set<(usage: AgyUsage) => void>();
   const contextHandlers = new Set<(breakdown: ContextBreakdown) => void>();
   let revision = 0;
   let serial = 0;
@@ -473,6 +478,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     onCodexUsage: (handler) => listener(codexUsageHandlers, handler),
     onCodexModels: (handler) => listener(codexModelsHandlers, handler),
     onAgyChoices: (handler) => listener(agyChoicesHandlers, handler),
+    onAgyUsage: (handler) => listener(agyUsageHandlers, handler),
     onContext: (handler) => listener(contextHandlers, handler),
 
     // As the engine does: a session with no process is refused, and none is started for it.
@@ -540,6 +546,9 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     },
     emitAgyChoices(choices) {
       for (const handler of agyChoicesHandlers) handler(choices);
+    },
+    emitAgyUsage(usage) {
+      for (const handler of agyUsageHandlers) handler(usage);
     },
     emitCodexUsage(usage) {
       for (const handler of codexUsageHandlers) handler(usage);
