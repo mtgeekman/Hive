@@ -118,6 +118,9 @@ pub(super) struct AgySession {
     skip_replay: bool,
     /// Tool calls as they stand, by id, until each ends.
     calls: HashMap<String, ToolCall>,
+    /// When each call still open was first seen, in milliseconds (7b.45); none for a load's
+    /// replay, whose time Hive does not know.
+    seen: HashMap<String, u64>,
     asked: HashMap<String, Asked>,
     /// agy's config options as it last said them.
     options: Vec<ConfigOption>,
@@ -157,6 +160,7 @@ impl AgySession {
             replayed: None,
             skip_replay,
             calls: HashMap::new(),
+            seen: HashMap::new(),
             asked: HashMap::new(),
             options: Vec::new(),
             servers: Vec::new(),
@@ -659,6 +663,10 @@ impl AgySession {
     }
 
     fn write_call(&mut self, call: ToolCall) -> Vec<AgyEffect> {
+        // A call of the session open now has its times; one a load replays has none.
+        let started_ms = self.seen.remove(&call.id);
+        let ended_ms = self.ready.then(now_ms);
+        let started_ms = started_ms.or(ended_ms);
         self.log.push(&Entry::Tool {
             id: call.id,
             name: call
@@ -676,6 +684,8 @@ impl AgySession {
                         .unwrap_or_else(|| o.to_string())
                 })
             }),
+            started_ms,
+            ended_ms,
         });
         vec![AgyEffect::Grew]
     }
@@ -715,6 +725,7 @@ impl AgySession {
                 // A helper a load replays is the past's (7b.39 review finding 3).
                 if self.ready {
                     helper_started(live, &call);
+                    self.seen.entry(call.id.clone()).or_insert_with(now_ms);
                 }
                 if call.ended() {
                     self.calls.remove(&call.id);

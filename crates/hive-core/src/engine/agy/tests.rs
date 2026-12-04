@@ -790,3 +790,79 @@ fn a_replayed_helper_does_not_run() {
         live.state.jobs
     );
 }
+
+/// 7b.45 (t546): a call's row carries when Hive first saw it and when it ended, so the timeline
+/// places it (a15's helper call and the helper's command).
+#[test]
+fn a15_a_calls_row_says_when_it_ran() {
+    let settings = AgySettings::default();
+    let log = Log::new();
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, log.clone());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    agy.spawned(&mut live, 7);
+    agy.prompt(&mut live, "u1", vec![PromptBlock::Text("go".into())], now);
+    for line in agent_lines("a15-subagent") {
+        agy.on_message(&mut live, parse(&line), now);
+        if let Some(card) = live.state.cards.last().map(|c| c.request_id.clone()) {
+            agy.answer(&mut live, &card, Choice::Allow, now).unwrap();
+        }
+    }
+    let tools: Vec<(Option<u64>, Option<u64>)> = entries(&log)
+        .into_iter()
+        .filter_map(|e| match e {
+            Entry::Tool {
+                started_ms,
+                ended_ms,
+                ..
+            } => Some((started_ms, ended_ms)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(tools.len(), 2, "{tools:?}");
+    for (started, ended) in tools {
+        let (started, ended) = (started.expect("a start"), ended.expect("an end"));
+        assert!(started <= ended);
+    }
+}
+
+/// A call a load replays is the past's: its row says no time, rather than the replay's.
+#[test]
+fn a_replayed_calls_row_says_no_time() {
+    let session = "efde7b82-2ef4-459a-b79b-e294dcd72d14";
+    let log = Log::new();
+    let mut agy = AgySession::new(
+        Begin::Load(session.into()),
+        "E:/p",
+        AgySettings::default(),
+        log.clone(),
+    );
+    let mut live = LiveSession::new("s", Instant::now());
+    let now = Instant::now();
+    agy.spawned(&mut live, 7);
+    let call = serde_json::json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+        "sessionId": session, "update": {"sessionUpdate": "tool_call",
+        "toolCallId": "call_9", "name": "run_command", "status": "completed",
+        "rawInput": {"CommandLine": "ls"}}}});
+    for line in agent_lines("a06-load") {
+        if line.contains("\"id\":2") {
+            agy.on_message(&mut live, parse(&call.to_string()), now);
+        }
+        agy.on_message(&mut live, parse(&line), now);
+        if line.contains("\"id\":2") {
+            break;
+        }
+    }
+    let tool = entries(&log)
+        .into_iter()
+        .find_map(|e| match e {
+            Entry::Tool {
+                started_ms,
+                ended_ms,
+                ..
+            } => Some((started_ms, ended_ms)),
+            _ => None,
+        })
+        .expect("the replayed call's row");
+    assert_eq!(tool, (None, None));
+}

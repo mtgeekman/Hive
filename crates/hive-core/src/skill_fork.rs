@@ -140,11 +140,46 @@ pub fn epoch_ms(stamp: &str) -> Option<i64> {
     Some(((days * 24 + h) * 60 + min) * 60_000 + s * 1000 + ms)
 }
 
+/// `ms` since the epoch as a transcript writes a time, `YYYY-MM-DDTHH:MM:SS.mmmZ` in UTC: the
+/// inverse of [`epoch_ms`] (7b.45, Hive's own Antigravity rows). Howard Hinnant's
+/// civil_from_days.
+pub fn utc_stamp(ms: i64) -> String {
+    let (days, of_day) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
+    let z = days + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    let (h, rest) = (of_day / 3_600_000, of_day % 3_600_000);
+    let (min, rest) = (rest / 60_000, rest % 60_000);
+    let (s, milli) = (rest / 1000, rest % 1000);
+    format!("{year:04}-{month:02}-{day:02}T{h:02}:{min:02}:{s:02}.{milli:03}Z")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     const CALLED: &str = "2026-11-07T01:04:21.340Z";
+
+    /// 7b.45: a time Hive read, in milliseconds, written as a transcript writes one, and read
+    /// back the same; leap-year and year-end days included.
+    #[test]
+    fn a_time_is_written_as_a_transcript_writes_one() {
+        assert_eq!(utc_stamp(epoch_ms(CALLED).unwrap()), CALLED);
+        for stamp in [
+            "1970-01-01T00:00:00.000Z",
+            "2024-02-29T23:59:59.999Z",
+            "2026-12-31T12:00:00.005Z",
+            "2000-03-01T00:00:00.000Z",
+        ] {
+            assert_eq!(utc_stamp(epoch_ms(stamp).unwrap()), stamp);
+        }
+    }
 
     /// A session's subagents folder with one subagent per `(id, meta, first line)`.
     fn session(agents: &[(&str, Value, Value)]) -> (tempfile::TempDir, std::path::PathBuf) {

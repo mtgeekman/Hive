@@ -81,6 +81,8 @@ fn an_antigravity_sessions_log_opens_as_rows_and_grows() {
         failed: false,
         input: serde_json::json!({"CommandLine": "echo hive"}),
         output: Some("hive\r\n".into()),
+        started_ms: None,
+        ended_ms: None,
     });
     let mut open = OpenTranscript::open_agy(log.clone(), "agy:s1");
     let items = open.model().items();

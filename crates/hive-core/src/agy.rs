@@ -39,6 +39,13 @@ pub enum Entry {
         failed: bool,
         input: Value,
         output: Option<String>,
+        /// When Hive first saw the call, and when it ended, in milliseconds since the epoch
+        /// (7b.45): the timeline's place for it. None in a row written before, or one a load
+        /// replayed, whose time Hive does not know.
+        #[serde(default, rename = "startedMs", skip_serializing_if = "Option::is_none")]
+        started_ms: Option<u64>,
+        #[serde(default, rename = "endedMs", skip_serializing_if = "Option::is_none")]
+        ended_ms: Option<u64>,
     },
     /// Something the session should say in its chat: a refused load, an error.
     Notice { id: String, text: String },

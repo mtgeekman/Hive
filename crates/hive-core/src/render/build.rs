@@ -1720,8 +1720,12 @@ impl Transcript {
                         name: call.name.clone(),
                         subject: call.subject.clone(),
                         item: self.key_id(key),
-                        started: time.map(str::to_owned),
-                        ended: result.and(time).map(str::to_owned),
+                        // A call's own times where its row has them (an Antigravity call, 7b.45),
+                        // else its item's.
+                        started: call.time.as_deref().or(time).map(str::to_owned),
+                        ended: result
+                            .and_then(|o| o.time.as_deref().or(time))
+                            .map(str::to_owned),
                         failed: result.is_some_and(|o| o.is_error),
                         error: result.and_then(|o| o.is_error.then(|| first_line(&o.text.text))),
                         job: call.job.clone(),
