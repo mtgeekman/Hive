@@ -1017,6 +1017,13 @@ pub async fn installed_fonts() -> Result<Vec<String>, String> {
         .map_err(|e| format!("the installed fonts could not be read: {e}"))
 }
 
+/// Remembers whether a session past the compact mark shows a banner over its composer (7b.45).
+#[tauri::command]
+pub async fn set_compact_banner(hive: Hold<'_>, on: bool) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_compact_banner(on))
+        .await?
+}
+
 /// Remembers whether a local model's reasoning shows as it streams (7b.31).
 #[tauri::command]
 pub async fn set_show_thinking(hive: Hold<'_>, show: bool) -> Result<Settings, String> {

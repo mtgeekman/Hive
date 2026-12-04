@@ -207,6 +207,8 @@ function SessionDefaults() {
   const efforts = effort !== null && !levels.includes(effort) ? [effort, ...levels] : levels;
   const setCompactAt = useHive((s) => s.setCompactAt);
   const compactAt = useHive((s) => s.settings?.compactAt ?? null);
+  const compactBanner = useHive((s) => s.settings?.compactBanner ?? false);
+  const setCompactBanner = useHive((s) => s.setCompactBanner);
   const setAgentsRecent = useHive((s) => s.setAgentsRecent);
   const agentsRecent = useHive((s) => s.settings?.agentsRecent ?? AGENTS_RECENT_DEFAULT);
   return (
@@ -289,6 +291,10 @@ function SessionDefaults() {
         </select>
       </label>
       <p className="settings-note">A session past it has its Compact stand out and a mark on its tab. Hive only suggests: it never compacts a session itself. People report compacting at 400k to 500k does better than waiting for a full context.</p>
+      <label className="settings-row">
+        <span>Also a banner over the message box</span>
+        <input type="checkbox" checked={compactBanner} disabled={compactAt === null} onChange={(e) => setCompactBanner(e.target.checked)} />
+      </label>
 
       <label className="settings-row">
         <span>Ended agents stay</span>

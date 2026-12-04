@@ -171,6 +171,7 @@ const NO_SETTINGS: Settings = {
   planUsage: null,
   railOpen: false,
   showThinking: false,
+  compactBanner: false,
   chatFont: null,
   chatFontSize: null,
   chatGround: null,
@@ -738,6 +739,11 @@ export type HiveStore = {
   setTasksFinishedShown(shown: boolean): void;
   /** Shows a local model's reasoning as it streams, or the Thinking row (7b.31); kept in settings. */
   setShowThinking(show: boolean): void;
+  /** The compact banner's switch in Settings (7b.45). */
+  setCompactBanner(on: boolean): void;
+  /** The sessions whose compact banner was dismissed, until each is under the mark again. */
+  compactDismissed: Record<string, true>;
+  setCompactDismissed(session: string, dismissed: boolean): void;
   setSettingsOpen(open: boolean): void;
   setPreviewOpen(open: boolean): void;
   /** Reads a project's preview tabs from core. */
@@ -2810,6 +2816,18 @@ export const useHive = create<HiveStore>()((set, get) => {
       ipc()
         .setTimelineZoom(px)
         .catch(() => undefined);
+    },
+    setCompactBanner(on) {
+      pick({ compactBanner: on });
+      // As the rail: it holds for this run even when it cannot be saved.
+      ipc()
+        .setCompactBanner(on)
+        .catch(() => undefined);
+    },
+    compactDismissed: {},
+    setCompactDismissed(session, dismissed) {
+      const others = Object.fromEntries(Object.entries(get().compactDismissed).filter(([id]) => id !== session)) as Record<string, true>;
+      set({ compactDismissed: dismissed ? { ...others, [session]: true } : others });
     },
     setShowThinking(show) {
       pick({ showThinking: show });

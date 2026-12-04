@@ -163,6 +163,7 @@ export interface Ipc {
   /** Whether the Tasks pane shows finished phases (7b.34). */
   setTasksFinishedShown(shown: boolean): Promise<Settings>;
   setShowThinking(show: boolean): Promise<Settings>;
+  setCompactBanner(on: boolean): Promise<Settings>;
   /** The user's notes on every project, by key. */
   notes(): Promise<Record<string, ProjectNotes>>;
   /** A project's task list (7b.33). */
@@ -549,6 +550,7 @@ export const tauriIpc: Ipc = {
   setSubprojectsHidden: (key, hidden) => invoke("set_subprojects_hidden", { key, hidden }),
   setTasksFinishedShown: (shown) => invoke("set_tasks_finished_shown", { shown }),
   setShowThinking: (show) => invoke("set_show_thinking", { show }),
+  setCompactBanner: (on) => invoke("set_compact_banner", { on }),
   notes: () => invoke("notes"),
   tasks: (key) => invoke("tasks", { key }),
   taskCounts: () => invoke("task_counts"),

@@ -38,6 +38,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
   fake.settingsState = {
     ...settings,
     railOpen: false,
+    compactBanner: false,
     showThinking: false,
     chatFont: null,
     chatFontSize: null,

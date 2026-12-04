@@ -6,6 +6,7 @@
 // word lists the commands the process said it takes (initialize's `commands`), matched on their
 // aliases too. Up brings back what was sent, as in a shell (Phase 7b.2).
 
+import { CompactBanner } from "./CompactBanner";
 import {
   type ClipboardEvent,
   type DragEvent,
@@ -725,6 +726,7 @@ export function Composer({ session }: { session: string }) {
           </button>
         </div>
       )}
+      <CompactBanner session={session} />
       <div className="composer-row">
         <div className={`composer${allowed ? "" : " disabled"}`}>
           <ComposerGrip input={input} onDrag={setDragged} />

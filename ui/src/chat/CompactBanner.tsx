@@ -1,0 +1,37 @@
+// The compact banner (7b.45, t554, the user's request of 2026-12-04; a user kept missing the right
+// panel's Compact and the tab's mark): past the compact mark set in Settings, and with its own
+// switch there on, a banner over the session's composer. Compact sends /compact as the Context
+// row's does; Dismiss hides it until the session is under the mark again, as after a compaction.
+
+import { useEffect } from "react";
+import { useHive } from "../store";
+import { compactMark, compactSuggested } from "./compact";
+
+export function CompactBanner({ session }: { session: string }) {
+  const at = useHive((s) => (s.settings?.compactBanner ? (s.settings.compactAt ?? null) : null));
+  const past = useHive((s) => compactSuggested(s.facts[session]?.context, at));
+  const dismissed = useHive((s) => s.compactDismissed[session] === true);
+  const setDismissed = useHive((s) => s.setCompactDismissed);
+  const send = useHive((s) => s.send);
+  // As the Context row's Compact: while the session's process runs and no turn does.
+  const compactable = useHive((s) => {
+    const live = s.live[session];
+    return live?.process.kind === "live" && live.turn.kind === "idle";
+  });
+  // Under the mark again (compacted), a dismissal is over.
+  useEffect(() => {
+    if (!past && dismissed) setDismissed(session, false);
+  }, [past, dismissed, session, setDismissed]);
+  if (!past || dismissed || at === null) return null;
+  return (
+    <div className="composer-notice compact-banner" role="status" aria-label="Compacting suggested">
+      {`This session is past ${compactMark(at)} tokens, the mark in Settings: compacting it is suggested.`}
+      <button type="button" className="button accent" disabled={!compactable} onClick={() => void send(session, "/compact", [])}>
+        Compact
+      </button>
+      <button type="button" className="button" onClick={() => setDismissed(session, true)}>
+        Dismiss
+      </button>
+    </div>
+  );
+}

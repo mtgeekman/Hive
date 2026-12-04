@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 30;
+pub const SETTINGS_VERSION: u32 = 31;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -67,6 +67,11 @@ pub struct Settings {
     /// local server shows its model's reasoning as it streams, in place of the Thinking row.
     #[serde(default)]
     pub show_thinking: bool,
+    /// Since version 31 (7b.45, t554, the user's request of 2026-12-04): past the compact mark, a
+    /// banner over the session's composer too, beside the Context row's Compact and the tab's
+    /// mark. Off until the user turns it on.
+    #[serde(default)]
+    pub compact_banner: bool,
     /// Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
     /// face or one installed on the machine, by family name; `None` is Hive's own default.
     #[serde(default)]
@@ -553,6 +558,23 @@ mod tests {
 
     use super::*;
 
+    /// 7b.45 (t554, the user's request of 2026-12-04): the compact banner is off until the user
+    /// turns it on, and kept; a version 30 file reads with it off.
+    #[test]
+    fn the_compact_banner_is_off_until_turned_on_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = SettingsStore::load(dir.path());
+        assert!(!store.settings().compact_banner);
+        store.change(|s| s.compact_banner = true).unwrap();
+        let (again, _) = SettingsStore::load(dir.path());
+        assert!(again.settings().compact_banner);
+        assert_eq!(again.settings().version, 31);
+        fs::write(dir.path().join(FILE), r#"{"version": 30}"#).unwrap();
+        let (old, notice) = SettingsStore::load(dir.path());
+        assert!(!old.settings().compact_banner);
+        assert_eq!(notice, None);
+    }
+
     /// 7b.45 (the user, 2026-12-04): the task lists are on until the user turns them off: in a
     /// new install, and in a file from before they existed; a saved value stays, either way.
     #[test]
@@ -668,7 +690,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 30);
+        assert_eq!(SETTINGS_VERSION, 31);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

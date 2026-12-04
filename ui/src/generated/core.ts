@@ -469,6 +469,12 @@ railOpen: boolean,
  */
 showThinking: boolean, 
 /**
+ * Since version 31 (7b.45, t554, the user's request of 2026-12-04): past the compact mark, a
+ * banner over the session's composer too, beside the Context row's Compact and the tab's
+ * mark. Off until the user turns it on.
+ */
+compactBanner: boolean, 
+/**
  * Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
  * face or one installed on the machine, by family name; `None` is Hive's own default.
  */

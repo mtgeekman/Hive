@@ -133,6 +133,7 @@ fn main() -> std::process::ExitCode {
                 commands::set_subprojects_hidden,
                 commands::set_tasks_finished_shown,
                 commands::set_show_thinking,
+                commands::set_compact_banner,
                 commands::set_chat_font,
                 commands::set_chat_ground,
                 commands::set_project_folder,

@@ -634,6 +634,16 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Remembers whether a session past the compact mark shows a banner over its composer (7b.45).
+    /// The change holds for this run even when the file cannot be written, which the error says.
+    pub fn set_compact_banner(&mut self, on: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.compact_banner = on);
+        saved.map_err(|e| {
+            format!("the banner shows so until Hive closes, but it was not saved: {e}")
+        })?;
+        Ok(self.settings())
+    }
+
     /// Remembers whether a local model's reasoning shows as it streams (7b.31). The change holds
     /// for this run even when the file cannot be written, which the error says.
     pub fn set_show_thinking(&mut self, show: bool) -> Result<Settings, String> {
