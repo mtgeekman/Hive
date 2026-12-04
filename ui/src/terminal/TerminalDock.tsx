@@ -117,6 +117,9 @@ function ShellMenu({ project }: { project: string }) {
   );
 }
 
+/** How long the dock's size holds still before the screen and the shell take it (7b.45). */
+const RESIZE_SETTLE_MS = 150;
+
 export function TerminalDock({ project }: { project: string }) {
   const tabs = useHive((s) => termTabsOf(s, project));
   const tab = tabs.shown;
@@ -250,20 +253,23 @@ export function TerminalDock({ project }: { project: string }) {
     });
   }, [run, open, running, cwd, project, tab, begin, runStarted, runDone, runFailed, untype]);
 
-  // The shell's size follows the dock's.
+  // The screen's size, and the shell's, follow the dock's once its resizing has settled (7b.45,
+  // t548): ConPTY repaints its whole screen for each size the shell is told, and one landing
+  // after the screen had taken the next size, as a drag's sizes did at every frame, left its
+  // lines in the scrollback again.
   useEffect(() => {
     const el = host.current;
     if (!open || !exists || !el || typeof ResizeObserver === "undefined") return;
-    let frame = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
         fit(project, tab).catch((e: unknown) => setProblem(errorText(e)));
-      });
+      }, RESIZE_SETTLE_MS);
     });
     observer.observe(el);
     return () => {
-      cancelAnimationFrame(frame);
+      clearTimeout(timer);
       observer.disconnect();
     };
   }, [open, exists, running, project, tab]);
