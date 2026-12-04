@@ -1710,6 +1710,27 @@ impl Transcript {
     /// The session's tool calls, in session order, as far as the history has been read: the
     /// items on the active branch, as the facts and the edits take them.
     pub fn calls(&self) -> Vec<CallRecord> {
+        if self.foreign.is_some() {
+            return self
+                .foreign_calls()
+                .map(|(key, time, call)| {
+                    let result = call.result.as_deref();
+                    CallRecord {
+                        id: call.id.clone(),
+                        name: call.name.clone(),
+                        subject: call.subject.clone(),
+                        item: self.key_id(key),
+                        started: time.map(str::to_owned),
+                        ended: result.and(time).map(str::to_owned),
+                        failed: result.is_some_and(|o| o.is_error),
+                        error: result.and_then(|o| o.is_error.then(|| first_line(&o.text.text))),
+                        job: call.job.clone(),
+                        input_bytes: call.input.full_len,
+                        output_bytes: result.map(|o| o.text.full_len),
+                    }
+                })
+                .collect();
+        }
         let mut calls = Vec::new();
         for (key, members) in self.active_replies() {
             for &r in members {
@@ -1750,6 +1771,14 @@ impl Transcript {
     /// The tool call `id` as its row has it (its result and reports with it), for the inspector;
     /// `None` when no reply read made it.
     pub fn call(&self, id: &str) -> Option<ToolCall> {
+        // A Codex or Antigravity session's calls are its model's items' (7b.39, the user's report
+        // of 2026-12-03: Open on an Antigravity call found none).
+        if self.foreign.is_some() {
+            return self
+                .foreign_calls()
+                .find(|(_, _, call)| call.id == id)
+                .map(|(_, _, call)| call.clone());
+        }
         let key = self.tool_owner.get(&self.names.get(id)?)?;
         for &r in self.items.get(key)? {
             let RecBody::Reply(reply) = &self.recs[r].body else {
@@ -1766,6 +1795,28 @@ impl Transcript {
             }
         }
         None
+    }
+
+    /// A Codex or Antigravity session's tool calls in session order, each with its item's key
+    /// and time.
+    fn foreign_calls(&self) -> impl Iterator<Item = (Key, Option<&str>, &ToolCall)> {
+        let foreign = self.foreign.as_deref();
+        self.order
+            .values()
+            .filter_map(move |&key| {
+                let Key::Foreign(pos) = key else { return None };
+                foreign?.item(pos).map(|item| (key, item))
+            })
+            .flat_map(|(key, item)| {
+                let blocks = match &item.body {
+                    ItemBody::Reply(reply) => reply.blocks.as_slice(),
+                    _ => &[],
+                };
+                blocks.iter().filter_map(move |block| match block {
+                    ReplyBlock::Tool(call) => Some((key, item.time.as_deref(), call.as_ref())),
+                    _ => None,
+                })
+            })
     }
 
     /// The replies on the active branch, in file order, with their lines.

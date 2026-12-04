@@ -159,3 +159,38 @@ pub(crate) fn payload_text(bytes: &[u8], block: u32) -> Option<String> {
         _ => None,
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::agy::{Entry, Log};
+    use crate::transcript::open::OpenTranscript;
+    use serde_json::json;
+
+    /// 7b.39, the user's report of 2026-12-03: Open on an Antigravity session's tool call said
+    /// "has no tool call ... read": the call was looked up only among a Claude transcript's.
+    #[test]
+    fn a_tool_call_opens_by_its_id() {
+        let log = Log::new();
+        log.push(&Entry::Prompt {
+            id: "u1".into(),
+            text: "go".into(),
+            images: 0,
+        });
+        log.push(&Entry::Tool {
+            id: "call_1".into(),
+            name: "run_command".into(),
+            title: Some("echo hive".into()),
+            tool_kind: Some("execute".into()),
+            failed: false,
+            input: json!({"CommandLine": "echo hive"}),
+            output: Some("hive".into()),
+        });
+        let open = OpenTranscript::open_agy(log, "s");
+        let call = open.model().call("call_1").expect("the call is found");
+        assert_eq!(call.name, "run_command");
+        assert!(call.result.is_some());
+        assert!(open.model().call("call_2").is_none());
+        let ids: Vec<String> = open.model().calls().into_iter().map(|c| c.id).collect();
+        assert_eq!(ids, ["call_1"]);
+    }
+}
