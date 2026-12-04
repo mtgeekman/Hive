@@ -1251,6 +1251,34 @@ pub async fn agy_load_again(hive: Hold<'_>, session: String) -> Result<(), Strin
         .await?
 }
 
+/// Remove from Hive on Antigravity session `session` (the user's choice of 2026-12-04, option
+/// A): off Hive's list, Hive's copy of its rows to the Recycle Bin (both Hive's own files; agy's
+/// conversation is agy's and stays). Refused while its process runs.
+#[tauri::command]
+pub async fn agy_remove(hive: Hold<'_>, session: String) -> Result<SessionsMoved, String> {
+    let running = hive.engine().state(&session).is_some_and(|s| {
+        matches!(
+            s.process,
+            hive_core::engine::Process::Live { .. } | hive_core::engine::Process::Starting
+        )
+    });
+    if running {
+        return Err("This Antigravity session is running: stop it first to remove it.".into());
+    }
+    let (copy, overview) = hive
+        .with_state(move |state| state.remove_agy(&session))
+        .await??;
+    let problem = match copy {
+        Some(copy) => tauri::async_runtime::spawn_blocking(move || hive_platform::recycle(&[copy]))
+            .await
+            .map_err(|e| e.to_string())?
+            .err()
+            .map(|e| format!("Hive's copy of the session's rows was not moved: {e}")),
+        None => None,
+    };
+    Ok(SessionsMoved { overview, problem })
+}
+
 /// An image agy made for Antigravity session `session`, by its file's name, as a `data:` address
 /// its chat shows (the spec's amendment of 2026-12-03). Core checks where it is; it is read here,
 /// off the state.

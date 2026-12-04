@@ -204,6 +204,27 @@ impl AgySessions {
             .map_err(|e| format!("Antigravity's rows were not saved: {e}"))
     }
 
+    /// Takes session `id` off the list (Remove from Hive, the user's choice of 2026-12-04), and
+    /// hands back the path of Hive's copy of its rows when there is one, for the caller to move to
+    /// the Recycle Bin. Refused for a session not listed, and while a newer Hive's list is kept.
+    pub fn forget(&mut self, id: &str) -> Result<Option<PathBuf>, String> {
+        if !self.lists(id) {
+            return Err(format!("{id} is not an Antigravity session Hive lists"));
+        }
+        let mut file = self.file.clone();
+        file.sessions.remove(id);
+        file.version = VERSION;
+        let saved = match &self.read_only {
+            Some(why) => Err(io::Error::new(io::ErrorKind::PermissionDenied, why.clone())),
+            None => write_whole(&self.dir, FILE, &file),
+        };
+        saved.map_err(|e| format!("The Antigravity session was not removed: {e}"))?;
+        self.file = file;
+        Ok(log_name(id)
+            .map(|name| self.dir.join(LOGS).join(name))
+            .filter(|p| p.is_file()))
+    }
+
     /// Every session listed, in no order.
     pub fn records(&self) -> Vec<AgyRecord> {
         self.file.sessions.values().cloned().collect()

@@ -1668,6 +1668,31 @@ impl State {
         })
     }
 
+    /// Remove from Hive on Antigravity session `id` (the user's choice of 2026-12-04, option A):
+    /// off Hive's list, its rows let go, its pins and hidden tab gone as a moved session's are.
+    /// Hands back Hive's copy of its rows, when there is one, for the shell to move to the
+    /// Recycle Bin (both are Hive's own files), and the overview. agy's own conversation is agy's
+    /// (pillar 1) and stays. The caller makes sure its process is not running.
+    pub fn remove_agy(&mut self, id: &str) -> Result<(Option<PathBuf>, Overview), String> {
+        let key = self
+            .index
+            .projects
+            .iter()
+            .find(|p| p.sessions.iter().any(|s| s.id == id))
+            .map(|p| p.key().to_owned());
+        let copy = self.agy_sessions.forget(id)?;
+        self.agy_logs.remove(id);
+        let overview = match key {
+            Some(key) => self.sessions_moved(&key, &[id.to_owned()]),
+            None => {
+                self.cache.remove(id);
+                let _ = self.rescan();
+                self.overview()
+            }
+        };
+        Ok((copy, overview))
+    }
+
     /// Keeps Hive's copy of Antigravity session `id`'s rows as they stand (the user's choice of
     /// 2026-12-02): a past session opens to them, with no process started.
     pub fn save_agy_log(&self, id: &str) -> Result<(), String> {

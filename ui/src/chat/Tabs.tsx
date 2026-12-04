@@ -107,6 +107,9 @@ export function Tabs({
   const openCleanup = useHive((s) => s.openCleanup);
   const loadAgainAgy = useHive((s) => s.loadAgainAgy);
   const fork = useHive((s) => s.fork);
+  const removeAgy = useHive((s) => s.removeAgy);
+  // The Antigravity session Remove from Hive asks about (2026-12-04).
+  const [removing, setRemoving] = useState<string | null>(null);
   const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
@@ -443,6 +446,20 @@ export function Tabs({
               Fork
             </button>
           )}
+          {/* Remove from Hive (the user's choice of 2026-12-04, option A): off Hive's list, its
+              copy of the rows to the Recycle Bin; agy's own conversation stays agy's. */}
+          {sessions.find((s) => s.id === menu.session)?.engine === "antigravity" && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                setRemoving(menu.session);
+              }}
+            >
+              Remove from Hive{"\u2026"}
+            </button>
+          )}
           {/* A Codex session's rollout is Codex's file, which Hive never moves (7b.28 review), and
               an Antigravity conversation is agy's (7b.38). */}
           {(sessions.find((s) => s.id === menu.session)?.engine ?? "claude") === "claude" && (
@@ -469,6 +486,45 @@ export function Tabs({
           </button>
         </div>
       )}
+      {removing !== null && (
+        <RemoveAgy
+          name={sessions.find((s) => s.id === removing)?.title ?? removing}
+          onCancel={() => setRemoving(null)}
+          onRemove={() => {
+            const session = removing;
+            setRemoving(null);
+            void removeAgy(project, session);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/** The question before an Antigravity session leaves Hive's list (2026-12-04). */
+function RemoveAgy({ name, onCancel, onRemove }: { name: string; onCancel: () => void; onRemove: () => void }) {
+  return (
+    <div
+      className="dialog-backdrop"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          onCancel();
+        }
+      }}
+    >
+      <section className="dialog task-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="agy-remove-title">
+        <h2 id="agy-remove-title">Remove “{name}” from Hive?</h2>
+        <p>Hive stops listing this Antigravity session, and its copy of the session's rows goes to the Recycle Bin. Antigravity keeps its own record of the conversation, which Hive does not touch.</p>
+        <div className="task-delete-actions">
+          <button type="button" className="button" autoFocus onClick={onCancel}>
+            Cancel
+          </button>
+          <button type="button" className="button task-danger" onClick={onRemove}>
+            Remove
+          </button>
+        </div>
+      </section>
     </div>
   );
 }

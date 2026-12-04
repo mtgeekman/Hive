@@ -225,6 +225,8 @@ export interface Ipc {
    * own record; rejects with why while its process runs.
    */
   agyLoadAgain(session: string): Promise<void>;
+  /** Remove from Hive on an Antigravity session (2026-12-04): off Hive's list, its copy to the Recycle Bin. */
+  agyRemove(session: string): Promise<SessionsMoved>;
   /** Antigravity's last usage read (7b.39), kept across restarts; null before the first. */
   agyUsage(): Promise<AgyUsage | null>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
@@ -569,6 +571,7 @@ export const tauriIpc: Ipc = {
   agyChoices: () => invoke("agy_choices"),
   agyImage: (session, name) => invoke("agy_image", { session, name }),
   agyLoadAgain: (session) => invoke("agy_load_again", { session }),
+  agyRemove: (session) => invoke("agy_remove", { session }),
   agyUsage: () => invoke("agy_usage"),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),

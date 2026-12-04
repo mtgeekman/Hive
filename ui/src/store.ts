@@ -500,6 +500,12 @@ export type HiveStore = {
    * For a copy that fell behind (the session continued outside Hive) or a load cut short.
    */
   loadAgainAgy(session: string): Promise<void>;
+  /**
+   * Remove from Hive on an Antigravity session (the user's choice of 2026-12-04, option A): off
+   * Hive's list, Hive's copy of its rows to the Recycle Bin; agy keeps its own conversation. The
+   * project's newest session takes its place on screen.
+   */
+  removeAgy(project: string, session: string): Promise<void>;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
   contexts: Record<string, ContextBreakdown>;
   /** The Context breakdown's list open whole in a dialog (item 184). */
@@ -3327,6 +3333,25 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     loadConversation(session) {
       if (engineOf(session) === "antigravity") start(session);
+    },
+    async removeAgy(project, session) {
+      let problem: string | null;
+      try {
+        const moved = await ipc().agyRemove(session);
+        takeOverview(moved.overview);
+        problem = moved.problem;
+      } catch (e) {
+        set({ error: errorText(e) });
+        return;
+      }
+      const view = get().view;
+      const left = holders(get().overview).find((t) => t.key === project)?.sessions ?? [];
+      if (view.kind === "session" && view.session === session) {
+        const next = left[0];
+        if (next) get().openSession(project, next.id);
+        else set({ view: { kind: "hive" } });
+      }
+      if (problem !== null) set({ error: problem });
     },
     async loadAgainAgy(session) {
       if (engineOf(session) !== "antigravity") return;

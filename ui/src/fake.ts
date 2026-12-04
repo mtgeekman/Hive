@@ -894,6 +894,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     async agyLoadAgain(session) {
       fake.calls.push(`agyLoadAgain ${session}`);
     },
+    async agyRemove(session) {
+      fake.calls.push(`agyRemove ${session}`);
+      const now = await fake.overview();
+      return { overview: { ...now, tiles: now.tiles.map((t) => ({ ...t, sessions: t.sessions.filter((s) => s.id !== session) })) }, problem: null };
+    },
     async agyImage(session, name) {
       fake.calls.push(`agyImage ${session} ${name}`);
       const image = fake.agyImages[`${session}/${name}`];

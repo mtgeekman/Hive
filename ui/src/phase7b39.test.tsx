@@ -15,6 +15,9 @@ import { useHive } from "./store";
 import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
+
+/** Every session the overview's first tile lists now. */
+const holdersOf = () => useHive.getState().overview?.tiles[0]?.sessions ?? [];
 let fake: Fake;
 
 beforeEach(() => {
@@ -88,6 +91,31 @@ describe("7b.39: Load again on an Antigravity session (decided 2026-12-03)", () 
     render(<Tabs project="E:/p" sessions={[summary("c1")]} current="c1" root="E:/p" />);
     fireEvent.contextMenu(screen.getByRole("tab", { name: /c1/ }));
     expect(screen.queryByRole("menuitem", { name: "Fork" })).toBeNull();
+  });
+
+  // 2026-12-04 (option A; the deferred row "copies never deleted"): Remove from Hive, with a
+  // confirm, takes the session off Hive's list; agy keeps its own conversation.
+  test("Remove from Hive asks first, then takes the session off the list", async () => {
+    const overview = (await fake.overview()) as Overview;
+    const tile = overview.tiles[0]!;
+    tile.sessions = [summary("g1", "antigravity"), ...tile.sessions];
+    act(() => useHive.setState({ overview }));
+    render(<Tabs project={tile.key} sessions={[summary("g1", "antigravity")]} current="g1" root={tile.path} />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
+    const dialog = screen.getByRole("alertdialog", { name: /Remove/ });
+    expect(within(dialog).getByText(/Antigravity keeps its own record/)).toBeDefined();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(fake.calls.some((c) => c.startsWith("agyRemove"))).toBe(false);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove" }));
+    await waitFor(() => expect(fake.calls).toContain("agyRemove g1"));
+    await waitFor(() => expect(holdersOf().some((s) => s.id === "g1")).toBe(false));
+    cleanup();
+    render(<Tabs project={tile.key} sessions={[summary("c1")]} current="c1" root={tile.path} />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /c1/ }));
+    expect(screen.queryByRole("menuitem", { name: /^Remove from Hive/ })).toBeNull();
   });
 
   test("it lets go of the session's rows, then starts its agy, which loads into a fresh log", async () => {

@@ -120,6 +120,11 @@ impl Logs {
         self.0.lock().get(session).cloned()
     }
 
+    /// Lets go of session `id`'s log (Remove from Hive).
+    pub fn remove(&self, id: &str) {
+        self.0.lock().remove(id);
+    }
+
     /// A new session takes the id agy named it by.
     pub fn rename(&self, from: &str, to: &str) {
         let mut logs = self.0.lock();
