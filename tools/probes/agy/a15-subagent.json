@@ -1,0 +1,61 @@
+{
+  "description": "agy 1.5.23's own subagent (7b.39, task t518: the user saw invoke_subagent helpers that Hive's Active agents pane does not list): the session is asked to start a helper with invoke_subagent and not wait for it, then the recording listens two minutes past end_turn, so it shows what agy reports while the helper runs and when it ends (its tool_call's updates, any later session/update, a later reply). A permission request is allowed once. The trailing wait matches nothing and ends on its timeout by design.",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "session/request_permission": {
+          "pickKind": "allow_once"
+        }
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "session": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Use your invoke_subagent tool to start one subagent whose task is: list the files in the current folder and reply with their names only. Do not wait for it: reply with the single word started as soon as it is running."
+          }
+        ]
+      },
+      "timeout": 240
+    },
+    {
+      "kind": "wait",
+      "method": "session/update",
+      "match": {
+        "params.update.sessionUpdate": "hive-recorder-never"
+      },
+      "timeout": 120
+    }
+  ]
+}
