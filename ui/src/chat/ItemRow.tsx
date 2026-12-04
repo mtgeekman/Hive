@@ -3,9 +3,10 @@
 // read. Rows are memoized on their item, so
 // scrolling and fetching more rows re-render only rows whose item changed.
 
+import { copyText, openRowMenu } from "./RowMenu";
 import { AgyImages } from "./AgyImages";
 import { memo, useState } from "react";
-import type { AttachmentRef, Item, Preview, ReplyBlock } from "../generated/core";
+import type { AttachmentRef, Item, Preview, ReplyBlock, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { isChat } from "../chats";
 import { type HiveStore, rowKey, sourceKey, useHive } from "../store";
@@ -55,7 +56,21 @@ function Block({ session, itemId, index, block, root }: { session: string; itemI
     case "thinking":
       return <Thinking session={session} id={`${itemId}#${index}`} text={block.text} />;
     case "tool":
-      return <ToolRow session={session} call={block} root={root} />;
+      // Its own menu (7b.45, t550): Open as the row's Open does, and its input.
+      return (
+        <div
+          className="row-menu-area"
+          onContextMenu={(e) => {
+            const open = e.currentTarget.querySelector<HTMLButtonElement>(".tool-open");
+            openRowMenu(e, "Tool call", [
+              ...(open ? [{ label: "Open", act: () => open.click() }] : []),
+              { label: "Copy input", act: () => void copyInput(session, block) },
+            ]);
+          }}
+        >
+          <ToolRow session={session} call={block} root={root} />
+        </div>
+      );
     case "fallback":
       return (
         <div className="note-row">
@@ -123,7 +138,7 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
       return (
         <div className="prompt">
           <RowTime time={item.time} />
-          <div className="prompt-bubble">
+          <div className="prompt-bubble" onContextMenu={(e) => openRowMenu(e, "Message", [{ label: "Copy", act: () => copyText(body.text) }])}>
             {body.queued && <div className="prompt-note">Sent while Claude was working</div>}
             <div className="prompt-text">{body.text}</div>
             {body.attachments.length > 0 && <Attachments session={session} item={item} />}
@@ -136,7 +151,18 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
           <span className="reply-hex hex" aria-hidden="true">
             <span className="hex" />
           </span>
-          <div className="reply-body">
+          <div
+            className="reply-body"
+            onContextMenu={(e) => {
+              // A reply's text, as shown or as its Markdown (7b.45, t550); a tool row has its own.
+              const shown = [...e.currentTarget.querySelectorAll(".markdown")].map((m) => m.textContent ?? "").join("\n\n");
+              const source = body.blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n");
+              openRowMenu(e, "Reply", [
+                { label: "Copy", act: () => copyText(shown) },
+                { label: "Copy as Markdown", act: () => copyText(source) },
+              ]);
+            }}
+          >
             {/* A chat's reply goes on to a project from here (7b.40). */}
             <ReplyMenu session={session} item={item} />
             {/* A tool call says its own, so a reply that opens with one needs no other. */}
@@ -216,4 +242,16 @@ function Compaction({ session, item }: { session: string; item: Item }) {
       {open && summary && <Markdown text={summary} />}
     </div>
   );
+}
+
+/** A call's whole input, read from the transcript when the row holds only its start. */
+async function copyInput(session: string, call: ToolCall): Promise<void> {
+  const whole = new TextEncoder().encode(call.input.text).length >= call.input.fullLen;
+  if (whole) return copyText(call.input.text);
+  try {
+    const read = await ipc().payload(session, call.input.source);
+    copyText(read.kind === "text" ? read.text : call.input.text);
+  } catch {
+    copyText(call.input.text);
+  }
 }

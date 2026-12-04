@@ -766,6 +766,11 @@
   overflow-wrap: anywhere;
 }
 
+/* A tool row's right-click area (7b.45, t550): no box of its own, so the row lays out as before. */
+.row-menu-area {
+  display: contents;
+}
+
 /* A tool row's head, and Open beside it (Phase 7b.2). */
 .tool-line {
   display: flex;

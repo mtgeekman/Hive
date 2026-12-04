@@ -846,6 +846,10 @@ export type HiveStore = {
    * since every link Markdown draws opens it.
    */
   linkMenu: { url: string; x: number; y: number } | null;
+  /** A row's right-click menu (7b.45, t550): where, its name and its picks. */
+  rowMenu: { x: number; y: number; label: string; items: { label: string; act: () => void }[] } | null;
+  openRowMenu(menu: { x: number; y: number; label: string; items: { label: string; act: () => void }[] }): void;
+  closeRowMenu(): void;
   /**
    * A hive:// link Hive could not open where it points (item 244): its session is not on this
    * disk (another machine's, or gone), its line is not in it, or it is no link of Hive's. A card
@@ -1270,7 +1274,7 @@ const ROOM_CLOSED = {
 export function previewCovered(s: HiveStore): boolean {
   // A quick menu (Commands, the header's More, the terminal's shell picker) drops down over the
   // preview too (the user's report, 2026-11-11).
-  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.handoff !== null || s.chatHandoff !== null || s.linkCard !== null || s.quickMenu;
+  return s.settingsOpen || s.paletteOpen || s.closeAsked !== null || s.image !== null || s.linkMenu !== null || s.rowMenu !== null || s.commandsOpen !== null || s.claudeMdOpen !== null || s.skillsOpen !== null || s.agentsOpen !== null || s.cleanup !== null || s.contextList !== null || s.projectDialog !== null || s.handoff !== null || s.chatHandoff !== null || s.linkCard !== null || s.quickMenu;
 }
 
 /** A list of the Context breakdown that opens whole (item 184). */
@@ -2229,6 +2233,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     previewTitles: {},
     previewViewports: {},
     linkMenu: null,
+    rowMenu: null,
+    openRowMenu(menu) {
+      set({ rowMenu: menu });
+    },
+    closeRowMenu() {
+      set({ rowMenu: null });
+    },
     linkCard: null,
     closeLinkCard: () => set({ linkCard: null }),
     async followHive(followed) {

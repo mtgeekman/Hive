@@ -10,6 +10,7 @@
 // acts write the repository only on the user's click (pillar 1 amendment 2026-11-11). Pull is
 // fast-forward only, Push makes a new branch's upstream on origin, Commit takes only what is staged.
 
+import { openRowMenu } from "../chat/RowMenu";
 import { type CSSProperties, useCallback, useEffect, useState } from "react";
 import { GitGrip } from "../chat/PreviewGrip";
 import { useNow } from "../clock";
@@ -359,7 +360,13 @@ function BranchMenu({
 function FileRow({ file, staged, busy, onOpen, onAct }: { file: GitFile; staged: boolean; busy: boolean; onOpen: () => void; onAct: (() => void) | null }) {
   const name = file.path.slice(file.path.lastIndexOf("/") + 1);
   return (
-    <div className={`git-file kind-${file.kind === "?" ? "new" : file.kind}`}>
+    <div
+      className={`git-file kind-${file.kind === "?" ? "new" : file.kind}`}
+      onContextMenu={(e) =>
+        // Its own menu (7b.45, t550): stage or unstage it, and see its diff.
+        openRowMenu(e, "File", [...(onAct && !busy ? [{ label: staged ? "Unstage" : "Stage", act: onAct }] : []), { label: "Show diff", act: onOpen }])
+      }
+    >
       <button type="button" className="git-file-open" onClick={onOpen} aria-label={`${file.path}: see its diff`}>
         <span className="git-kind">{kindLabel(file.kind)}</span>
         <PathText path={file.path} />

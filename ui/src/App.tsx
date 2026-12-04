@@ -17,6 +17,7 @@ import { Rail } from "./chat/Rail";
 import { LinkCard } from "./chrome/LinkCard";
 import { ProjectDialog } from "./chrome/ProjectDialog";
 import { RemoveAgyDialog } from "./chat/RemoveAgy";
+import { RowMenu } from "./chat/RowMenu";
 import { useNoBrowserMenu } from "./browserMenu";
 import { type HiveStore, projectName, useHive } from "./store";
 import { matches, terminalKey } from "./terminal/shortcut";
@@ -245,6 +246,7 @@ export function App() {
       {/* The chat draws its own, under the conversation (item 242). */}
       {view.kind === "focus" && <TerminalDock key={view.project} project={view.project} />}
       <LinkMenu />
+      <RowMenu />
       {paletteOpen && <Palette />}
       {settingsOpen && <SettingsPage />}
       <ImageViewer />
