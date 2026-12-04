@@ -213,7 +213,7 @@ describe("7b.39: Antigravity's limits in the top bar (the spec's amendment of 20
     const both = { ...usage, groups: [{ ...usage.groups[0]!, name: "Claude and GPT Models" }] };
     act(() => useHive.setState({ agyInstalled: true, agyUsage: both, agyUsageFresh: true }));
     render(<AgyUsageBars />);
-    expect(screen.getByText("Claude and GPT 7-day")).toBeDefined();
+    expect(screen.getByText("Claude and GPT 7d")).toBeDefined();
   });
 
   test("nothing shows while agy is not here, or before any read", () => {
