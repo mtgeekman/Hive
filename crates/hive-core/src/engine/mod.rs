@@ -1800,8 +1800,6 @@ impl Engine {
         self.shared.states.lock().values().cloned().collect()
     }
 
-    /// The pids that are Hive's for a check on `session`: the process it runs that session in, the
-    /// CLI below it, and what a guess from the process list may take as Hive's ([`own_pids`]).
     /// Antigravity's models, as the shell keeps them, for the models an agent can run on (7b.39).
     pub fn set_agy_models(&self, models: Vec<crate::agy_sessions::AgyChoice>) {
         *self.shared.agy_models.lock() = models;
@@ -1815,6 +1813,8 @@ impl Engine {
             .load(std::sync::atomic::Ordering::SeqCst)
     }
 
+    /// The pids that are Hive's for a check on `session`: the process it runs that session in, the
+    /// CLI below it, and what a guess from the process list may take as Hive's ([`own_pids`]).
     pub fn pids_for(&self, session: &str) -> HashSet<u32> {
         own_pids(&self.shared.pids.lock().clone(), session)
     }
