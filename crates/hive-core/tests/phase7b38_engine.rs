@@ -230,3 +230,34 @@ async fn r2_a_stop_says_the_sessions_rows_settled() {
     let seen = until(&mut updates, |u| matches!(u, Update::AgyLog { .. })).await;
     assert!(matches!(seen.last(), Some(Update::AgyLog { session: s }) if *s == session));
 }
+
+/// 7b.39 (task t514): the engine counts each settle it reports, so a quitting shell can wait until
+/// it has saved as many: a turn's end, then the stop.
+#[tokio::test(flavor = "multi_thread")]
+async fn t514_the_engine_counts_each_settle_it_reports() {
+    let logs = Logs::default();
+    let (engine, mut updates) = engine("a02-text", &logs);
+    let mut target = draft("draft-t514");
+    target.model = None;
+    target.effort = None;
+    assert_eq!(engine.agy_settled(), 0);
+    engine
+        .send(
+            target,
+            Outgoing {
+                uuid: "hive-u1".into(),
+                text: "Reply with exactly: ok".into(),
+                attachments: Vec::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let seen = until(&mut updates, |u| matches!(u, Update::AgyLog { .. })).await;
+    let Some(Update::AgyLog { session }) = seen.last().cloned() else {
+        unreachable!()
+    };
+    assert_eq!(engine.agy_settled(), 1);
+    engine.stop(&session).await.unwrap();
+    until(&mut updates, |u| matches!(u, Update::AgyLog { .. })).await;
+    assert_eq!(engine.agy_settled(), 2);
+}

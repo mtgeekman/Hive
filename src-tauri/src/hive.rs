@@ -361,6 +361,15 @@ pub fn close(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Some(hive) = app.try_state::<Arc<Hive>>() {
             hive.engine.end_all().await;
+            // Hive's copy of each Antigravity session's rows, as its stop left them, is saved
+            // before Hive exits (7b.39, task t514): for at most 3 s.
+            let owed = hive.engine.agy_settled();
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while crate::engine::AGY_SAVED.load(std::sync::atomic::Ordering::SeqCst) < owed
+                && std::time::Instant::now() < until
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
         }
         app.exit(0);
     });

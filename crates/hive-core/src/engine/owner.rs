@@ -1211,6 +1211,10 @@ impl Owner {
                     }
                 }
                 AgyEffect::Settled => {
+                    // Counted before it goes, so a shell that has saved as many saved this one.
+                    self.shared
+                        .agy_settled
+                        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                     let _ = self.updates.send(Update::AgyLog {
                         session: key.clone(),
                     });

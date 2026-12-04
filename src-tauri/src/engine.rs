@@ -45,6 +45,10 @@ pub const SAVED_EVENT: &str = "instructions-saved";
 /// terminal ran a command (`hive::CloseAsked` says which).
 pub const CLOSE_EVENT: &str = "close-asked";
 
+/// How many of the engine's [`Update::AgyLog`]s have been saved, or failed to save: a quitting Hive
+/// waits until it reaches [`hive_core::engine::Engine::agy_settled`] (7b.39, task t514).
+pub static AGY_SAVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Antigravity's model, thinking and mode lists as a session read them (7b.38), for the pickers.
 pub const AGY_CHOICES_EVENT: &str = "agy-choices";
 
@@ -262,7 +266,8 @@ pub async fn forward(
             }
             Update::BridgeReply { conn, message } => crate::bridge::reply(conn, message),
             Update::AgyLog { session } => {
-                // Saved off the forward, so the session opens to its rows after a restart.
+                // Saved off the forward, so the session opens to its rows after a restart; counted
+                // once done, saved or not, for a quitting Hive to wait on (task t514).
                 let hive = hive.clone();
                 tauri::async_runtime::spawn(async move {
                     let saved = hive
@@ -271,6 +276,7 @@ pub async fn forward(
                     if let Ok(Err(e)) | Err(e) = saved {
                         eprintln!("hive: {e}");
                     }
+                    AGY_SAVED.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 });
             }
             Update::AgyChoices(choices) => {
