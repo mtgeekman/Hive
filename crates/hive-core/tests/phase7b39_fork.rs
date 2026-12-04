@@ -182,3 +182,37 @@ fn a_sessions_antigravity_agents_are_named_with_their_copies() {
     state.remove_agy("agent-2").unwrap();
     assert_eq!(state.agy_agents_of(&["parent".to_owned()]), ["agent-1"]);
 }
+
+/// Review of b91e3de, finding 1: with a newer Hive's list kept, a removal is refused before any
+/// copy is named for the Recycle Bin, not after the copies moved.
+#[test]
+fn a_newer_hives_list_refuses_before_any_copy_moves() {
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    let logs = Logs::default();
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(logs.clone());
+    state.record_agy("agy-1", &cwd, None, 10).unwrap();
+    let log = Log::new();
+    log.push(&Entry::Reply {
+        id: "r1".into(),
+        text: "ok".into(),
+    });
+    logs.insert("agy-1", log);
+    state.save_agy_log("agy-1").unwrap();
+    let file = tmp.path().join("Hive/antigravity.json");
+    let mut list: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    list["version"] = serde_json::json!(999);
+    std::fs::write(&file, list.to_string()).unwrap();
+    let state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    );
+    assert!(state.agy_copies(&["agy-1".into()]).is_err());
+}

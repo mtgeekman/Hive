@@ -222,10 +222,14 @@ impl AgySessions {
     }
 
     /// The path of Hive's copy of listed session `id`'s rows, when there is one. Refused for a
-    /// session not listed.
+    /// session not listed, and while a newer Hive's list is kept: [`AgySessions::forget`] would
+    /// refuse it after the copy moved (review of b91e3de, finding 1).
     pub fn copy(&self, id: &str) -> Result<Option<PathBuf>, String> {
         if !self.lists(id) {
             return Err(format!("{id} is not an Antigravity session Hive lists"));
+        }
+        if let Some(why) = &self.read_only {
+            return Err(format!("The Antigravity session was not removed: {why}"));
         }
         Ok(log_name(id)
             .map(|name| self.dir.join(LOGS).join(name))
