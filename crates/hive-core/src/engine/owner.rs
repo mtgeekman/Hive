@@ -1185,7 +1185,7 @@ impl Owner {
     fn apply_agy(&mut self, session: &str, effects: Vec<AgyEffect>) {
         let now = Instant::now();
         let mut key = session.to_owned();
-        let mut failed = false;
+        let mut failed: Option<String> = None;
         for effect in effects {
             let Some(entry) = self.entries.get_mut(&key) else {
                 return;
@@ -1250,12 +1250,15 @@ impl Owner {
                     });
                 }
                 AgyEffect::Failed(why) => {
-                    entry.live.refused(why, Some(Refusal::Failed));
-                    failed = true;
+                    entry.live.refused(why.clone(), Some(Refusal::Failed));
+                    failed = Some(why);
                 }
             }
         }
-        if failed {
+        if let Some(why) = &failed {
+            // An agent's caller hears agy's reason, before the stop's own word (7b.39 review
+            // finding 7).
+            self.codex_agent_failed(&key, why);
             self.stop(&key, now);
             if let Some(entry) = self.entries.get_mut(&key) {
                 entry.live.changed = true;
@@ -2488,12 +2491,9 @@ impl Owner {
                 self.withdrawals.retain(|(s, _), _| *s != session);
                 self.drop_waits(&session, None);
                 self.let_go_of_bridges(&session);
-                // A Codex agent that ended before its thread was named never will be (review
-                // finding 1).
-                self.codex_agent_failed(
-                    &session,
-                    "its process ended before Codex named its thread",
-                );
+                // A Codex or Antigravity agent that ended before its session was named never will
+                // be (review finding 1).
+                self.codex_agent_failed(&session, "its process ended before its session was named");
             }
             ChildEventKind::Oversize(bytes) => {
                 entry.live.state.notice = Some(format!(
@@ -2565,8 +2565,9 @@ impl Owner {
         if let Some(effects) = agy {
             self.apply_agy(session, effects);
         }
-        // A Codex agent stopped before its thread was named never will be (review finding 1).
-        self.codex_agent_failed(session, "it was stopped before Codex named its thread");
+        // A Codex or Antigravity agent stopped before its session was named never will be
+        // (review finding 1).
+        self.codex_agent_failed(session, "it was stopped before its session was named");
     }
 
     fn tick(&mut self) {
@@ -4796,6 +4797,24 @@ mod agent_tests {
             AgentState::Running
         );
         r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.39 review finding 7: an Antigravity agent that fails to start answers its caller with
+    /// agy's reason, not the stop's word about Codex.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_agy_agent_start_says_agys_reason() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        r.owner.apply_agy(
+            &agent,
+            vec![super::super::agy::AgyEffect::Failed(
+                "model not found".into(),
+            )],
+        );
+        let text = r.answer("s1").expect("the start is answered");
+        assert!(text.contains("model not found"), "{text}");
+        assert!(!text.contains("Codex"), "{text}");
     }
 
     /// 7b.39 (t386): compact_agent refuses an Antigravity agent, as a Codex one, since it compacts
