@@ -506,6 +506,10 @@ export type HiveStore = {
    * project's newest session takes its place on screen.
    */
   removeAgy(project: string, session: string): Promise<void>;
+  /** Remove from Hive's question, over the window while it stands (`RemoveAgyDialog`). */
+  agyRemoving: { project: string; session: string } | null;
+  askRemoveAgy(project: string, session: string): void;
+  closeAgyRemove(): void;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
   contexts: Record<string, ContextBreakdown>;
   /** The Context breakdown's list open whole in a dialog (item 184). */
@@ -2055,6 +2059,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     notesOpen: null,
     commandsOpen: null,
     cleanup: null,
+    agyRemoving: null,
     projectDialog: null,
     openProjectDialog(kind, key) {
       set({ projectDialog: { kind, key } });
@@ -3333,6 +3338,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     loadConversation(session) {
       if (engineOf(session) === "antigravity") start(session);
+    },
+    askRemoveAgy(project, session) {
+      set({ agyRemoving: { project, session } });
+    },
+    closeAgyRemove() {
+      set({ agyRemoving: null });
     },
     async removeAgy(project, session) {
       let problem: string | null;

@@ -107,9 +107,7 @@ export function Tabs({
   const openCleanup = useHive((s) => s.openCleanup);
   const loadAgainAgy = useHive((s) => s.loadAgainAgy);
   const fork = useHive((s) => s.fork);
-  const removeAgy = useHive((s) => s.removeAgy);
-  // The Antigravity session Remove from Hive asks about (2026-12-04).
-  const [removing, setRemoving] = useState<string | null>(null);
+  const askRemoveAgy = useHive((s) => s.askRemoveAgy);
   const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
@@ -454,7 +452,7 @@ export function Tabs({
               role="menuitem"
               onClick={() => {
                 setMenu(null);
-                setRemoving(menu.session);
+                askRemoveAgy(project, menu.session);
               }}
             >
               Remove from Hive{"\u2026"}
@@ -486,54 +484,6 @@ export function Tabs({
           </button>
         </div>
       )}
-      {removing !== null && (
-        <RemoveAgy
-          name={sessions.find((s) => s.id === removing)?.title ?? removing}
-          onCancel={() => setRemoving(null)}
-          onRemove={() => {
-            const session = removing;
-            setRemoving(null);
-            void removeAgy(project, session);
-          }}
-        />
-      )}
-    </div>
-  );
-}
-
-/** The question before an Antigravity session leaves Hive's list (2026-12-04). */
-function RemoveAgy({ name, onCancel, onRemove }: { name: string; onCancel: () => void; onRemove: () => void }) {
-  // Esc closes it first, with the focus in it or on the page: taken at the window before the
-  // window's own handler, whose every step skips a key already handled (review of 32e00f5,
-  // finding 4). With the focus in something over it (the palette, the close question), that
-  // takes the Esc (review of b91e3de, finding 3).
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented) return;
-      const at = e.target;
-      const here = at === document.body || at === document.documentElement || (at instanceof Node && box.current?.contains(at) === true);
-      if (!here) return;
-      e.preventDefault();
-      onCancel();
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onCancel]);
-  return (
-    <div className="dialog-backdrop" ref={box}>
-      <section className="dialog task-delete-dialog" role="alertdialog" aria-modal="true" aria-labelledby="agy-remove-title">
-        <h2 id="agy-remove-title">Remove “{name}” from Hive?</h2>
-        <p>Hive stops listing this Antigravity session, and its copy of the session's rows goes to the Recycle Bin. Antigravity keeps its own record of the conversation, which Hive does not touch.</p>
-        <div className="task-delete-actions">
-          <button type="button" className="button" autoFocus onClick={onCancel}>
-            Cancel
-          </button>
-          <button type="button" className="button task-danger" onClick={onRemove}>
-            Remove
-          </button>
-        </div>
-      </section>
     </div>
   );
 }

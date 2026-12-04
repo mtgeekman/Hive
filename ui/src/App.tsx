@@ -16,6 +16,7 @@ import { LinkMenu } from "./chat/LinkMenu";
 import { Rail } from "./chat/Rail";
 import { LinkCard } from "./chrome/LinkCard";
 import { ProjectDialog } from "./chrome/ProjectDialog";
+import { RemoveAgyDialog } from "./chat/RemoveAgy";
 import { type HiveStore, projectName, useHive } from "./store";
 import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
@@ -162,6 +163,10 @@ export function App() {
       } else if (e.key === "Escape" && useHive.getState().contextList !== null && !paletteOpen && !e.defaultPrevented) {
         // A context list's dialog sits over the window, opened from the right panel.
         useHive.getState().closeContextList();
+      } else if (e.key === "Escape" && useHive.getState().agyRemoving !== null && !paletteOpen && !e.defaultPrevented) {
+        // Remove from Hive's question sits over the window: it goes before a turn stops, wherever
+        // the focus is (reviews of 32e00f5 and b91e3de).
+        useHive.getState().closeAgyRemove();
       } else if (e.key === "Escape" && useHive.getState().cleanup !== null && !paletteOpen && !e.defaultPrevented) {
         // Over the window, and over a pane beside a session: it goes first.
         useHive.getState().closeCleanup();
@@ -241,6 +246,7 @@ export function App() {
       {settingsOpen && <SettingsPage />}
       <ImageViewer />
       <ProjectDialog />
+      <RemoveAgyDialog />
       <HandoffDialog />
       <LinkCard />
       {closeAsked && (

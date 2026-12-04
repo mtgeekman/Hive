@@ -8,6 +8,7 @@ import { App } from "./App";
 import { Tabs } from "./chat/Tabs";
 import { agentName } from "./chat/ActiveAgents";
 import { AgyUsageBars } from "./chrome/Usage";
+import { RemoveAgyDialog } from "./chat/RemoveAgy";
 import { CHAT_DEFAULT, createFake, type Fake } from "./fake";
 import type { Overview } from "./generated/core";
 import { setIpc } from "./ipc";
@@ -94,18 +95,28 @@ describe("7b.39: Load again on an Antigravity session (decided 2026-12-03)", () 
   });
 
   // 2026-12-04 (option A; the deferred row "copies never deleted"): Remove from Hive, with a
-  // confirm, takes the session off Hive's list; agy keeps its own conversation.
+
+  // Review of 32e00f5, finding 4: Esc with the focus off the dialog (on the page) closes it, and
+
+  // 2026-12-04 (option A; the deferred row "copies never deleted"): Remove from Hive, with a
+  // question first, takes the session off Hive's list; agy keeps its own conversation.
   test("Remove from Hive asks first, then takes the session off the list", async () => {
     const overview = (await fake.overview()) as Overview;
     const tile = overview.tiles[0]!;
     tile.sessions = [summary("g1", "antigravity"), ...tile.sessions];
     act(() => useHive.setState({ overview }));
-    render(<Tabs project={tile.key} sessions={[summary("g1", "antigravity")]} current="g1" root={tile.path} />);
+    render(
+      <>
+        <Tabs project={tile.key} sessions={[summary("g1", "antigravity")]} current="g1" root={tile.path} />
+        <RemoveAgyDialog />
+      </>,
+    );
     fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
     const dialog = screen.getByRole("alertdialog", { name: /Remove/ });
     expect(within(dialog).getByText(/Antigravity keeps its own record/)).toBeDefined();
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(fake.calls.some((c) => c.startsWith("agyRemove"))).toBe(false);
     fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
@@ -118,31 +129,23 @@ describe("7b.39: Load again on an Antigravity session (decided 2026-12-03)", () 
     expect(screen.queryByRole("menuitem", { name: /^Remove from Hive/ })).toBeNull();
   });
 
-  // Review of 32e00f5, finding 4: Esc with the focus off the dialog (on the page) closes it, and
-  // reaches nothing behind it, so it cannot stop a turn.
-  test("Esc closes Remove from Hive's question first, wherever the focus is", () => {
-    render(<Tabs project="E:/p" sessions={[summary("g1", "antigravity")]} current="g1" root="E:/p" />);
-    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
-    expect(screen.getByRole("alertdialog")).toBeDefined();
-    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    act(() => {
-      document.body.dispatchEvent(esc);
-    });
-    expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(esc.defaultPrevented).toBe(true);
-    // With the focus in something over it, that takes the Esc (review of b91e3de, finding 3).
-    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
-    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
-    const over = document.createElement("input");
-    document.body.appendChild(over);
-    const theirs = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
-    act(() => {
-      over.dispatchEvent(theirs);
-    });
-    expect(screen.getByRole("alertdialog")).toBeDefined();
-    expect(theirs.defaultPrevented).toBe(false);
-    over.remove();
+  // Reviews of 32e00f5 and b91e3de: the question is the window's, in its Esc order, so Esc closes
+  // it before anything behind it, wherever the focus is, and stops no turn.
+  test("Esc closes Remove from Hive's question first, wherever the focus is", async () => {
+    render(<App />);
+    await findTile("cinder");
+    for (const from of ["body", "behind"] as const) {
+      act(() => useHive.getState().askRemoveAgy("E:/p", "g1"));
+      expect(screen.getByRole("alertdialog", { name: /Remove/ })).toBeDefined();
+      const at = from === "body" ? document.body : document.body.appendChild(document.createElement("input"));
+      at.focus();
+      act(() => {
+        at.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      });
+      expect(screen.queryByRole("alertdialog")).toBeNull();
+      if (at !== document.body) at.remove();
+    }
+    expect(fake.calls.some((c) => c.startsWith("interrupt") || c.startsWith("agyRemove"))).toBe(false);
   });
 
   test("it lets go of the session's rows, then starts its agy, which loads into a fresh log", async () => {
