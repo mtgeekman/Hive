@@ -11,7 +11,7 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
 import { AGENTS_RECENT_DEFAULT, type AgentRun, type LiveState, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
-import { type HiveStore, processRuns, useHive } from "../store";
+import { type HiveStore, processRuns, sessionEngine, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
 import { clockTime, span, tokens, wholeTime } from "./format";
@@ -201,6 +201,20 @@ function RunTranscript({ session, root, onRows }: { session: string; root: strin
   );
 }
 
+/**
+ * An Antigravity helper's tab (7b.39, task t518): its task. agy keeps no transcript of it Hive
+ * reads, and its tool calls and cards show in the session's chat; agy reports no end of it, so it
+ * runs until the turn ends.
+ */
+function HelperSheet({ prompt }: { prompt: string | null }) {
+  return (
+    <div className="sheet-body">
+      <p className="sheet-empty">An Antigravity helper. Its tool calls and cards show in the session's chat, and it counts as running until the session's turn ends.</p>
+      {prompt && <pre className="sheet-prompt">{prompt}</pre>}
+    </div>
+  );
+}
+
 export function ActiveAgents({ session, root }: { session: string; root: string | null }) {
   const history = useHive((s) => s.facts[session]?.jobs);
   const live = useHive((s) => s.live[session]);
@@ -215,6 +229,7 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
   const width = dragged ?? keptWidth ?? PREVIEW_WIDTH_DEFAULT;
   const runs = live?.agents ?? NO_RUNS;
   const servers = useHive((s) => s.settings?.localServers);
+  const agy = useHive((s) => sessionEngine(s, session) === "antigravity");
   const jobs = useMemo(
     () =>
       newestFirst([
@@ -271,6 +286,8 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
           <AgentStatus job={shown} rows={rows} window={windowOf(shown)} />
           {shown.kind === "run" ? (
             <RunTranscript key={shown.id} session={shown.id} root={root} onRows={onRows} />
+          ) : shown.kind === "agent" && agy ? (
+            <HelperSheet key={shown.id} prompt={live?.jobs.find((j) => j.toolUseId === shown.id)?.prompt ?? null} />
           ) : shown.kind === "agent" ? (
             <AgentTranscript key={shown.id} session={session} job={shown} root={root} onRows={onRows} />
           ) : (

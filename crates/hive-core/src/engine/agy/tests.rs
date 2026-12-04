@@ -693,3 +693,66 @@ fn a_fork_takes_the_session_agy_forks_into() {
         "18b72ae8-fc5b-4f76-b144-4164e560744b"
     );
 }
+
+/// The a15 run up to and including the line `upto` (or all), cards allowed as they come.
+fn a15_until(upto: Option<&str>) -> (AgySession, LiveSession) {
+    let settings = AgySettings {
+        model: None,
+        thought: None,
+        mode: None,
+    };
+    let mut agy = AgySession::new(Begin::New, "E:/p", settings, Log::new());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    agy.spawned(&mut live, 7);
+    agy.prompt(&mut live, "u1", vec![PromptBlock::Text("go".into())], now);
+    for line in agent_lines("a15-subagent") {
+        agy.on_message(&mut live, parse(&line), now);
+        if let Some(card) = live.state.cards.last().map(|c| c.request_id.clone()) {
+            agy.answer(&mut live, &card, Choice::Allow, now).unwrap();
+        }
+        if upto.is_some_and(|u| line.contains(u)) {
+            break;
+        }
+    }
+    (agy, live)
+}
+
+/// 7b.39, task t518 (option A, the user's choice of 2026-12-03): a helper agy starts with
+/// invoke_subagent runs, as an agent of the session, named by its role and holding its task,
+/// from the call until the turn ends; agy says nothing of its end (a15).
+#[test]
+fn a15_a_helper_runs_until_the_turn_ends() {
+    let (_, live) = a15_until(Some(r#""text":"started""#));
+    let jobs = &live.state.jobs;
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    let job = &jobs[0];
+    assert_eq!(job.kind, "agent");
+    assert_eq!(job.tool_use_id.as_deref(), Some("call_4215360129812199545"));
+    assert_eq!(job.description.as_deref(), Some("Folder File Lister"));
+    assert!(
+        job.prompt
+            .as_deref()
+            .is_some_and(|p| p.starts_with("List the files"))
+    );
+    assert_eq!((job.state.as_str(), job.ended_ms), ("started", None));
+    let (_, live) = a15_until(None);
+    let job = &live.state.jobs[0];
+    assert_eq!(
+        live.state.jobs.len(),
+        1,
+        "the call's later update adds none"
+    );
+    assert_eq!(job.state, "done");
+    assert!(job.ended_ms.is_some());
+}
+
+/// A process that ends mid-turn stops its helpers with it.
+#[test]
+fn a15_a_helper_stops_with_its_process() {
+    let (mut agy, mut live) = a15_until(Some(r#""text":"started""#));
+    agy.exited(&mut live);
+    let job = &live.state.jobs[0];
+    assert_eq!(job.state, "stopped");
+    assert!(job.ended_ms.is_some());
+}

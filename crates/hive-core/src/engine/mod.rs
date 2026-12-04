@@ -803,6 +803,11 @@ pub struct LiveJob {
     pub started_ms: u64,
     /// When Hive read its end; `None` while it runs.
     pub ended_ms: Option<u64>,
+    /// An Antigravity helper's task (7b.39, task t518), which its tab shows, since agy keeps no
+    /// transcript of it Hive reads; `None` for the others.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub prompt: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]

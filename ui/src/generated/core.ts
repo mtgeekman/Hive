@@ -1568,7 +1568,12 @@ startedMs: number,
 /**
  * When Hive read its end; `None` while it runs.
  */
-endedMs: number | null, };
+endedMs: number | null, 
+/**
+ * An Antigravity helper's task (7b.39, task t518), which its tab shows, since agy keeps no
+ * transcript of it Hive reads; `None` for the others.
+ */
+prompt?: string, };
 
 export type ForegroundShell = { toolUseId: string, taskId: string, };
 

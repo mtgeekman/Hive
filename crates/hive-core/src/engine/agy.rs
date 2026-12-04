@@ -561,6 +561,7 @@ impl AgySession {
                     effects.extend(self.write_call(call));
                 }
                 self.prompting = false;
+                helpers_ended(live, "done");
                 effects.extend(self.cancel_asked(live));
                 // The turn's reply, which an agent's caller reads (7b.39); failed when agy refused
                 // the message.
@@ -711,6 +712,7 @@ impl AgySession {
             Update::ToolCall { call, .. } => {
                 let mut effects = self.settle_text();
                 let call = *call;
+                helper_started(live, &call);
                 if call.ended() {
                     self.calls.remove(&call.id);
                     effects.extend(self.write_call(call));
@@ -877,6 +879,7 @@ impl AgySession {
         self.queued.clear();
         self.asked.clear();
         live.state.cards.clear();
+        helpers_ended(live, "stopped");
         if let Some(notice) = &live.state.notice
             && let Some(rest) = notice.strip_prefix("The claude process ended")
         {
@@ -904,6 +907,42 @@ fn cut(mut text: String) -> String {
         text.truncate(end);
     }
     text
+}
+
+/// agy's own tool for a helper agent (7b.39, task t518, probe a15).
+const HELPER_TOOL: &str = "invoke_subagent";
+
+/// A helper agy started (7b.39, task t518, option A): an agent of the session, named by the role
+/// the call gives it and holding its task, running from the call. agy reports no id or end of it,
+/// so the call's id stands for it, and the turn's end ends it ([`helpers_ended`]).
+fn helper_started(live: &mut LiveSession, call: &ToolCall) {
+    if call.name.as_deref() != Some(HELPER_TOOL)
+        || live.state.jobs.iter().any(|j| j.task_id == call.id)
+    {
+        return;
+    }
+    let input = call.raw_input.as_ref();
+    let text = |key: &str| input.and_then(|i| i[key].as_str()).map(str::to_owned);
+    live.state.jobs.push(super::LiveJob {
+        task_id: call.id.clone(),
+        tool_use_id: Some(call.id.clone()),
+        kind: "agent".into(),
+        description: text("Role").or_else(|| text("TypeName")),
+        state: "started".into(),
+        started_ms: now_ms(),
+        ended_ms: None,
+        prompt: text("Prompt"),
+    });
+    live.changed = true;
+}
+
+/// The turn ended, or the process: each helper still running ends as `state`.
+fn helpers_ended(live: &mut LiveSession, state: &str) {
+    for job in live.state.jobs.iter_mut().filter(|j| j.state == "started") {
+        job.state = state.to_owned();
+        job.ended_ms = Some(now_ms());
+        live.changed = true;
+    }
 }
 
 #[cfg(test)]

@@ -2076,6 +2076,7 @@ impl LiveSession {
             state: "started".to_owned(),
             started_ms: now_ms(),
             ended_ms: None,
+            prompt: None,
         });
     }
 

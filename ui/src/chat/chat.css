@@ -758,6 +758,14 @@
   color: var(--text-faint);
 }
 
+/* An Antigravity helper's task, in its tab (7b.39, task t518). */
+.sheet-prompt {
+  margin: 0;
+  font-size: 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 /* A tool row's head, and Open beside it (Phase 7b.2). */
 .tool-line {
   display: flex;
