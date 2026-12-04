@@ -286,7 +286,6 @@ mod tests {
             crate::project_tools::codex_tools(crate::project_tools::Served {
                 tasks: false,
                 agents: true,
-                claude_files: true,
             }),
         ] {
             let description = namespace["description"].as_str().unwrap();
@@ -366,7 +365,6 @@ mod tests {
                         crate::project_tools::Served {
                             tasks: false,
                             agents: true,
-                            claude_files: true,
                         },
                     ))
                 },
@@ -383,7 +381,6 @@ mod tests {
                         crate::project_tools::Served {
                             tasks: false,
                             agents: false,
-                            claude_files: true,
                         },
                     ))
                 },

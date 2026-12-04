@@ -210,7 +210,6 @@ fn with_the_task_lists_off_the_server_lists_no_task_tools() {
     let codex = crate::project_tools::codex_tools(crate::project_tools::Served {
         tasks: false,
         agents: true,
-        claude_files: true,
     })
     .to_string();
     assert!(

@@ -1146,8 +1146,6 @@ impl Owner {
         let agents = !entry.live.is_agent && self.agents_to_run_on();
         let entry = self.entries.get_mut(session).expect("ensured");
         entry.live.agent_tools = agents;
-        // Every tool of Hive's, those on Claude's own files too (the user's decision of
-        // 2026-12-04, reversing 2026-12-03's).
         entry.live.own_files = Some(crate::preview_tools::files_host(std::path::Path::new(
             &entry.target.cwd,
         )));
@@ -4602,9 +4600,6 @@ mod agent_tests {
         let (mut owner, _updates, _tmp, _events) = agy_owner();
         assert!(owner.agents_to_run_on());
         assert!(owner.entries["draft"].live.agent_tools);
-        // And the tools on Claude's own files, as every session (the user's decision of
-        // 2026-12-04, reversing 2026-12-03's).
-        assert!(owner.entries["draft"].live.served().claude_files);
         owner.stop("draft", Instant::now());
     }
     /// Review finding 8 (7b.38): a session's stop lets go of its bridge token, and a bridge's line
