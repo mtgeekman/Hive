@@ -19,7 +19,7 @@ import { useQuickMenu } from "./quickMenu";
 import type { ProjectCommand } from "../generated/core";
 import { COMMANDS_FOLD } from "../generated/core";
 import { DRAG_THRESHOLD } from "../hive/geometry";
-import { useHive } from "../store";
+import { useHive, featureOn } from "../store";
 import { Tip } from "./Tip";
 import "./notes.css";
 
@@ -323,7 +323,7 @@ function useRowDrag(list: RefObject<HTMLUListElement | null>, places: string, on
  * it must show.
  */
 export function CommandsDialog({ project, name }: { project: string; name: string }) {
-  const open = useHive((s) => s.commandsOpen === project);
+  const open = useHive((s) => s.commandsOpen === project && featureOn(s, "commands"));
   const read = useHive((s) => s.notes !== null);
   const failed = useHive((s) => s.notesFailed);
   if (!open) return null;

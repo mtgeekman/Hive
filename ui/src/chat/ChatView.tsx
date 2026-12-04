@@ -10,7 +10,7 @@ import type { SessionSummary, Whereabouts } from "../generated/core";
 import { freshness, tint } from "../hive/fade";
 import { GitButton } from "../terminal/GitMenu";
 import { GitPane } from "../terminal/GitPane";
-import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
+import { agentsPaneOpen, featureOn, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
 import { countText } from "../tasks/lists";
 import { TasksPane } from "./TasksPane";
 import { Composer } from "./Composer";
@@ -199,6 +199,9 @@ export function ChatView() {
   const backTo = useHive((s) => s.backTo);
   const openFocus = useHive((s) => s.openFocus);
   const previewOpen = useHive(previewIsOpen);
+  // The git pane and the preview, each a switch in Settings (7b.45, t552).
+  const gitOn = useHive((s) => featureOn(s, "git"));
+  const previewOn = useHive((s) => featureOn(s, "preview"));
   const claudeMdOpen = useHive((s) => s.claudeMdOpen);
   const skillsOpen = useHive((s) => s.skillsOpen);
   const agentsOpen = useHive((s) => s.agentsOpen);
@@ -286,11 +289,13 @@ export function ChatView() {
               <>
                 <Spend key="chat" projects={overview?.chat.folders.map((f) => f.key) ?? []} whose="the chats'" what="the chats have" />
                 <InstructionsButton project={view.project} />
-                <Tip text="A browser beside the chat">
-                  <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
-                    Preview
-                  </button>
-                </Tip>
+                {previewOn && (
+                  <Tip text="A browser beside the chat">
+                    <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+                      Preview
+                    </button>
+                  </Tip>
+                )}
               </>
             ) : (
               <NotesButtons project={view.project} compact={compact} />
@@ -316,12 +321,14 @@ export function ChatView() {
                 </button>
               </Tip>
             )}
-            <GitButton root={tile?.path ?? null} open={gitOpen} onToggle={() => setGitOpen(!gitOpen)} />
-            <Tip text="A browser beside the session">
-              <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
-                Preview
-              </button>
-            </Tip>
+            {gitOn && <GitButton root={tile?.path ?? null} open={gitOpen} onToggle={() => setGitOpen(!gitOpen)} />}
+            {previewOn && (
+              <Tip text="A browser beside the session">
+                <button type="button" className="button" aria-pressed={previewOpen} onClick={() => setPreviewOpen(!previewOpen)}>
+                  Preview
+                </button>
+              </Tip>
+            )}
             {tile && (
               <Tip text="This project's sessions and side jobs on one view">
                 <button type="button" className="button" onClick={() => openFocus(view.project)}>

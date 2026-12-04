@@ -8,6 +8,7 @@
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.
 
+import type { Features as FeatureSet } from "../generated/core";
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
@@ -533,7 +534,7 @@ export const SECTIONS = [
   { id: "terminal", label: "Terminal", settings: ["Open and close the terminal", "New terminals run"] },
   { id: "projects", label: "Projects", settings: ["Add project opens in", "New chats start in"] },
   { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session", "What a handoff asks the session"] },
-  { id: "features", label: "Features", settings: ["Task lists"] },
+  { id: "features", label: "Features", settings: ["Task lists", "Notes", "Commands", "Git", "Preview"] },
   { id: "about", label: "About", settings: ["Version", "Licences"] },
 ] as const satisfies readonly { id: SettingsSection; label: string; settings: readonly string[] }[];
 
@@ -696,6 +697,7 @@ function SectionBody({ section }: { section: SettingsSection }) {
 function Features() {
   const settings = useHive((s) => s.settings);
   const setTaskLists = useHive((s) => s.setTaskLists);
+  const setFeature = useHive((s) => s.setFeature);
   return (
     <>
       <label className="settings-row">
@@ -707,9 +709,27 @@ function Features() {
         sessions are not given those tools, and the lists stay as they are until you turn it on again. A session already running keeps what it started with until its
         process next starts.
       </p>
+      {FEATURE_ROWS.map(([name, label]) => (
+        <label key={name} className="settings-row">
+          <span>{label}</span>
+          <input type="checkbox" checked={settings?.features?.[name] ?? true} onChange={(e) => void setFeature(name, e.target.checked)} />
+        </label>
+      ))}
+      <p className="settings-note">
+        Each off hides its buttons and panes (Notes takes the wiki and repository links with it), and sessions that start from then on are not given its tools, which
+        saves tokens in each of their prompts; the git pane has none. The commands stay with the notes off. Nothing is deleted: turned on again, each is as it was.
+      </p>
     </>
   );
 }
+
+/** The features' switches (7b.45, t552), on by default. */
+const FEATURE_ROWS: readonly [keyof FeatureSet, string][] = [
+  ["notes", "Notes"],
+  ["commands", "Commands"],
+  ["git", "Git"],
+  ["preview", "Preview"],
+];
 
 /** How a session's conversation reads: its font, size, background and width. */
 function ConversationLook() {

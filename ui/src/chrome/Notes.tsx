@@ -13,7 +13,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Markdown } from "../chat/Markdown";
 import { errorText, ipc } from "../ipc";
-import { useHive } from "../store";
+import { useHive, featureOn } from "../store";
 import { InstructionsButton } from "./Instructions";
 import { Spend } from "./Spend";
 import { CommandsButton } from "./Commands";
@@ -63,29 +63,34 @@ export function NotesButtons({ project, compact = false }: { project: string; co
   const openNotes = useHive((s) => s.openNotes);
   const closeNotes = useHive((s) => s.closeNotes);
   const openLink = useHive((s) => s.openLink);
+  // Each a switch of its own in Settings (7b.45, t552): the commands keep working with the notes off.
+  const notes = useHive((s) => featureOn(s, "notes"));
+  const commands = useHive((s) => featureOn(s, "commands"));
   return (
     <>
       <Spend key={project} projects={[project]} />
-      {link && !compact && (
+      {notes && link && !compact && (
         <Tip text={link}>
           <button type="button" className="button" onClick={() => openLink(link)}>
             Wiki
           </button>
         </Tip>
       )}
-      {repo && !compact && (
+      {notes && repo && !compact && (
         <Tip text={repo}>
           <button type="button" className="button" onClick={() => openLink(repo)}>
             Repo
           </button>
         </Tip>
       )}
-      <Tip text="This project's notes, wiki link and repository link">
-        <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
-          Notes
-        </button>
-      </Tip>
-      <CommandsButton project={project} />
+      {notes && (
+        <Tip text="This project's notes, wiki link and repository link">
+          <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
+            Notes
+          </button>
+        </Tip>
+      )}
+      {commands && <CommandsButton project={project} />}
       {!compact && <InstructionsButton project={project} />}
     </>
   );
@@ -96,7 +101,7 @@ export function NotesButtons({ project, compact = false }: { project: string; co
  * editor opened on nothing would save over them (review RV3).
  */
 export function NotesPanel({ project, name }: { project: string; name: string }) {
-  const open = useHive((s) => s.notesOpen === project);
+  const open = useHive((s) => s.notesOpen === project && featureOn(s, "notes"));
   const read = useHive((s) => s.notes !== null);
   const failed = useHive((s) => s.notesFailed);
   if (!open) return null;

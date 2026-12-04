@@ -1417,6 +1417,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       const complete = !pending.has(session);
       return { session, items: structuredClone(items.slice(top, end < 0 ? items.length : end)), more: top > 0 || !complete, complete };
     },
+    async setFeatures(features) {
+      fake.calls.push(`setFeatures ${JSON.stringify(features)}`);
+      fake.settingsState = { ...fake.settingsState, features };
+      return structuredClone(fake.settingsState);
+    },
     async setCompactBanner(on) {
       fake.calls.push(`setCompactBanner ${on}`);
       fake.settingsState = { ...fake.settingsState, compactBanner: on };

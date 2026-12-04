@@ -49,6 +49,7 @@ import type {
   ProjectNotes,
   TaskList,
   OpenCount,
+  Features,
   UserChange,
   UserMessage,
   Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, SavedFile, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
@@ -164,6 +165,7 @@ export interface Ipc {
   setTasksFinishedShown(shown: boolean): Promise<Settings>;
   setShowThinking(show: boolean): Promise<Settings>;
   setCompactBanner(on: boolean): Promise<Settings>;
+  setFeatures(features: Features): Promise<Settings>;
   /** The user's notes on every project, by key. */
   notes(): Promise<Record<string, ProjectNotes>>;
   /** A project's task list (7b.33). */
@@ -551,6 +553,7 @@ export const tauriIpc: Ipc = {
   setTasksFinishedShown: (shown) => invoke("set_tasks_finished_shown", { shown }),
   setShowThinking: (show) => invoke("set_show_thinking", { show }),
   setCompactBanner: (on) => invoke("set_compact_banner", { on }),
+  setFeatures: (features) => invoke("set_features", { features }),
   notes: () => invoke("notes"),
   tasks: (key) => invoke("tasks", { key }),
   taskCounts: () => invoke("task_counts"),

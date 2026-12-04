@@ -10,7 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInstructions } from "../chrome/Instructions";
 import { useQuickMenu } from "../chrome/quickMenu";
 import { Tip } from "../chrome/Tip";
-import { agentsPaneOpen, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
+import { agentsPaneOpen, featureOn, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
 import { countText } from "../tasks/lists";
 
 /** What the header keeps beside its buttons: its padding, the hex, two gaps and a short name. */
@@ -73,8 +73,11 @@ export function useCompactHeader(h: HTMLElement | null, a: HTMLElement | null, b
 
 /** The buttons a narrow header folds away, as a menu; Esc closes it and stops no turn. */
 export function HeaderMore({ project, canFocus, running = 0 }: { project: string; canFocus: boolean; running?: number }) {
-  const link = useHive((s) => s.notes?.[project]?.link ?? null);
-  const repo = useHive((s) => s.notes?.[project]?.repo ?? null);
+  // Off in Settings, a feature's entries go (7b.45, t552).
+  const link = useHive((s) => (featureOn(s, "notes") ? (s.notes?.[project]?.link ?? null) : null));
+  const repo = useHive((s) => (featureOn(s, "notes") ? (s.notes?.[project]?.repo ?? null) : null));
+  const gitOn = useHive((s) => featureOn(s, "git"));
+  const previewOn = useHive((s) => featureOn(s, "preview"));
   const previewOpen = useHive(previewIsOpen);
   const activeAgentsOpen = useHive(agentsPaneOpen);
   const gitOpen = useHive(gitPaneOpen);
@@ -137,12 +140,16 @@ export function HeaderMore({ project, canFocus, running = 0 }: { project: string
               Tasks{openTasks ? ` (${countText(openTasks).short})` : ""}
             </button>
           )}
-          <button type="button" role="menuitemcheckbox" aria-checked={gitOpen} onClick={act(() => s().setGitOpen(!gitOpen))}>
-            Git
-          </button>
-          <button type="button" role="menuitemcheckbox" aria-checked={previewOpen} onClick={act(() => s().setPreviewOpen(!previewOpen))}>
-            Preview
-          </button>
+          {gitOn && (
+            <button type="button" role="menuitemcheckbox" aria-checked={gitOpen} onClick={act(() => s().setGitOpen(!gitOpen))}>
+              Git
+            </button>
+          )}
+          {previewOn && (
+            <button type="button" role="menuitemcheckbox" aria-checked={previewOpen} onClick={act(() => s().setPreviewOpen(!previewOpen))}>
+              Preview
+            </button>
+          )}
           {canFocus && (
             <button type="button" role="menuitem" onClick={act(() => s().openFocus(project))}>
               Focus project

@@ -78,6 +78,7 @@ import {
   type SpendLimits,
   type TaskList,
   type OpenCount,
+  type Features,
   type UserChange,
   type ElicitReply,
 } from "./generated/core";
@@ -742,6 +743,8 @@ export type HiveStore = {
   setShowThinking(show: boolean): void;
   /** The compact banner's switch in Settings (7b.45). */
   setCompactBanner(on: boolean): void;
+  /** One of the features' switches in Settings (7b.45, t552), for the sessions that start next. */
+  setFeature(name: keyof Features, on: boolean): Promise<void>;
   /** The sessions whose compact banner was dismissed, until each is under the mark again. */
   compactDismissed: Record<string, true>;
   setCompactDismissed(session: string, dismissed: boolean): void;
@@ -1213,8 +1216,13 @@ function paneShown(s: Room, pane: SidePane): boolean {
 }
 
 /** Whether the preview pane is open beside the session in view, as its project keeps it. */
-export function previewIsOpen(s: Room): boolean {
-  return paneShown(s, "preview");
+export function previewIsOpen(s: Room & Pick<HiveStore, "settings">): boolean {
+  return paneShown(s, "preview") && featureOn(s, "preview");
+}
+
+/** Whether a feature the user may turn off is on in Settings (7b.45, t552); on until read. */
+export function featureOn(s: Pick<HiveStore, "settings">, name: keyof Features): boolean {
+  return s.settings?.features?.[name] ?? true;
 }
 
 /** Whether the active agents pane is open beside the session in view, as its project keeps it. */
@@ -1233,8 +1241,8 @@ export function tasksOn(s: Pick<HiveStore, "settings">): boolean {
 }
 
 /** The git pane is open beside the shown project's chat (item 265). */
-export function gitPaneOpen(s: Room): boolean {
-  return paneShown(s, "git");
+export function gitPaneOpen(s: Room & Pick<HiveStore, "settings">): boolean {
+  return paneShown(s, "git") && featureOn(s, "git");
 }
 
 /**
@@ -3066,6 +3074,11 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setArtifacts(on) {
       pick({ artifacts: on });
       await kept(["artifacts"], () => ipc().setArtifacts(on));
+    },
+    async setFeature(name, on) {
+      const features = { ...(get().settings?.features ?? { notes: true, commands: true, git: true, preview: true }), [name]: on };
+      pick({ features });
+      await kept(["features"], () => ipc().setFeatures(features));
     },
     async setTaskLists(on) {
       pick({ taskLists: on });
