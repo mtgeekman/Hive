@@ -127,7 +127,8 @@ export function Sheet({ sheet, root }: { sheet: Shown; root: string | null }) {
         </div>
       )}
       {sheet.kind === "call" && <Inspector key={sheet.call} session={sheet.of ?? sheet.session} id={sheet.call} root={root} />}
-      {sheet.kind === "calls" && <Calls session={sheet.session} view={sheet.view} />}
+      {/* Its own state for each session, the subagents it expanded and their reads (7b.45 third round D). */}
+      {sheet.kind === "calls" && <Calls key={sheet.session} session={sheet.session} view={sheet.view} />}
       {job && sheet.kind === "job" && (
         <RowsOfJob.Provider value={{ session: sheet.session, job: sheet.job, ...(sheet.callName === undefined ? {} : { callName: sheet.callName }) }}>
           {/* A job a subagent ran is read from the subagent's transcript (item 221). */}

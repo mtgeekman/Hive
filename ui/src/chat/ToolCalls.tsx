@@ -180,10 +180,18 @@ function helperCall(call: CallRecord): boolean {
 function Timeline({ session, calls, since, open }: { session: string; calls: CallRecord[]; since: number | null; open: (call: CallRecord) => void }) {
   const openSheet = useHive((s) => s.openSheet);
   const openAgent = useHive((s) => s.openAgent);
+  const followSession = useHive((s) => s.followSession);
   const [expanded, setExpanded] = useState<Record<string, Expanded>>({});
   const expandedRef = useRef(expanded);
   expandedRef.current = expanded;
+  // Each read of an agent's calls takes a ticket; a reply holding an older one than the newest
+  // taken is stale.
+  const asked = useRef(0);
+  const newestTaken = useRef<Record<string, number>>({});
   const toggle = (agent: string) => {
+    // A collapse outdates every read on its way.
+    const ask = ++asked.current;
+    newestTaken.current[agent] = ask;
     if (expanded[agent]) {
       const { [agent]: _gone, ...rest } = expanded;
       void _gone;
@@ -194,7 +202,10 @@ function Timeline({ session, calls, since, open }: { session: string; calls: Cal
     openAgent(session, agent)
       .then(async (view) => ({ view, calls: await ipc().toolCalls(view) }))
       .then(
-        (read) => setExpanded((was) => (was[agent] ? { ...was, [agent]: read } : was)),
+        (read) => {
+          if (ask < (newestTaken.current[agent] ?? 0)) return;
+          setExpanded((was) => (was[agent] ? { ...was, [agent]: read } : was));
+        },
         (e: unknown) => setExpanded((was) => (was[agent] ? { ...was, [agent]: { failed: errorText(e) } } : was)),
       );
   };
@@ -204,28 +215,28 @@ function Timeline({ session, calls, since, open }: { session: string; calls: Cal
   const setZoom = useHive((s) => s.setTimelineZoom);
   const zoom: number = ZOOMS.find((z) => z === saved) ?? ZOOMS[1];
   // An expanded subagent's calls are read again as the session's are (7b.45 review finding 5), and
-  // every few seconds while one of them runs, since a foreground subagent's session writes
-  // nothing while it works (re-review). A reply older than the newest asked for is dropped.
-  const asked = useRef(0);
+  // every few seconds while its Agent call runs, since a foreground subagent's session writes
+  // nothing while it works (re-review; third round B). Its transcript is followed first, which
+  // reads what it wrote since: core's calls are as last read (third round A). A reply older than
+  // the newest taken, or asked before a collapse, is dropped (third round C).
   const readAgain = useCallback(() => {
     for (const [agent, read] of Object.entries(expandedRef.current)) {
       if (typeof read !== "object" || "failed" in read) continue;
       const ask = ++asked.current;
-      ipc()
-        .toolCalls(read.view)
+      void followSession(read.view)
+        .then(() => ipc().toolCalls(read.view))
         .then(
           (again) => {
-            if (ask < newestTaken.current[agent]!) return;
+            if (ask < (newestTaken.current[agent] ?? 0)) return;
             newestTaken.current[agent] = ask;
             setExpanded((was) => (was[agent] && typeof was[agent] === "object" && !("failed" in was[agent]) ? { ...was, [agent]: { view: read.view, calls: again } } : was));
           },
           () => undefined,
         );
     }
-  }, []);
-  const newestTaken = useRef<Record<string, number>>({});
+  }, [followSession]);
   useEffect(readAgain, [calls, readAgain]);
-  const subRunning = Object.values(expanded).some((e) => typeof e === "object" && !("failed" in e) && e.calls.some((c) => c.ended === null));
+  const subRunning = calls.some((c) => c.ended === null && expanded[c.id] !== undefined && stillRunning(c.started, since));
   useEffect(() => {
     if (!subRunning) return;
     const timer = setInterval(readAgain, SUB_REREAD_MS);

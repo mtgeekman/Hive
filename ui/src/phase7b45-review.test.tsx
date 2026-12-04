@@ -123,7 +123,7 @@ describe("7b.45 review", () => {
     await waitFor(() => expect(sub()?.classList.contains("open")).toBe(false));
   });
 
-  test("re-review 1: an expanded subagent still running is read again with the session unchanged", async () => {
+  test("re-review 1 (third round A, B): an expanded subagent is followed while its Agent call runs, the session unchanged", async () => {
     const T = Date.now();
     const call = (id: string, name: string, from: number, to: number | null, job: string | null = null): CallRecord => ({
       id,
@@ -138,13 +138,21 @@ describe("7b.45 review", () => {
       inputBytes: 1,
       outputBytes: to === null ? null : 1,
     });
+    // As core: the subagent's calls are as last read, and a follow of its transcript reads what
+    // it wrote since (third round A).
     let childEnded = false;
+    let read = false;
     setIpc({
       ...createFake({ now: T }),
-      toolCalls: async (session: string) => (session === "s" ? [call("t1", "Agent", 0, null, "agent")] : [call("c1", "Bash", 1, childEnded ? 3 : null)]),
+      toolCalls: async (session: string) => (session === "s" ? [call("t1", "Agent", 0, null, "agent")] : [call("c1", "Bash", 1, read ? 3 : null)]),
       openAgent: async () => ({ session: "agent:t1", items: [], more: false, complete: true }),
+      followSession: async (session: string) => {
+        if (session === "agent:t1" && childEnded) read = true;
+      },
     });
     act(() => useHive.setState({ sessions: { s: { items: [], more: false, complete: true, loading: false, waiting: false, error: null } } as never }));
+    // The session's turn works while its foreground subagent does.
+    act(() => useHive.setState({ live: { s: { turn: { kind: "working", sinceMs: T - 1000 } } } as never }));
     render(<Calls session="s" view="timeline" />);
     fireEvent.click(await screen.findByRole("button", { name: "Show the subagent's calls" }));
     const sub = () => document.querySelector(".timeline-bar.sub");
