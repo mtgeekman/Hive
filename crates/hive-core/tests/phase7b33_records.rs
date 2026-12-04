@@ -88,15 +88,16 @@ fn a_startup_with_nothing_to_drop_writes_nothing() {
     assert_eq!(fs::metadata(&file).unwrap().modified().unwrap(), written);
 }
 
-/// 7b.33: the task lists are off until the user turns them on, and the switch is kept.
+/// 7b.33: the switch is kept. Since 7b.45 (the user, 2026-12-04) the task lists are on until the
+/// user turns them off; off by default before.
 #[test]
-fn the_task_lists_are_off_until_turned_on_and_the_switch_is_kept() {
+fn the_task_lists_are_on_until_turned_off_and_the_switch_is_kept() {
     let tmp = tempfile::tempdir().unwrap();
     let mut state = open(&tmp);
-    assert!(!state.settings().task_lists);
-    assert!(state.set_task_lists(true).unwrap().task_lists);
+    assert!(state.settings().task_lists.is_on());
+    assert!(!state.set_task_lists(false).unwrap().task_lists.is_on());
     drop(state);
-    assert!(open(&tmp).settings().task_lists);
+    assert!(!open(&tmp).settings().task_lists.is_on());
 }
 
 /// 7b.34: a project's sub-projects hidden in the rail, and the Tasks pane's finished phases, are

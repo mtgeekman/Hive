@@ -1300,7 +1300,7 @@ impl State {
             artifacts: settings.artifacts,
             notes: self.notes_store(),
             tasks: self.tasks.clone(),
-            task_lists: settings.task_lists,
+            task_lists: settings.task_lists.is_on(),
             editors: self.editors.clone(),
         }
     }
@@ -1407,7 +1407,9 @@ impl State {
     /// Turns the task lists on or off (7b.33): the Tasks button and pane, and a session's task
     /// tools from its process's next start. The lists stay in their file either way.
     pub fn set_task_lists(&mut self, on: bool) -> Result<Settings, String> {
-        let saved = self.settings.change(|s| s.task_lists = on);
+        let saved = self
+            .settings
+            .change(|s| s.task_lists = crate::settings::On(on));
         saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }

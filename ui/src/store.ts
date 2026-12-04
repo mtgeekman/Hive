@@ -203,7 +203,7 @@ const NO_SETTINGS: Settings = {
   localSessions: {},
   agentSessions: [],
   agentParents: {},
-  taskLists: false,
+  taskLists: true,
   hiddenSubprojects: [],
   tasksFinishedShown: false,
   chatFolder: null,
@@ -1218,7 +1218,7 @@ export function tasksPaneOpen(s: Room & Pick<HiveStore, "settings">): boolean {
   return paneShown(s, "tasks") && tasksOn(s);
 }
 
-/** The task lists are on in Settings (7b.33, off by default). */
+/** The task lists are on in Settings (7b.33; on by default since 7b.45); off until the settings are read. */
 export function tasksOn(s: Pick<HiveStore, "settings">): boolean {
   return s.settings?.taskLists ?? false;
 }

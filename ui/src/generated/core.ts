@@ -648,7 +648,8 @@ agentSessions: Array<string>,
 agentParents: { [key in string]: string }, 
 /**
  * Since version 28 (7b.33, the user's request of 2026-11-16): the project task lists, the
- * Tasks button and pane and a session's task tools. Off until the user turns it on.
+ * Tasks button and pane and a session's task tools. On until the user turns it off (7b.45,
+ * the user's choice of 2026-12-04; off by default before).
  */
 taskLists: boolean, 
 /**

@@ -213,9 +213,11 @@ pub struct Settings {
     #[serde(default)]
     pub agent_parents: std::collections::BTreeMap<String, String>,
     /// Since version 28 (7b.33, the user's request of 2026-11-16): the project task lists, the
-    /// Tasks button and pane and a session's task tools. Off until the user turns it on.
+    /// Tasks button and pane and a session's task tools. On until the user turns it off (7b.45,
+    /// the user's choice of 2026-12-04; off by default before).
     #[serde(default)]
-    pub task_lists: bool,
+    #[ts(type = "boolean")]
+    pub task_lists: On,
     /// Since version 29 (7b.34, the user's request): the projects whose sub-projects the rail
     /// does not list, by key, kept across restarts. The Hive view's tiles are not changed.
     #[serde(default)]
@@ -468,6 +470,24 @@ pub fn is_colour(colour: &str) -> bool {
         && colour[1..].chars().all(|c| c.is_ascii_hexdigit())
 }
 
+/// A switch that is on until the user turns it off (7b.45): its default, for a new install and a
+/// file from before it, is on; it is kept as a plain `true` or `false`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct On(pub bool);
+
+impl Default for On {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+impl On {
+    pub fn is_on(self) -> bool {
+        self.0
+    }
+}
+
 pub struct SettingsStore {
     dir: PathBuf,
     settings: Settings,
@@ -532,6 +552,34 @@ mod tests {
     use std::fs;
 
     use super::*;
+
+    /// 7b.45 (the user, 2026-12-04): the task lists are on until the user turns them off: in a
+    /// new install, and in a file from before they existed; a saved value stays, either way.
+    #[test]
+    fn the_task_lists_are_on_unless_turned_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let (store, _) = SettingsStore::load(dir.path());
+        assert!(store.settings().task_lists.is_on(), "a new install");
+        fs::write(dir.path().join(FILE), r#"{"version": 27}"#).unwrap();
+        let (store, _) = SettingsStore::load(dir.path());
+        assert!(
+            store.settings().task_lists.is_on(),
+            "a file from before them"
+        );
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"version": 30, "taskLists": false}"#,
+        )
+        .unwrap();
+        let (mut store, _) = SettingsStore::load(dir.path());
+        assert!(!store.settings().task_lists.is_on(), "turned off stays off");
+        store.change(|s| s.timeline_zoom = Some(5)).unwrap();
+        let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(
+            text.contains("\"taskLists\": false"),
+            "saved as a plain bool: {text}"
+        );
+    }
 
     #[test]
     fn a_missing_file_is_the_defaults() {
