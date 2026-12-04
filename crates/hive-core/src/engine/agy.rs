@@ -712,7 +712,10 @@ impl AgySession {
             Update::ToolCall { call, .. } => {
                 let mut effects = self.settle_text();
                 let call = *call;
-                helper_started(live, &call);
+                // A helper a load replays is the past's (7b.39 review finding 3).
+                if self.ready {
+                    helper_started(live, &call);
+                }
                 if call.ended() {
                     self.calls.remove(&call.id);
                     effects.extend(self.write_call(call));

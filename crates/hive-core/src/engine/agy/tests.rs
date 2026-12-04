@@ -756,3 +756,37 @@ fn a15_a_helper_stops_with_its_process() {
     assert_eq!(job.state, "stopped");
     assert!(job.ended_ms.is_some());
 }
+
+/// 7b.39 review finding 3: a helper a load replays is the past's, not a running one; it would
+/// stay running, since a load ends with no turn's end.
+#[test]
+fn a_replayed_helper_does_not_run() {
+    let session = "efde7b82-2ef4-459a-b79b-e294dcd72d14";
+    let mut agy = AgySession::new(
+        Begin::Load(session.into()),
+        "E:/p",
+        AgySettings::default(),
+        Log::new(),
+    );
+    let mut live = LiveSession::new("s", Instant::now());
+    let now = Instant::now();
+    agy.spawned(&mut live, 7);
+    let helper = serde_json::json!({"jsonrpc": "2.0", "method": "session/update", "params": {
+        "sessionId": session, "update": {"sessionUpdate": "tool_call",
+        "toolCallId": "call_9", "name": "invoke_subagent", "status": "completed",
+        "rawInput": {"Prompt": "p", "Role": "r", "TypeName": "self"}}}});
+    for line in agent_lines("a06-load") {
+        if line.contains("\"id\":2") {
+            agy.on_message(&mut live, parse(&helper.to_string()), now);
+        }
+        agy.on_message(&mut live, parse(&line), now);
+        if line.contains("\"id\":2") {
+            break;
+        }
+    }
+    assert!(
+        live.state.jobs.iter().all(|j| j.state != "started"),
+        "{:?}",
+        live.state.jobs
+    );
+}
