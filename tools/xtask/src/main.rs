@@ -639,6 +639,24 @@ fn run_launch_bench(exe: PathBuf, runs: usize, check: bool, maximized: bool) -> 
             told.join(", ")
         );
     }
+    // A slow launch's own moments, beside the medians (7b.45: a tail of slow launches, whose
+    // medians said nothing of where they went).
+    for (i, run) in runs.iter().enumerate() {
+        if run.launch_ms > 800.0 && !run.moments.is_empty() {
+            let told: Vec<String> = run
+                .moments
+                .iter()
+                .map(|(name, at)| format!("{name} {at:.0}"))
+                .collect();
+            println!(
+                "a slow launch, run {} ({:.0} ms; since main() {:.0}): {}",
+                i + 1,
+                run.launch_ms,
+                run.since_main_ms,
+                told.join(", ")
+            );
+        }
+    }
     if let Some(last) = runs.last().filter(|r| !r.store_sizes.is_empty()) {
         let fields: Vec<String> = last
             .store_sizes
