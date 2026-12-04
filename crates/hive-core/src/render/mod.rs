@@ -173,6 +173,11 @@ pub struct ToolCall {
     pub subject: Option<String>,
     /// On an Agent or Task call: the subagent type asked for.
     pub agent: Option<String>,
+    /// On an Agent or Task call: the model it asked for (its `model` input), when it named one
+    /// (7b.45, t555).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub asked_model: Option<String>,
     /// The call asked to run in the background (`run_in_background`).
     pub background: bool,
     /// The side job the call starts, if it starts one: `agent` (a subagent) or `shell` (a shell
@@ -485,6 +490,11 @@ pub struct SideJob {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub resumes: Option<u32>,
+    /// A subagent's: the model its call asked for, when it named one (7b.45, t555); the model it
+    /// ran on is its own transcript's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub model: Option<String>,
 }
 
 /// A Skill call with no result read yet, as [`crate::skill_fork::running_fork`] looks for its

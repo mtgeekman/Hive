@@ -134,6 +134,7 @@ fn item_of(entry: Entry, pos: u64, len: u64) -> Item {
                 name,
                 subject: title,
                 agent: None,
+                asked_model: None,
                 background: false,
                 job: None,
                 job_state: None,

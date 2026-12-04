@@ -2252,15 +2252,21 @@ impl Transcript {
                                 self.polls.insert(tool);
                             }
                             let input = serde_json::to_string(&t.input).unwrap_or_default();
-                            let agent = matches!(t.name.as_str(), "Agent" | "Task")
-                                .then(|| t.input.get("subagent_type").and_then(Value::as_str))
-                                .flatten()
-                                .map(str::to_owned);
+                            let spawns = matches!(t.name.as_str(), "Agent" | "Task");
+                            let asked = |key: &str| {
+                                spawns
+                                    .then(|| t.input.get(key).and_then(Value::as_str))
+                                    .flatten()
+                                    .map(str::to_owned)
+                            };
+                            let agent = asked("subagent_type");
+                            let asked_model = asked("model");
                             let background =
                                 t.input.get("run_in_background") == Some(&Value::Bool(true));
                             ReplyBlock::Tool(Box::new(ToolCall {
                                 subject: subject(&t.name, &t.input),
                                 agent,
+                                asked_model,
                                 background,
                                 job: job(&t.name, background).map(|(kind, _)| kind.to_owned()),
                                 job_state: None,
@@ -2861,6 +2867,7 @@ fn side_job(
         task: None,
         forked: None,
         resumes: None,
+        model: call.asked_model.clone(),
     }
 }
 

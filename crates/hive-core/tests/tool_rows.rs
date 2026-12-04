@@ -407,7 +407,8 @@ fn facts_come_from_the_active_branch() {
                 ended: None,
                 task: None,
                 forked: None,
-                resumes: None
+                resumes: None,
+                model: None
             },
             SideJob {
                 id: "t7".into(),
@@ -419,7 +420,8 @@ fn facts_come_from_the_active_branch() {
                 ended: time(15),
                 task: None,
                 forked: None,
-                resumes: None
+                resumes: None,
+                model: None
             },
         ]
     );

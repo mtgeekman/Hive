@@ -3220,6 +3220,19 @@
 }
 
 /* An Active agents tab's status bar (item 263). */
+/* Show all in the Active agents pane (7b.45, t555): every agent the session ran. */
+.agents-show-all {
+  display: flex;
+  justify-content: flex-end;
+  padding: 2px 8px 0;
+  font-size: 12px;
+}
+
+.agents-show-all .button[aria-pressed="true"] {
+  color: var(--honey-text);
+  border-color: var(--honey-edge);
+}
+
 .agent-status {
   display: flex;
   flex-wrap: wrap;

@@ -198,6 +198,7 @@ impl Codex {
                     task: None,
                     forked: None,
                     resumes: None,
+                    model: None,
                 })
             })
             .collect()
@@ -786,6 +787,7 @@ fn tool(
         name: name.to_owned(),
         subject,
         agent: None,
+        asked_model: None,
         background: false,
         job: None,
         job_state: None,

@@ -1437,3 +1437,28 @@ fn a_failed_skill_call_is_known_not_to_have_forked() {
         .unwrap();
     assert_eq!((job.state.as_str(), job.forked), ("failed", Some(false)));
 }
+
+/// 7b.45 (t555, the user's report of 2026-12-04: agents seemed to run on the wrong model): a
+/// subagent's side job says the model its Agent call asked for, when the call names one.
+#[test]
+fn a_subagents_job_says_the_model_its_call_asked_for() {
+    let asked = json!({"type": "tool_use", "id": "t2", "name": "Agent",
+        "input": {"description": "cheap look", "subagent_type": "Explore", "prompt": "go",
+                  "model": "haiku"}});
+    let lines: Vec<String> = [
+        prompt("p1", None, "look"),
+        reply(
+            "a1",
+            "p1",
+            "m1",
+            json!([agent("t1", "default model"), asked]),
+        ),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let jobs = forward(&lines).facts().jobs;
+    let model = |id: &str| jobs.iter().find(|j| j.id == id).unwrap().model.clone();
+    assert_eq!(model("t1"), None);
+    assert_eq!(model("t2").as_deref(), Some("haiku"));
+}

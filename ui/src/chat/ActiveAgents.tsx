@@ -11,6 +11,7 @@
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
 import { AGENTS_RECENT_DEFAULT, type AgentRun, type LiveState, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
+import { holders } from "../chats";
 import { type HiveStore, processRuns, sessionEngine, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
 import { sideJobs } from "./RightPanel";
@@ -141,6 +142,8 @@ export function AgentStatus({ job, rows, window = null }: { job: SideJob; rows: 
     <div className="agent-status mono" role="status" aria-label="Agent status">
       <span title={job.started ? wholeTime(job.started) : undefined}>Started {clockTime(job.started) ?? "at a time not known"}</span>
       <span>{running ? `Running ${ran ?? ""}`.trim() : `${ENDED[job.state] ?? job.state}${ran ? ` after ${ran}` : ""}`}</span>
+      {/* The model the call asked for beside the one it ran on (7b.45, t555). */}
+      {job.model && <span>Asked for {job.model}</span>}
       <span>{model ?? "Model not known yet"}</span>
       {context !== null && <span>{window ? `${tokens(context).replace(/ tokens$/, "")} of ${tokens(window)}` : tokens(context)}</span>}
     </div>
@@ -165,7 +168,16 @@ export function runAsJob(run: AgentRun, serverName: string | null): SideJob {
     started: new Date(run.startedMs).toISOString(),
     ended: going || run.endedMs === null ? null : new Date(run.endedMs).toISOString(),
     task: null,
+    model: serverName ?? agentName(run.model),
   };
+}
+
+/**
+ * An agent `session` started through Hive's agent tools in an earlier run (7b.45, t555): Hive's
+ * record names it (`agentParents`), its title the overview's; its model is its own transcript's.
+ */
+function earlierRun(id: string, title: string | null): SideJob {
+  return { id, kind: "run", name: title ?? id, detail: null, state: "done", started: null, ended: null, task: null };
 }
 
 /**
@@ -230,14 +242,24 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
   const runs = live?.agents ?? NO_RUNS;
   const servers = useHive((s) => s.settings?.localServers);
   const agy = useHive((s) => sessionEngine(s, session) === "antigravity");
-  const jobs = useMemo(
-    () =>
-      newestFirst([
-        ...recentAgents(sideJobs(history ?? [], live, up), now, minutes),
-        ...runs.filter((run) => recentRun(run, now, minutes)).map((run) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null)),
-      ]).filter((job) => !closed.has(job.id)),
-    [history, live, up, now, minutes, closed, runs, servers],
-  );
+  // Every agent the session ran, not only the last minutes' (7b.45, t555).
+  const [all, setAll] = useState(false);
+  const parents = useHive((s) => s.settings?.agentParents);
+  const overview = useHive((s) => s.overview);
+  const jobs = useMemo(() => {
+    const named = (run: AgentRun) => runAsJob(run, servers?.find((k) => k.id === run.model)?.name ?? null);
+    const titled = (id: string) => holders(overview).flatMap((t) => t.sessions).find((x) => x.id === id)?.title ?? null;
+    const earlier = all
+      ? Object.entries(parents ?? {})
+          .filter(([agent, parent]) => parent === session && !runs.some((r) => r.session === agent))
+          .map(([agent]) => earlierRun(agent, titled(agent)))
+      : [];
+    return newestFirst([
+      ...(all ? sideJobs(history ?? [], live, up).filter(isAgent) : recentAgents(sideJobs(history ?? [], live, up), now, minutes)),
+      ...(all ? runs : runs.filter((run) => recentRun(run, now, minutes))).map(named),
+      ...earlier,
+    ]).filter((job) => !closed.has(job.id));
+  }, [history, live, up, now, minutes, closed, runs, servers, all, parents, overview, session]);
   const shown = jobs.find((job) => job.id === chosen) ?? jobs[0] ?? null;
   // The context window of the server an agent of Hive's tools runs on (7b.32); none for a subagent
   // or a Codex agent.
@@ -253,6 +275,11 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
   return (
     <section className="side-pane active-agents" aria-label="Active agents" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
       <AgentsGrip width={width} onDrag={setDragged} />
+      <div className="agents-show-all">
+        <button type="button" className="button bare" aria-pressed={all} onClick={() => setAll(!all)}>
+          Show all
+        </button>
+      </div>
       <div className="preview-tabs" role="tablist" aria-label="Agents">
         {jobs.map((job) => {
           const name = tabTitle(job);

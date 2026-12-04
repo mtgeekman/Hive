@@ -97,6 +97,11 @@ subject: string | null,
  */
 agent: string | null, 
 /**
+ * On an Agent or Task call: the model it asked for (its `model` input), when it named one
+ * (7b.45, t555).
+ */
+askedModel?: string, 
+/**
  * The call asked to run in the background (`run_in_background`).
  */
 background: boolean, 
@@ -394,7 +399,12 @@ forked?: boolean,
  * A subagent's: how many times a SendMessage resumed it (item 245); its state and end are
  * the newest resume's. `None` when none has.
  */
-resumes?: number, };
+resumes?: number, 
+/**
+ * A subagent's: the model its call asked for, when it named one (7b.45, t555); the model it
+ * ran on is its own transcript's.
+ */
+model?: string, };
 
 export type SkillTurn = { 
 /**

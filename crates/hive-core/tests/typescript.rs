@@ -58,6 +58,7 @@ fn no_body_field_collides_with_the_tag() {
                     name: "Bash".into(),
                     subject: None,
                     agent: None,
+                    asked_model: None,
                     background: false,
                     job: None,
                     job_state: None,
