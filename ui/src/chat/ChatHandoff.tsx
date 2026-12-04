@@ -71,6 +71,7 @@ function ProjectPicker() {
   const asked = useHive((s) => s.chatHandoff)!;
   const tiles = useHive((s) => s.overview?.tiles);
   const pickChatHandoff = useHive((s) => s.pickChatHandoff);
+  const pickChatHandoffFolder = useHive((s) => s.pickChatHandoffFolder);
   const close = useHive((s) => s.closeChatHandoff);
   const [filter, setFilter] = useState("");
   const [chosen, setChosen] = useState<string | null>(null);
@@ -131,6 +132,19 @@ function ProjectPicker() {
           {shown.length === 0 && <li className="chat-handoff-none">No project matches</li>}
         </ul>
         <div className="chat-handoff-actions">
+          {/* A folder that is no project yet, as Add project picks one (7b.39). */}
+          {start && (
+            <button
+              type="button"
+              className="button chat-handoff-new"
+              onClick={() => {
+                const text = asked.text;
+                void pickChatHandoffFolder((id) => prefill(id, text));
+              }}
+            >
+              New project...
+            </button>
+          )}
           <button type="button" className="button" onClick={close}>
             Cancel
           </button>

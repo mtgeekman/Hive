@@ -29,7 +29,7 @@ export function holders(overview: Overview | null | undefined): Holder[] {
 }
 
 /** The same path, as Windows compares it. */
-function samePath(a: string, b: string): boolean {
+export function samePath(a: string, b: string): boolean {
   const norm = (p: string) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
   return norm(a) === norm(b);
 }

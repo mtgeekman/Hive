@@ -80,7 +80,7 @@ import {
   type ElicitReply,
 } from "./generated/core";
 import { openItems } from "./tasks/lists";
-import { holders, isChat, isChatSession } from "./chats";
+import { holders, isChat, isChatSession, samePath } from "./chats";
 import { type FocusSet, setKey } from "./focus/sets";
 import { periodStarts } from "./chrome/spendLimits";
 import { goalNotice } from "./chrome/usageGoal";
@@ -975,6 +975,14 @@ export type HiveStore = {
   closeChatHandoff(): void;
   /** The project picked: Start in project opens a new session there, Save to notes its dialog. */
   pickChatHandoff(project: string): string | null;
+  /**
+   * Start in project's New project (7b.39, the user's request of 2026-12-03): a folder picked as
+   * Add project picks one, and the new session opens there; a folder already a project starts
+   * there as picking it from the list does, and a chat's folder is refused. Null when nothing
+   * opened (the picker cancelled, or refused), the dialog staying. `opened` runs with the new
+   * session's id in the same step that makes it, before its composer mounts (as `prefill` needs).
+   */
+  pickChatHandoffFolder(opened: (session: string) => void): Promise<string | null>;
   /** The chat each session started by Start in project came from, for its banner. */
   fromChat: Record<string, string>;
   /** A new session in `from`'s folder on `model` (a picker's value), `text` its first message. */
@@ -3603,6 +3611,35 @@ export const useHive = create<HiveStore>()((set, get) => {
       // Nothing is sent: the message waits in the new session's box for the user's Send.
       set({ chatHandoff: null });
       const id = get().newSession(tile.key, tile.path ?? tile.key);
+      set({ fromChat: { ...get().fromChat, [id]: asked.from } });
+      return id;
+    },
+    async pickChatHandoffFolder(opened) {
+      const asked = get().chatHandoff;
+      if (!asked || asked.action !== "start") return null;
+      let folder: string | null;
+      try {
+        folder = await ipc().pickFolder();
+      } catch (e) {
+        set({ error: errorText(e) });
+        return null;
+      }
+      // Cancelled, or the dialog closed while the picker was open.
+      if (folder === null || get().chatHandoff !== asked) return null;
+      const known = get().overview?.tiles.find((t) => samePath(t.path ?? t.key, folder));
+      if (known) {
+        const id = get().pickChatHandoff(known.key);
+        if (id !== null) opened(id);
+        return id;
+      }
+      if (isChat(get().overview, folder)) {
+        set({ error: "That folder holds Hive's chats, and a chat is no project. Pick another folder." });
+        return null;
+      }
+      // Nothing is sent: the message waits in the new session's box for the user's Send.
+      set({ chatHandoff: null });
+      const id = get().newSession(folder, folder);
+      opened(id);
       set({ fromChat: { ...get().fromChat, [id]: asked.from } });
       return id;
     },
