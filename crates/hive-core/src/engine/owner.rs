@@ -2329,8 +2329,11 @@ impl Owner {
                 continue;
             };
             let live = &entry.live;
-            // A Codex agent's task waits for its thread before any turn runs (7b.30).
-            let busy = live.turn_owed() || entry.codex.as_ref().is_some_and(|c| c.waiting());
+            // A Codex agent's task waits for its thread before any turn runs (7b.30), an
+            // Antigravity one's for its session (7b.39 review finding 2).
+            let busy = live.turn_owed()
+                || entry.codex.as_ref().is_some_and(|c| c.waiting())
+                || entry.agy.as_ref().is_some_and(|a| a.waiting());
             let alive = entry.child.is_some() || live.state.process == Process::Starting;
             let failed = live.last_reply.as_ref().is_some_and(|(_, failed)| *failed);
             let state = if run.stopped {
@@ -4776,6 +4779,21 @@ mod agent_tests {
             queued.last().map(String::as_str),
             Some("And then?"),
             "{queued:?}"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.39 review finding 2: an Antigravity agent whose task waits for agy to open its session
+    /// is running, not done, as a Codex agent waiting for its thread.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agy_agent_waiting_for_its_session_runs() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        r.owner.settle_runs(Instant::now());
+        assert_eq!(
+            r.owner.entries["parent"].live.state.agents[0].state,
+            AgentState::Running
         );
         r.owner.stop(&agent, Instant::now());
     }
