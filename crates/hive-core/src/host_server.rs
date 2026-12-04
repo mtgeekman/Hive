@@ -7,16 +7,17 @@
 use serde_json::{Value, json};
 
 /// One of Hive's tool servers.
-pub struct Server<T> {
+pub struct Server<'a, T> {
     /// Its tools are `mcp__<name>__<tool>`. The CLI keeps servers by name, so each is named so
     /// that a user's own server is unlikely to share it.
     pub name: &'static str,
     /// What the server tells the model about itself (MCP's `instructions`).
-    pub instructions: &'static str,
-    /// The tools, as `tools/list` answers them.
-    pub tools: fn() -> Value,
+    pub instructions: &'a str,
+    /// The tools, as `tools/list` answers them. Borrowed, so a server made for one session can
+    /// serve the tools its switches leave (7b.45).
+    pub tools: &'a dyn Fn() -> Value,
     /// Reads a call's arguments into the server's own tool, or says what is wrong with them.
-    pub read: fn(&str, &Value) -> Result<T, String>,
+    pub read: &'a dyn Fn(&str, &Value) -> Result<T, String>,
 }
 
 /// What a server makes of one JSON-RPC message.
@@ -50,7 +51,7 @@ pub enum Outcome {
 }
 
 /// Reads one message from the CLI to `server`.
-pub fn handle<T>(message: &Value, server: &Server<T>) -> Handled<T> {
+pub fn handle<T>(message: &Value, server: &Server<'_, T>) -> Handled<T> {
     let id = message.get("id").cloned();
     let method = message.get("method").and_then(Value::as_str).unwrap_or("");
     let params = message.get("params").cloned().unwrap_or(Value::Null);
@@ -112,7 +113,7 @@ pub const CODEX_DESCRIPTION_MAX: usize = 1024;
 /// namespace is the server's name, its description what Codex is told about the server (at most
 /// [`CODEX_DESCRIPTION_MAX`]: a server's own instructions may be longer, and say what is true of
 /// a Claude session only), and each tool a function with the schema `tools/list` gives it.
-pub fn codex_namespace<T>(server: &Server<T>, description: &str) -> Value {
+pub fn codex_namespace<T>(server: &Server<'_, T>, description: &str) -> Value {
     let tools: Vec<Value> = (server.tools)()
         .as_array()
         .into_iter()
@@ -208,11 +209,11 @@ mod tests {
             "properties": {}}, "annotations": {"readOnlyHint": true}}, {"name": "bare"}])
     }
 
-    const SERVER: Server<()> = Server {
+    const SERVER: Server<'static, ()> = Server {
         name: "hive-test",
         instructions: "What it is.",
-        tools,
-        read: |_, _| Ok(()),
+        tools: &tools,
+        read: &|_, _| Ok(()),
     };
 
     #[test]

@@ -90,9 +90,6 @@ impl Served {
 }
 
 const INSTRUCTIONS: &str = concat!(instructions_base!(), agents_sentence!(), tasks_sentence!());
-const INSTRUCTIONS_NO_TASKS: &str = concat!(instructions_base!(), agents_sentence!());
-const INSTRUCTIONS_NO_AGENTS: &str = concat!(instructions_base!(), tasks_sentence!());
-const INSTRUCTIONS_NEITHER: &str = instructions_base!();
 const CODEX_INSTRUCTIONS: &str = concat!(codex_base!(), agents_sentence!());
 const CODEX_INSTRUCTIONS_NO_AGENTS: &str = codex_base!();
 
@@ -185,77 +182,11 @@ const CLAUDE_MD_MAX_CHARS: usize = 500_000;
 /// What the server makes of one JSON-RPC message.
 pub type Handled = host_server::Handled<ProjectTool>;
 
-const PROJECT: Server<ProjectTool> = Server {
+const PROJECT: Server<'static, ProjectTool> = Server {
     name: SERVER,
     instructions: INSTRUCTIONS,
-    tools,
-    read: tool,
-};
-
-/// The server without the task tools (7b.33, the Settings switch).
-const PROJECT_NO_TASKS: Server<ProjectTool> = Server {
-    name: SERVER,
-    instructions: INSTRUCTIONS_NO_TASKS,
-    tools: || {
-        tools_served(Served {
-            tasks: false,
-            agents: true,
-        })
-    },
-    read: |name, args| {
-        tool_served(
-            Served {
-                tasks: false,
-                agents: true,
-            },
-            name,
-            args,
-        )
-    },
-};
-
-/// The server without the agent tools (7b.35): nothing to run an agent on.
-const PROJECT_NO_AGENTS: Server<ProjectTool> = Server {
-    name: SERVER,
-    instructions: INSTRUCTIONS_NO_AGENTS,
-    tools: || {
-        tools_served(Served {
-            tasks: true,
-            agents: false,
-        })
-    },
-    read: |name, args| {
-        tool_served(
-            Served {
-                tasks: true,
-                agents: false,
-            },
-            name,
-            args,
-        )
-    },
-};
-
-/// The server with neither.
-const PROJECT_NEITHER: Server<ProjectTool> = Server {
-    name: SERVER,
-    instructions: INSTRUCTIONS_NEITHER,
-    tools: || {
-        tools_served(Served {
-            tasks: false,
-            agents: false,
-        })
-    },
-    read: |name, args| {
-        tool_served(
-            Served {
-                tasks: false,
-                agents: false,
-            },
-            name,
-            args,
-        )
-    },
+    tools: &tools,
+    read: &tool,
 };
 
 /// What a chat's session is told (7b.40).
@@ -276,11 +207,11 @@ pub const CHAT_TOOLS: [&str; 5] = [
     "propose_instructions",
 ];
 
-const CHAT: Server<ProjectTool> = Server {
+const CHAT: Server<'static, ProjectTool> = Server {
     name: SERVER,
     instructions: CHAT_INSTRUCTIONS,
-    tools: chat_tools,
-    read: chat_tool,
+    tools: &chat_tools,
+    read: &chat_tool,
 };
 
 fn chat_tools() -> Value {
@@ -339,23 +270,38 @@ pub fn handle_chat(message: &Value) -> Handled {
     host_server::handle(message, &CHAT)
 }
 
-fn server(served: Served) -> &'static Server<ProjectTool> {
-    match (served.tasks, served.agents) {
-        (true, true) => &PROJECT,
-        (false, true) => &PROJECT_NO_TASKS,
-        (true, false) => &PROJECT_NO_AGENTS,
-        (false, false) => &PROJECT_NEITHER,
-    }
-}
-
 /// Reads one message from the CLI, every tool served.
 pub fn handle(message: &Value) -> Handled {
     host_server::handle(message, &PROJECT)
 }
 
-/// Reads one message from the CLI, the optional tools served as `served` says.
+/// Reads one message from the CLI, the optional tools served as `served` says: one server, its
+/// tools and words cut to the session's switches as it runs (7b.45, the user's choice A of
+/// 2026-12-04), not a fixed variant for each set of switches.
 pub fn handle_with(message: &Value, served: Served) -> Handled {
-    host_server::handle(message, server(served))
+    let words = instructions(served);
+    host_server::handle(
+        message,
+        &Server {
+            name: SERVER,
+            instructions: &words,
+            tools: &|| tools_served(served),
+            read: &|name, args| tool_served(served, name, args),
+        },
+    )
+}
+
+/// What the server tells a session of itself: the base, then a sentence for each optional set it
+/// is served (in the order the fixed variants had them, so the words are the same).
+fn instructions(served: Served) -> String {
+    let mut words = String::from(instructions_base!());
+    if served.agents {
+        words.push_str(agents_sentence!());
+    }
+    if served.tasks {
+        words.push_str(tasks_sentence!());
+    }
+    words
 }
 
 /// The tools, those `served` leaves out taken away.
@@ -395,7 +341,15 @@ pub fn codex_tools(served: Served) -> Value {
     } else {
         CODEX_INSTRUCTIONS_NO_AGENTS
     };
-    host_server::codex_namespace(server(served), description)
+    host_server::codex_namespace(
+        &Server {
+            name: SERVER,
+            instructions: description,
+            tools: &|| tools_served(served),
+            read: &|name, args| tool_served(served, name, args),
+        },
+        description,
+    )
 }
 
 /// Reads a call's arguments, or says what is wrong with them. A proposal is checked as the notes
@@ -1105,6 +1059,23 @@ mod tests {
         );
     }
 
+    /// 7b.45: the server made as it runs says, for each set of switches, the words its fixed
+    /// variant said (a changed word would break each session's prompt cache).
+    #[test]
+    fn each_set_of_switches_has_its_variants_words() {
+        let with = |tasks, agents| instructions(Served { tasks, agents });
+        assert_eq!(with(true, true), INSTRUCTIONS);
+        assert_eq!(
+            with(false, true),
+            concat!(instructions_base!(), agents_sentence!())
+        );
+        assert_eq!(
+            with(true, false),
+            concat!(instructions_base!(), tasks_sentence!())
+        );
+        assert_eq!(with(false, false), instructions_base!());
+    }
+
     /// 7b.34 (the user's report): an agent asked the user to "look at t72", an id the pane never
     /// shows; the server's instructions and read_tasks both say to name an item by its title.
     #[test]
@@ -1113,7 +1084,13 @@ mod tests {
             INSTRUCTIONS.contains("name an item by its title"),
             "{INSTRUCTIONS}"
         );
-        assert!(!INSTRUCTIONS_NO_TASKS.contains("t12"));
+        assert!(
+            !instructions(Served {
+                tasks: false,
+                ..Served::ALL
+            })
+            .contains("t12")
+        );
         let read = crate::tasks::tools()
             .into_iter()
             .find(|t| t["name"] == "read_tasks")

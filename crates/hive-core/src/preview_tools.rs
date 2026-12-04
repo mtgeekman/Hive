@@ -171,11 +171,11 @@ pub use crate::host_server::result;
 /// What the server makes of one JSON-RPC message.
 pub type Handled = host_server::Handled<Aimed>;
 
-const PREVIEW: Server<Aimed> = Server {
+const PREVIEW: Server<'static, Aimed> = Server {
     name: SERVER,
     instructions: INSTRUCTIONS,
-    tools,
-    read: aimed,
+    tools: &tools,
+    read: &aimed,
 };
 
 /// Reads one message from the CLI.
