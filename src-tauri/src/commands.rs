@@ -1222,6 +1222,24 @@ pub async fn codex_models(hive: Hold<'_>) -> Result<hive_core::engine::CodexMode
     hive.engine().codex_models().await
 }
 
+/// Load again on an Antigravity session (7b.39, task t513): its rows are let go so its next start
+/// replays agy's own record into a fresh log. Refused while its process runs; the UI then starts
+/// it.
+#[tauri::command]
+pub async fn agy_load_again(hive: Hold<'_>, session: String) -> Result<(), String> {
+    let running = hive.engine().state(&session).is_some_and(|s| {
+        matches!(
+            s.process,
+            hive_core::engine::Process::Live { .. } | hive_core::engine::Process::Starting
+        )
+    });
+    if running {
+        return Err("This Antigravity session is running: stop it first to load it again.".into());
+    }
+    hive.with_state(move |state| state.load_again_agy(&session))
+        .await?
+}
+
 /// An image agy made for Antigravity session `session`, by its file's name, as a `data:` address
 /// its chat shows (the spec's amendment of 2026-12-03). Core checks where it is; it is read here,
 /// off the state.

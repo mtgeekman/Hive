@@ -1639,6 +1639,20 @@ impl State {
         root.session_image(session, name)
     }
 
+    /// Load again (7b.39, decided by the user 2026-12-03): lets go of Antigravity session `id`'s
+    /// rows, here and in what was opened of it, so it opens to none and its next start's
+    /// `session/load` replays agy's own record into a fresh log. Hive's copy on disk stays until
+    /// that load settles and replaces it, so a load that fails loses nothing. Only for a session
+    /// Hive lists; the caller makes sure its process is not running.
+    pub fn load_again_agy(&mut self, id: &str) -> Result<(), String> {
+        if !self.agy_sessions.lists(id) {
+            return Err(format!("{id} is not an Antigravity session Hive lists"));
+        }
+        self.agy_logs.insert(id, crate::agy::Log::new());
+        self.cache.remove(id);
+        Ok(())
+    }
+
     /// Keeps Hive's copy of Antigravity session `id`'s rows as they stand (the user's choice of
     /// 2026-12-02): a past session opens to them, with no process started.
     pub fn save_agy_log(&self, id: &str) -> Result<(), String> {

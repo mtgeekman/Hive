@@ -883,6 +883,9 @@ export function createFake(options: FakeOptions = {}): Fake {
       return structuredClone(fake.agyLists);
     },
     agyImages: {},
+    async agyLoadAgain(session) {
+      fake.calls.push(`agyLoadAgain ${session}`);
+    },
     async agyImage(session, name) {
       fake.calls.push(`agyImage ${session} ${name}`);
       const image = fake.agyImages[`${session}/${name}`];

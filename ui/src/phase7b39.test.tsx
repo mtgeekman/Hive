@@ -5,7 +5,9 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
+import { Tabs } from "./chat/Tabs";
 import { CHAT_DEFAULT, createFake, type Fake } from "./fake";
+import type { Overview } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -46,6 +48,57 @@ async function pickerOpen() {
   fireEvent.click(screen.getByRole("menuitem", { name: "Start in project..." }));
   return screen.getByRole("dialog", { name: "Start in project" });
 }
+
+describe("7b.39: Load again on an Antigravity session (decided 2026-12-03)", () => {
+  const DAY = 86_400_000;
+  const summary = (id: string, engine?: "antigravity") => ({
+    id,
+    title: id,
+    lastPrompt: null,
+    modifiedMs: Date.now() - DAY,
+    live: "notLive" as const,
+    ...(engine ? { engine } : {}),
+  });
+
+  test("an Antigravity tab's menu offers it; a Claude tab's does not", () => {
+    render(<Tabs project="E:/p" sessions={[summary("g1", "antigravity"), summary("c1")]} current="g1" root="E:/p" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
+    expect(screen.getByRole("menuitem", { name: "Load again from Antigravity" })).toBeDefined();
+    fireEvent.keyDown(document, { key: "Escape" });
+    cleanup();
+    render(<Tabs project="E:/p" sessions={[summary("c1")]} current="c1" root="E:/p" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /c1/ }));
+    expect(screen.queryByRole("menuitem", { name: "Load again from Antigravity" })).toBeNull();
+  });
+
+  test("it lets go of the session's rows, then starts its agy, which loads into a fresh log", async () => {
+    const overview = (await fake.overview()) as Overview;
+    const tile = overview.tiles[0]!;
+    tile.sessions = [summary("agy-1", "antigravity"), ...tile.sessions];
+    act(() =>
+      useHive.setState({
+        overview,
+        sessions: { "agy-1": { items: [], more: false, complete: true, loading: false, waiting: false, error: null } },
+      }),
+    );
+    await act(() => useHive.getState().loadAgainAgy("agy-1"));
+    const order = fake.calls.filter((c) => c.startsWith("agyLoadAgain") || c.startsWith("warm") || c.startsWith("openSession agy-1"));
+    expect(order[0]).toBe("agyLoadAgain agy-1");
+    expect(order).toContain("warm agy-1 resume");
+  });
+
+  test("a refusal (its agy running) is shown, and nothing starts", async () => {
+    const overview = (await fake.overview()) as Overview;
+    overview.tiles[0]!.sessions = [summary("agy-1", "antigravity"), ...overview.tiles[0]!.sessions];
+    act(() => useHive.setState({ overview }));
+    fake.agyLoadAgain = async () => {
+      throw "This Antigravity session is running: stop it first to load it again.";
+    };
+    await act(() => useHive.getState().loadAgainAgy("agy-1"));
+    expect(useHive.getState().error).toContain("stop it first");
+    expect(fake.calls.some((c) => c.startsWith("warm agy-1"))).toBe(false);
+  });
+});
 
 describe("7b.39: Start in project makes a new project", () => {
   test("New project picks a folder and opens a session there with the reply in its box", async () => {

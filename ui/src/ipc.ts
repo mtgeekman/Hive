@@ -219,6 +219,11 @@ export interface Ipc {
    * (the spec's amendment of 2026-12-03); rejects with why for any other file.
    */
   agyImage(session: string, name: string): Promise<string>;
+  /**
+   * Load again (7b.39): lets go of an Antigravity session's rows, so its next start replays agy's
+   * own record; rejects with why while its process runs.
+   */
+  agyLoadAgain(session: string): Promise<void>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
   send(target: Target, message: Outgoing): Promise<void>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
@@ -558,6 +563,7 @@ export const tauriIpc: Ipc = {
   agyInstalled: () => invoke("agy_installed"),
   agyChoices: () => invoke("agy_choices"),
   agyImage: (session, name) => invoke("agy_image", { session, name }),
+  agyLoadAgain: (session) => invoke("agy_load_again", { session }),
   send: (target, message) => invoke("send", { target, message }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),

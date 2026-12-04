@@ -412,3 +412,42 @@ fn r7_an_antigravity_sessions_tab_is_not_live_whatever_claudes_listing_says() {
         .map(|s| s.live);
     assert_eq!(live, Some(SessionLive::NotLive));
 }
+
+/// 7b.39, Load again (decided by the user 2026-12-03, task t513): a session's rows are let go,
+/// so it opens to none and agy's replay fills a fresh log; Hive's copy on disk stays until that
+/// load settles. Only for a session Hive lists.
+#[test]
+fn load_again_opens_the_session_to_a_fresh_log_and_keeps_the_copy_until_then() {
+    use hive_core::agy::{Entry, Log, Logs};
+    let tmp = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+    std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+    let logs = Logs::default();
+    let mut state = State::open(
+        ClaudeRoot::at(tmp.path().join("claude")),
+        &tmp.path().join("Hive"),
+    )
+    .with_agy_logs(logs.clone());
+    let cwd = tmp.path().join("proj").to_string_lossy().into_owned();
+    state.record_agy("agy-1", &cwd, None, 10).unwrap();
+    let log = Log::new();
+    log.push(&Entry::Prompt {
+        id: "u1".into(),
+        text: "partial".into(),
+        images: 0,
+    });
+    logs.insert("agy-1", log);
+    state.save_agy_log("agy-1").unwrap();
+    let (page, _) = state.open_session("agy-1").unwrap();
+    assert_eq!(page.items.len(), 1);
+    state.load_again_agy("agy-1").unwrap();
+    let (page, _) = state.open_session("agy-1").unwrap();
+    assert!(page.items.is_empty(), "{:?}", page.items);
+    assert!(
+        logs.get("agy-1").unwrap().is_empty(),
+        "a fresh log for the replay"
+    );
+    let copy = tmp.path().join("Hive/antigravity/agy-1.jsonl");
+    assert!(std::fs::read_to_string(copy).unwrap().contains("partial"));
+    assert!(state.load_again_agy("not-listed").is_err());
+}

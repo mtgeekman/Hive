@@ -105,6 +105,7 @@ export function Tabs({
   const setSessionPins = useHive((s) => s.setSessionPins);
   const setSessionHidden = useHive((s) => s.setSessionHidden);
   const openCleanup = useHive((s) => s.openCleanup);
+  const loadAgainAgy = useHive((s) => s.loadAgainAgy);
   const pinned = useHive((s) => s.settings?.pinnedSessions?.[project] ?? NO_IDS);
   const hiddenIds = useHive((s) => s.settings?.hiddenSessions?.[project] ?? NO_IDS);
   const live = useHive((s) => s.live);
@@ -413,6 +414,19 @@ export function Tabs({
                 Hide
               </button>
             </>
+          )}
+          {/* Load again (7b.39): agy's own record replayed over Hive's copy of the rows. */}
+          {sessions.find((s) => s.id === menu.session)?.engine === "antigravity" && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                setMenu(null);
+                void loadAgainAgy(menu.session);
+              }}
+            >
+              Load again from Antigravity
+            </button>
           )}
           {/* A Codex session's rollout is Codex's file, which Hive never moves (7b.28 review), and
               an Antigravity conversation is agy's (7b.38). */}

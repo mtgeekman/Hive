@@ -486,6 +486,12 @@ export type HiveStore = {
    * Load conversation. Only this and a message sent start one; its composer's focus does not.
    */
   loadConversation(session: string): void;
+  /**
+   * Load again (7b.39, decided 2026-12-03): an Antigravity session's rows let go in core, its
+   * chat read again, and its agy started, whose load replays agy's own record into a fresh log.
+   * For a copy that fell behind (the session continued outside Hive) or a load cut short.
+   */
+  loadAgainAgy(session: string): Promise<void>;
   /** What fills each session's context, as its process last said (Phase 7b.3). */
   contexts: Record<string, ContextBreakdown>;
   /** The Context breakdown's list open whole in a dialog (item 184). */
@@ -3296,6 +3302,19 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     loadConversation(session) {
       if (engineOf(session) === "antigravity") start(session);
+    },
+    async loadAgainAgy(session) {
+      if (engineOf(session) !== "antigravity") return;
+      try {
+        await ipc().agyLoadAgain(session);
+      } catch (e) {
+        set({ error: errorText(e) });
+        return;
+      }
+      // Its rows as read go, so the chat reads the fresh log.
+      set({ sessions: Object.fromEntries(Object.entries(get().sessions).filter(([id]) => id !== session)) });
+      get().loadSession(session);
+      start(session);
     },
 
     async send(session, text, attachments, resumeUnknown = false, uuid = crypto.randomUUID()) {
