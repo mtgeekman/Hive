@@ -357,6 +357,18 @@ fn a_subagent_is_a_side_job_whose_state_the_later_calls_set() {
     }
 }
 
+/// 7b.39 re-review: Open on a spawn whose agent ended shows the state its row shows, not the one
+/// the spawn's own line set.
+#[test]
+fn an_opened_spawn_has_its_rows_state() {
+    let open = open(&rollout("c07-subagent"));
+    let call = open
+        .model()
+        .call("exec-8b427275-f06b-489c-93f8-e8222e9f4b69")
+        .expect("the spawn opens");
+    assert_eq!(call.job_state.as_deref(), Some("done"));
+}
+
 /// Live, the wait that sees the agent done comes after its spawn's row was shown: the growth
 /// sends that row again, with its new state.
 #[test]

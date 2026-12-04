@@ -1772,12 +1772,18 @@ impl Transcript {
     /// `None` when no reply read made it.
     pub fn call(&self, id: &str) -> Option<ToolCall> {
         // A Codex or Antigravity session's calls are its model's items' (7b.39, the user's report
-        // of 2026-12-03: Open on an Antigravity call found none).
-        if self.foreign.is_some() {
-            return self
-                .foreign_calls()
-                .find(|(_, _, call)| call.id == id)
-                .map(|(_, _, call)| call.clone());
+        // of 2026-12-03: Open on an Antigravity call found none), as its row shows it now: a Codex
+        // spawn's state is set by later lines (7b.39 re-review).
+        if let Some(foreign) = self.foreign.as_deref() {
+            let (key, _, _) = self.foreign_calls().find(|(_, _, call)| call.id == id)?;
+            let Key::Foreign(pos) = key else { return None };
+            let ItemBody::Reply(reply) = foreign.item_now(pos)?.body else {
+                return None;
+            };
+            return reply.blocks.into_iter().find_map(|block| match block {
+                ReplyBlock::Tool(call) if call.id == id => Some(*call),
+                _ => None,
+            });
         }
         let key = self.tool_owner.get(&self.names.get(id)?)?;
         for &r in self.items.get(key)? {
