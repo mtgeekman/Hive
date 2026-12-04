@@ -118,6 +118,21 @@ describe("7b.39: Load again on an Antigravity session (decided 2026-12-03)", () 
     expect(screen.queryByRole("menuitem", { name: /^Remove from Hive/ })).toBeNull();
   });
 
+  // Review of 32e00f5, finding 4: Esc with the focus off the dialog (on the page) closes it, and
+  // reaches nothing behind it, so it cannot stop a turn.
+  test("Esc closes Remove from Hive's question first, wherever the focus is", () => {
+    render(<Tabs project="E:/p" sessions={[summary("g1", "antigravity")]} current="g1" root="E:/p" />);
+    fireEvent.contextMenu(screen.getByRole("tab", { name: /g1/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Remove from Hive/ }));
+    expect(screen.getByRole("alertdialog")).toBeDefined();
+    const esc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    act(() => {
+      document.body.dispatchEvent(esc);
+    });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(esc.defaultPrevented).toBe(true);
+  });
+
   test("it lets go of the session's rows, then starts its agy, which loads into a fresh log", async () => {
     const overview = (await fake.overview()) as Overview;
     const tile = overview.tiles[0]!;
