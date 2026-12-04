@@ -1,0 +1,61 @@
+{
+  "description": "agy 1.5.23 over ACP in Auto mode (the user's report of 2026-12-03: an Auto session still asked before every tool call): a new session switched to auto with session/set_config_option, then asked to run a safe command, so the recording shows whether agy takes auto, what mode it then reports, and whether it still asks for the command (a permission request, allowed once here so the turn ends).",
+  "steps": [
+    {
+      "kind": "answers",
+      "answers": {
+        "session/request_permission": {
+          "pickKind": "allow_once"
+        }
+      }
+    },
+    {
+      "method": "initialize",
+      "params": {
+        "protocolVersion": 1,
+        "clientCapabilities": {
+          "fs": {
+            "readTextFile": false,
+            "writeTextFile": false
+          },
+          "terminal": false
+        },
+        "clientInfo": {
+          "name": "hive-recorder",
+          "version": "0"
+        }
+      }
+    },
+    {
+      "method": "session/new",
+      "params": {
+        "cwd": "$cwd",
+        "mcpServers": []
+      },
+      "keep": {
+        "session": "result.sessionId"
+      }
+    },
+    {
+      "method": "session/set_config_option",
+      "params": {
+        "sessionId": "$session",
+        "configId": "mode",
+        "value": "auto"
+      }
+    },
+    {
+      "method": "session/prompt",
+      "params": {
+        "sessionId": "$session",
+        "prompt": [
+          {
+            "type": "text",
+            "text": "Run the command `echo hive` and reply with its output only."
+          }
+        ]
+      },
+      "timeout": 240
+    }
+  ]
+}
