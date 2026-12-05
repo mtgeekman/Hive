@@ -33,7 +33,7 @@ Hive finds your projects from Claude Code's own session files, so there is nothi
 
 ![A question card: Claude asks which error a missing stash should return, with options, a code preview of the option and a box for your own answer](.github/assets/question.png)
 
-When Claude asks you something, you get a real card with the options, a preview of each, room for your own answer and a note beside each answer. Your picks stay put while you look at another session. When one of your MCP servers asks you something mid-call, you get a card with the form it asked for, and it receives what you fill in, or that you declined, in a Codex session too.
+When Claude asks you something, you get a real card with the options, a preview of each (the card keeps one size as you move between them), room for your own answer and a note beside each answer. Your picks stay put while you look at another session. When one of your MCP servers asks you something mid-call, you get a card with the form it asked for, and it receives what you fill in, or that you declined, in a Codex session too.
 
 ### Every tool call, on the record
 
@@ -65,7 +65,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 
 ![The Tasks pane beside a session: the active phase as a card with its progress and its items tagged Now, Next and Later, and a planned phase below](.github/assets/tasks.png)
 
-Each project gets a queue of what is next, in phases and items, in a Tasks pane beside the chat, on by default (Settings › Features turns it off). The header's Tasks button counts the phases with open items and those items, as `p1 t7`. Each phase is a card with its progress, the active one marked; finished phases stay out of the way until Finished phases shows them. Items are tagged Now, Next or Later and say who added and last changed them, you or a session, with a link to that session. Change, reorder, move, drop or delete anything; deleting a phase that still holds items asks first. A session reads the work in hand and changes the list through its own tools, at once and with no card, and can never delete anything. Only you make a phase active: a session asks on a card, and the phases already active stay so.
+Each project gets a queue of what is next, in phases and items, in a Tasks pane beside the chat, on by default (Settings › Features turns it off). The header's Tasks button counts the phases with open items and those items, as `p1 t7`. Each phase is a card with its progress, the active one marked; finished phases stay out of the way until Finished phases shows them. Items are tagged Now, Next or Later and say who added and last changed them, you or a session, with a link to that session. Change, reorder, move, drop or delete anything; deleting a phase that still holds items asks first. A session reads the work in hand and changes the list through its own tools, at once and with no card, and can never delete anything. Only you make a phase active: a session asks on a card, and the phases already active stay so, unless you turn on the switch at the foot of the project's Tasks pane, which lets its sessions make a phase active without asking.
 
 ### Your project's git, beside the chat
 
@@ -110,10 +110,10 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 644 ms | 800 ms |
-| Switching view | 44 ms | 50 ms |
-| Opening a session, to its newest row | 192 ms | 300 ms |
-| Memory with 10 sessions open | 302 MB | 400 MB |
+| Launch to interactive | 761 ms | 800 ms |
+| Switching view | 35 ms | 50 ms |
+| Opening a session, to its newest row | 129 ms | 300 ms |
+| Memory with 10 sessions open | 299 MB | 400 MB |
 
 ## Getting started
 

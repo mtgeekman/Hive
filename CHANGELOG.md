@@ -3,6 +3,26 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.21.0 (2026-12-05)
+
+Hive 0.21.0 is portable: its settings and the preview's browser profile live in a folder beside the program, so you can move or copy it whole. It also lets a project's sessions make a phase active without asking, and fixes two things on cards and banners that moved when they shouldn't.
+
+- **Portable by default**: a first start keeps everything in a `HiveData` folder beside `hive-app.exe`: settings, layout, notes, task lists and the preview's browser profile. A Hive you already use keeps `%APPDATA%\Hive` until you click Make portable in Settings › About, which copies it beside the program and restarts there; the AppData copy stays as a backup. Where the program's folder can't be written, Hive keeps to AppData and says why
+- **Tasks**: a switch at the foot of each project's Tasks pane, off by default, lets that project's sessions make a phase active without asking you on a card
+- **Question cards** keep one size as you move over their options, so the options no longer slide under the pointer when one preview is longer than the next
+- **The compact banner**'s Compact can't be clicked twice, and the banner comes back if the compaction is stopped or fails
+- **Hive's own files** are closed to sessions' preview and to the file browser, even when the `HiveData` folder sits inside a project, and the file browser no longer makes a file or folder where Claude Code, Codex or Antigravity keep their own
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325 and 2.1.332, and shows a banner on any other version. It is tested on Codex 0.167.2 and 0.169.0, and on Antigravity 1.5.18, 1.5.21, 1.5.23 and 1.5.24.
+
 ## 0.20.0 (2026-12-04)
 
 Hive 0.20.0 adds Google's Antigravity CLI as a third engine beside Claude Code and Codex, and puts subagents' work on the timeline, right-click menus on the chat, and switches for the parts of Hive you don't use.
