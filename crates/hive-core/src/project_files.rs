@@ -252,7 +252,7 @@ impl Writable {
         let asked = lower(&path);
         if self.closed.iter().any(|place| asked.starts_with(place)) {
             return Err(refused(
-                "that is Claude's or Codex's own data, which Hive does not write",
+                "that is data Hive does not write (Claude's, Codex's, Antigravity's or Hive's own)",
             ));
         }
         Ok(path)

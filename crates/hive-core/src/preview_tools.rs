@@ -829,8 +829,8 @@ pub fn closed_said(address: &str, host: &str) -> String {
     let file = preview_address(address).is_ok_and(|parsed| parsed.scheme() == "file");
     if file && is_closed(address) {
         return format!(
-            "{host} is closed to the preview tools: it is Claude's or Codex's own data, or a \
-             share of this machine itself, so no session may open it, and the user cannot \
+            "{host} is closed to the preview tools: it is data no session opens (Claude's, Codex's, \
+             Antigravity's or Hive's own), or a share of this machine itself, so no session may open it, and the user cannot \
              allow it."
         );
     }
@@ -849,8 +849,8 @@ pub fn blocked(host: &str) -> String {
     // the host, told a session the user would be asked about a folder no card opens.
     let closed_file = || {
         format!(
-            "{host} is closed to the preview tools: it is Claude's or Codex's own data, or a \
-             share of this machine itself, so no session may open it, and the user cannot \
+            "{host} is closed to the preview tools: it is data no session opens (Claude's, Codex's, \
+             Antigravity's or Hive's own), or a share of this machine itself, so no session may open it, and the user cannot \
              allow it."
         )
     };
