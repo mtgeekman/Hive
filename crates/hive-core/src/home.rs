@@ -289,6 +289,10 @@ pub fn take_profile(home: &Home) -> Option<String> {
         ));
     }
     let until = Instant::now() + PROFILE_WAIT;
+    // The old Hive has ended (`--after`), but its WebView2 browser can outlive it a moment, still
+    // writing files it does not lock (Local Storage, Preferences): the copy starts once it lets go
+    // of the profile's `lockfile` (7b.46 re-review).
+    wait_until_free(&from.join(LOCKFILE), until, hive_platform::held_open);
     let mut left = Vec::new();
     loop {
         left.clear();
@@ -314,6 +318,20 @@ pub fn take_profile(home: &Home) -> Option<String> {
     }
     let _ = fs::remove_file(&note);
     None
+}
+
+/// The file a WebView2 browser holds open in its profile for as long as it runs.
+const LOCKFILE: &str = "lockfile";
+
+/// Waits, until `until` at most, while `held` says `lock` is held open; whether it was let go.
+fn wait_until_free(lock: &Path, until: Instant, held: impl Fn(&Path) -> bool) -> bool {
+    while held(lock) {
+        if Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    true
 }
 
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
@@ -540,6 +558,23 @@ mod tests {
         copy_tree_skipping(&from, &to, &mut left).unwrap();
         assert!(left.is_empty());
         assert_eq!(fs::read_to_string(to.join("Cookies")).unwrap(), "bbbb");
+    }
+
+    /// 7b.46 re-review: the copy waits while the old browser still holds its profile's lockfile,
+    /// and gives up waiting at the deadline.
+    #[test]
+    fn the_copy_waits_for_the_old_browser_to_let_go() {
+        use std::cell::Cell;
+        let asked = Cell::new(0);
+        let held = |_: &Path| {
+            asked.set(asked.get() + 1);
+            asked.get() <= 3
+        };
+        let far = Instant::now() + Duration::from_secs(10);
+        assert!(wait_until_free(Path::new("lockfile"), far, held));
+        assert_eq!(asked.get(), 4, "asked until it was let go");
+        let now = Instant::now();
+        assert!(!wait_until_free(Path::new("lockfile"), now, |_| true));
     }
 
     #[test]

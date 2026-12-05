@@ -8,6 +8,7 @@ mod capture;
 mod credentials;
 mod devtools;
 mod fonts;
+mod held;
 mod instance;
 mod link;
 mod memory;
@@ -29,6 +30,7 @@ pub use devtools::Called;
 #[cfg(windows)]
 pub use devtools::devtools_call;
 pub use fonts::installed_fonts;
+pub use held::held_open;
 pub use instance::{MESSAGE_MAX, hand_over, hands_over, listen, pipe_name};
 pub use link::{MAX_LINK, check_link, open_link};
 pub use memory::{ProcessMemory, TreeMemory, private_working_set};
