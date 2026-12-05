@@ -109,7 +109,7 @@ describe("item 250: the Settings page in sections", () => {
   test("the search matches a label or its section's name, in the list's order", () => {
     expect(settingsMatching("  ")).toEqual([]);
     expect(settingsMatching("WIDTH").map((h) => h.setting)).toEqual(["Width"]);
-    expect(settingsMatching("about").map((h) => h.setting)).toEqual(["Version", "Licences"]);
+    expect(settingsMatching("about").map((h) => h.setting)).toEqual(["Version", "Hive's files", "Licences"]);
     // In other words than the label's.
     expect(settingsMatching("bash").map((h) => h.setting)).toEqual(["New terminals run"]);
   });

@@ -276,6 +276,9 @@ pub struct State {
     /// Each project's task list (7b.33), shared with the session engine for the task tools.
     tasks: crate::tasks::Shared,
     tasks_notice: Option<String>,
+    /// Where this start keeps its files, when the user should hear it (7b.46): a first start
+    /// that could not be portable, or a move to portable that left part of the profile.
+    home_notice: Option<String>,
     /// Why the last save failed, until one succeeds or the user dismisses it.
     save_error: Option<String>,
     live: Option<Live>,
@@ -340,6 +343,7 @@ impl State {
             notes_notice,
             tasks,
             tasks_notice,
+            home_notice: None,
             save_error: None,
             live: None,
             cache: Arc::new(MemoryCache::new()),
@@ -492,6 +496,7 @@ impl State {
             &mut self.settings_notice,
             &mut self.notes_notice,
             &mut self.tasks_notice,
+            &mut self.home_notice,
         ] {
             if held.as_deref() == Some(notice) {
                 *held = None;
@@ -508,7 +513,8 @@ impl State {
             .or(self.load_notice.as_deref())
             .or(self.settings_notice.as_deref())
             .or(self.notes_notice.as_deref())
-            .or(self.tasks_notice.as_deref());
+            .or(self.tasks_notice.as_deref())
+            .or(self.home_notice.as_deref());
         let agents: HashSet<String> = self
             .settings
             .settings()
@@ -1789,6 +1795,12 @@ impl State {
     /// The state reading Antigravity sessions' rows from `logs`, the engine's (7b.38).
     pub fn with_agy_logs(mut self, logs: crate::agy::Logs) -> Self {
         self.agy_logs = logs;
+        self
+    }
+
+    /// The state with the notice of where this start keeps its files (7b.46), if any.
+    pub fn with_home_notice(mut self, notice: Option<String>) -> Self {
+        self.home_notice = notice;
         self
     }
 

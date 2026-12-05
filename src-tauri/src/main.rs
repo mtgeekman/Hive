@@ -8,6 +8,7 @@ mod bridge;
 mod commands;
 mod engine;
 mod hive;
+mod home;
 mod links;
 mod local;
 mod main_guard;
@@ -27,6 +28,8 @@ fn main() -> std::process::ExitCode {
         return code;
     }
     bench::mark_start();
+    // Where this start keeps its files (7b.46), before anything reads them or WebView2 starts.
+    home::init();
     // One Hive per data folder (item 244): a start on a folder a Hive already runs on hands it
     // its link, or asks it to come forward, and ends here.
     let link = hive_core::links::link_argument(std::env::args());
@@ -37,6 +40,7 @@ fn main() -> std::process::ExitCode {
     // The scan begins now, beside WebView2's start, not after it (7b.43).
     let early = hive::scan_early();
     let mut context = tauri::generate_context!();
+    home::apply(&mut context);
     bench::open_unfocused(&mut context);
     tauri::Builder::default()
         .plugin(main_guard::plugin())
@@ -245,6 +249,8 @@ fn main() -> std::process::ExitCode {
                 commands::set_parent,
                 commands::pick_folder,
                 commands::quit,
+                commands::home_info,
+                commands::make_portable,
                 commands::follow_session,
                 commands::focus,
                 commands::place_session,

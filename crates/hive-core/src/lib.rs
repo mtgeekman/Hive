@@ -29,6 +29,7 @@ pub mod engine;
 pub mod focus;
 pub mod git;
 pub mod grid;
+pub mod home;
 pub mod host_server;
 pub mod index;
 pub mod layout;

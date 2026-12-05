@@ -12,6 +12,7 @@ use crate::engine::{
     SiteAnswer, SiteCard, Start, TEXT_MAX_BYTES, Target, TextDelta, Turn, UsageWindow,
 };
 use crate::focus::{Focus, FocusFacts, FocusSession, NEWEST, Placement, SessionCell};
+use crate::home::{HomeInfo, HomeKind};
 use crate::index::{Engine, Index, Project, Session, TitleFrom};
 use crate::layout::{Cell, Region};
 use crate::live::{Agent, Whereabouts};
@@ -88,6 +89,8 @@ pub fn typescript() -> String {
         ProjectNotes::decl(&cfg),
         TaskList::decl(&cfg),
         OpenCount::decl(&cfg),
+        HomeInfo::decl(&cfg),
+        HomeKind::decl(&cfg),
         Phase::decl(&cfg),
         Task::decl(&cfg),
         Note::decl(&cfg),

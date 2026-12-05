@@ -4,9 +4,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { CompactBanner } from "./chat/CompactBanner";
+import { SettingsPage } from "./chrome/Settings";
 import { createFake } from "./fake";
 import { PREVIEW_QUESTIONS } from "./fake-live";
-import type { LiveState, Question, SessionFacts } from "./generated/core";
+import type { HomeInfo, LiveState, Question, SessionFacts } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -80,6 +81,42 @@ describe("the Tasks pane's switch for making a phase active (t613)", () => {
     expect(fake.calls).toContain(`changeTasks ${project} sessionsActivate`);
     await waitFor(() => expect((box as HTMLInputElement).checked).toBe(true));
     expect(useHive.getState().tasks[project]?.sessionsActivate).toBe(true);
+  });
+});
+
+describe("Settings › About: Hive's files and Make portable (t615)", () => {
+  // 2026-12-05, the user: portable by default, AppData kept for those on it, and Make portable in
+  // Settings for them; nothing moves unless clicked.
+  async function about(home: HomeInfo | null, refused: string | null = null) {
+    const fake = createFake({ now: Date.now() });
+    fake.home = home;
+    fake.portableRefused = refused;
+    setIpc(fake);
+    act(() => useHive.setState({ settingsSection: "about" }));
+    render(<SettingsPage />);
+    return fake;
+  }
+
+  test("on AppData: the folder, and Make portable", async () => {
+    const fake = await about({ kind: "appData", data: "C:/Users/you/AppData/Roaming/Hive", portable: "D:/Tools/HiveData" });
+    expect(await screen.findByText("C:/Users/you/AppData/Roaming/Hive")).toBeDefined();
+    expect(screen.getByText(/in AppData\.$/)).toBeDefined();
+    fireEvent.click(screen.getByRole("button", { name: "Make portable" }));
+    expect(fake.calls).toContain("makePortable");
+    expect((screen.getByRole("button", { name: "Restarting…" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  test("a refusal says why and leaves the button", async () => {
+    await about({ kind: "appData", data: "C:/A/Hive", portable: "D:/T/HiveData" }, "Something is running");
+    fireEvent.click(await screen.findByRole("button", { name: "Make portable" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Something is running");
+    expect((screen.getByRole("button", { name: "Make portable" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  test("portable already, or a folder HIVE_DATA names: no Make portable", async () => {
+    await about({ kind: "portable", data: "D:/Tools/HiveData", portable: null });
+    expect(await screen.findByText(/portable, beside hive-app\.exe\.$/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Make portable" })).toBeNull();
   });
 });
 

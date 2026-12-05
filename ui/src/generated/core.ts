@@ -839,6 +839,15 @@ sessionsActivate: boolean, };
 
 export type OpenCount = { phases: number, tasks: number, };
 
+export type HomeInfo = { kind: HomeKind, data: string, 
+/**
+ * The folder Make portable would make; none when it is not offered (portable already, or
+ * `HIVE_DATA` names the folder).
+ */
+portable: string | null, };
+
+export type HomeKind = "named" | "portable" | "appData";
+
 export type Phase = { id: string, name: string, status: Status, 
 /**
  * In order: the first is next in line.

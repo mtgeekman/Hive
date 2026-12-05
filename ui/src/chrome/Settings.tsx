@@ -8,7 +8,7 @@
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.
 
-import type { Features as FeatureSet } from "../generated/core";
+import type { Features as FeatureSet, HomeInfo } from "../generated/core";
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
@@ -535,7 +535,7 @@ export const SECTIONS = [
   { id: "projects", label: "Projects", settings: ["Add project opens in", "New chats start in"] },
   { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session", "What a handoff asks the session"] },
   { id: "features", label: "Features", settings: ["Task lists", "Notes", "Commands", "Git", "Preview"] },
-  { id: "about", label: "About", settings: ["Version", "Licences"] },
+  { id: "about", label: "About", settings: ["Version", "Hive's files", "Licences"] },
 ] as const satisfies readonly { id: SettingsSection; label: string; settings: readonly string[] }[];
 
 /** The settings whose label holds `query`, across every section, in the list's order. */
@@ -1037,6 +1037,65 @@ function ChatFolderSetting() {
 const NO_FOLDERS: string[] = [];
 
 /** Hive's version and Claude Code's, and the licences (item 250). */
+/** Where Hive keeps its files (7b.46): beside the exe (portable), AppData, or a folder HIVE_DATA
+ * names; on AppData, Make portable moves them beside the exe, Hive restarting to do it. */
+function HomeFiles() {
+  const [info, setInfo] = useState<HomeInfo | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [failed, setFailed] = useState<string | null>(null);
+  useEffect(() => {
+    let gone = false;
+    ipc()
+      .homeInfo()
+      .then((i) => !gone && setInfo(i))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, []);
+  if (info === null) return null;
+  const kind = info.kind === "portable" ? "portable, beside hive-app.exe" : info.kind === "appData" ? "in AppData" : "in the folder HIVE_DATA names";
+  const move = () => {
+    setMoving(true);
+    setFailed(null);
+    ipc()
+      .makePortable()
+      .catch((e: unknown) => {
+        setFailed(String(e));
+        setMoving(false);
+      });
+  };
+  return (
+    <>
+      <div className="settings-row">
+        <span>Hive&apos;s files</span>
+        <span className="settings-value mono" title={info.data}>
+          {info.data}
+        </span>
+      </div>
+      <p className="settings-note">{`Settings, layout, notes, task lists and the preview's browser profile, ${kind}.`}</p>
+      {info.portable !== null && (
+        <>
+          <div className="settings-row">
+            <span>Make portable</span>
+            <button type="button" className="button" disabled={moving} onClick={move}>
+              {moving ? "Restarting…" : "Make portable"}
+            </button>
+          </div>
+          <p className="settings-note">
+            {`Copies them to ${info.portable}, beside hive-app.exe, and restarts Hive there, so the folder holds everything and can be moved or copied whole. The AppData copies stay as they are, as a backup you can delete. Nothing may be running: no turn, no terminal command, no Remote Control and no unsaved editor.`}
+          </p>
+          {failed !== null && (
+            <p className="settings-note warn" role="alert">
+              {failed}
+            </p>
+          )}
+        </>
+      )}
+    </>
+  );
+}
+
 function About() {
   const [version, setVersion] = useState<string | null>(null);
   const cli = useHive((s) => s.cli.version);
@@ -1058,6 +1117,7 @@ function About() {
         <span className="settings-value mono">{version === null ? "Hive" : `Hive ${version}`}</span>
       </div>
       <p className="settings-note">{`Claude Code ${claude}.`}</p>
+      <HomeFiles />
       <Licences />
     </>
   );

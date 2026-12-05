@@ -1806,3 +1806,16 @@ pub async fn follow_session(app: AppHandle, hive: Hold<'_>, session: String) -> 
 pub fn quit(app: AppHandle) {
     crate::hive::close(&app);
 }
+
+/// Where Hive keeps its files, and whether Make portable is offered (7b.46).
+#[tauri::command]
+pub fn home_info() -> Option<hive_core::home::HomeInfo> {
+    crate::home::info()
+}
+
+/// Settings' Make portable (7b.46): checked, then Hive closes, copies its folder beside the exe
+/// and starts again on it. An error leaves everything as it was.
+#[tauri::command]
+pub fn make_portable(app: AppHandle) -> Result<(), String> {
+    crate::hive::make_portable(&app)
+}

@@ -23,11 +23,10 @@ pub enum Claim {
     HandedOver,
 }
 
-/// `%APPDATA%\Hive`, or the folder `HIVE_DATA` names: where this start's layout, settings and
-/// notes are, as Tauri's own lookup (the app's identifier) finds it once it runs.
+/// Where this start's layout, settings and notes are ([`crate::home`], 7b.46): `HiveData` beside
+/// the exe, `%APPDATA%\Hive`, or the folder `HIVE_DATA` names.
 pub fn data_folder() -> Option<PathBuf> {
-    let roaming = std::env::var_os("APPDATA").map(PathBuf::from)?;
-    Some(crate::bench::data_folder(roaming.join("Hive")))
+    crate::home::get().map(|home| home.data.clone())
 }
 
 /// Hands this start's link (or `show`) to the Hive on the same data folder, if one runs; else

@@ -9,6 +9,7 @@ import { MODES } from "./chat/live";
 import type {
   CallRecord,
   ElicitReply,
+  HomeInfo,
   AgyChoices,
   AgyUsage,
   CodexModels,
@@ -115,6 +116,10 @@ export type Fake = Ipc & {
   /** Every answer to an MCP server's question, as the card sent it (7b.35). */
   elicitReplies: ElicitReply[];
   calls: string[];
+  /** What `homeInfo` answers (7b.46): AppData, Make portable offered, by default. */
+  home: HomeInfo | null;
+  /** Why `makePortable` refuses, when it does (7b.46). */
+  portableRefused: string | null;
   /** What `codexModels` answers (7b.29): the list, or the reason it could not be read. */
   codex: CodexModels | { failed: string };
   /** What `claudeModels` answers (7b.31): none by default, as on a machine with no catalog. */
@@ -936,6 +941,16 @@ export function createFake(options: FakeOptions = {}): Fake {
     followSession: live.followSession,
     pickFolder: live.pickFolder,
     quit: live.quit,
+    home: { kind: "appData", data: "C:/Users/you/AppData/Roaming/Hive", portable: "D:/Tools/Hive/HiveData" },
+    portableRefused: null,
+    async homeInfo() {
+      fake.calls.push("homeInfo");
+      return fake.home;
+    },
+    async makePortable() {
+      fake.calls.push("makePortable");
+      if (fake.portableRefused !== null) throw fake.portableRefused;
+    },
     onLive: live.onLive,
     onRenamed: live.onRenamed,
     onText: live.onText,

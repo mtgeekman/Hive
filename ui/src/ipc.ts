@@ -6,6 +6,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AgyChoices,
+  HomeInfo,
   AgyUsage,
   CodexModels,
   ModelChoice,
@@ -418,6 +419,10 @@ export interface Ipc {
   setParent(key: string, parent: string | null): Promise<Overview>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
+  /** Where Hive keeps its files, and whether Make portable is offered (7b.46). */
+  homeInfo(): Promise<HomeInfo | null>;
+  /** Settings' Make portable (7b.46): Hive closes, copies its folder beside the exe and starts again. */
+  makePortable(): Promise<void>;
   /**
    * Starts a project's terminal in `cwd` (the user asked: a view switch never starts one); its
    * output goes to `output`. Refused while one runs; an ended one is replaced.
@@ -689,6 +694,8 @@ export const tauriIpc: Ipc = {
   userMessages: (session) => invoke("user_messages", { session }),
   userMessagesMatching: (session, query) => invoke("user_messages_matching", { session, query }),
   quit: () => invoke("quit"),
+  homeInfo: () => invoke("home_info"),
+  makePortable: () => invoke("make_portable"),
   terminalStart: (project, tab, shell, cwd, cols, rows, output) =>
     invoke("terminal_start", { project, tab, shell, cwd, size: { cols, rows }, output: outputChannel(output) }),
   terminalShells: () => invoke("terminal_shells"),

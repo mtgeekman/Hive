@@ -183,9 +183,9 @@ pub struct EarlyScan {
 }
 
 /// Begins the startup scan on a thread of its own, first thing in `main` once this start is
-/// known to run. Where Hive's files are is worked out as the single-instance claim does, since
-/// Tauri is not there to ask yet; `start` checks that against Tauri's answer and scans again if
-/// they differ, so a wrong guess costs time and never shows another folder's layout.
+/// known to run. Where Hive's files are is [`crate::home`]'s choice, as for the single-instance
+/// claim; `start` scans again should its folders differ, so a mismatch costs time and never shows
+/// another folder's layout.
 pub fn scan_early() -> Option<EarlyScan> {
     let (root, layout_dir) = match crate::bench::scratch_root() {
         Some(scratch) => scratch,
@@ -222,11 +222,8 @@ fn open_state(root: ClaudeRoot, layout_dir: &std::path::Path) -> State {
 /// Starts the scan (or takes the one `main` began), the CLI check and the tick; called once from
 /// Tauri's setup.
 pub fn start(app: &AppHandle, early: Option<EarlyScan>) -> Result<(), String> {
-    let layout_dir = crate::bench::data_folder(
-        app.path()
-            .app_data_dir()
-            .map_err(|e| format!("cannot find Hive's settings folder: {e}"))?,
-    );
+    let layout_dir =
+        crate::links::data_folder().ok_or("cannot find a folder for Hive's settings")?;
     let (root, layout_dir) = match crate::bench::scratch_root() {
         Some(scratch) => scratch,
         None => (
@@ -281,7 +278,8 @@ pub fn start(app: &AppHandle, early: Option<EarlyScan>) -> Result<(), String> {
                 Some(state) => state,
                 None => open_state(root, &layout_dir),
             }
-            .with_agy_logs(agy_logs);
+            .with_agy_logs(agy_logs)
+            .with_home_notice(crate::home::notice());
             // Antigravity's models as Hive keeps them, for the models an agent can run on (7b.39).
             engine.set_agy_models(state.agy_choices().models);
             let copies = state.for_engine();
@@ -373,8 +371,41 @@ pub fn close(app: &AppHandle) {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
             }
         }
+        // Settings' Make portable (7b.46): the copy runs once every file Hive writes on its way
+        // out is written, then this exe starts again, on the copy.
+        if MAKE_PORTABLE.load(std::sync::atomic::Ordering::SeqCst) {
+            if let Err(why) = crate::home::make_portable() {
+                eprintln!("hive: Make portable: {why}");
+            }
+            if let Ok(exe) = std::env::current_exe()
+                && let Err(e) = std::process::Command::new(exe).spawn()
+            {
+                eprintln!("hive: Hive did not start again: {e}");
+            }
+        }
         app.exit(0);
     });
+}
+
+/// Set by Settings' Make portable (7b.46): [`close`] copies Hive's folder beside the exe and
+/// starts it again.
+static MAKE_PORTABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Settings' Make portable (7b.46): refused while a turn runs, a terminal runs a command, Remote
+/// Control is on or an editor holds unsaved text, since Hive closes to move; else checked
+/// ([`crate::home::check_portable`]), then Hive closes, copies and starts again.
+pub fn make_portable(app: &AppHandle) -> Result<(), String> {
+    if close_asked(app).is_some() {
+        return Err(
+            "Something is running or unsaved (a turn, a terminal's command, Remote Control or an \
+             editor): finish it first, since Hive restarts to move."
+                .into(),
+        );
+    }
+    crate::home::check_portable()?;
+    MAKE_PORTABLE.store(true, std::sync::atomic::Ordering::SeqCst);
+    close(app);
+    Ok(())
 }
 
 /// Tells the tick the window gained or lost focus.
