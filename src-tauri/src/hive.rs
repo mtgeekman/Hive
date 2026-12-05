@@ -211,7 +211,8 @@ pub fn scan_early() -> Option<EarlyScan> {
 fn open_state(root: ClaudeRoot, layout_dir: &std::path::Path) -> State {
     crate::bench::moment("scanBegan");
     let codex = hive_core::codex_paths::CodexRoot::for_current_user();
-    let mut state = State::open_with(root, codex, layout_dir);
+    let mut state =
+        State::open_with(root, codex, layout_dir).closing_own(&crate::home::own_paths(layout_dir));
     if let Some(antigravity) = hive_core::antigravity_paths::AntigravityRoot::for_current_user() {
         state = state.closing_antigravity(antigravity);
     }

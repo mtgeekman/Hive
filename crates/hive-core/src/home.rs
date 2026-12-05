@@ -136,6 +136,38 @@ pub fn choose(
     }
 }
 
+/// The files Hive keeps in its folder, closed even before they are made.
+const OWN_FILES: &[&str] = &[
+    "settings.json",
+    "layout.json",
+    "notes.json",
+    "tasks.json",
+    "antigravity.json",
+    "antigravity",
+    PROFILE_FROM,
+];
+
+/// Hive's own files, closed to sessions' preview tools and to the file pane (7b.46 review finding
+/// 4): a portable `HiveData` can sit inside a listed project's folder (the exe run from its
+/// `target\release`), and the profile holds the preview's sign-in cookies. Everything in `data`
+/// (what is there now and [`OWN_FILES`]) but the default chat folder, whose chats open their own
+/// files, and the WebView2 profile folder `profile`.
+pub fn own_paths(data: &Path, profile: &Path) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = OWN_FILES.iter().map(|name| data.join(name)).collect();
+    if let Ok(entries) = fs::read_dir(data) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if entry.file_name() != crate::chat::DEFAULT_FOLDER && !paths.contains(&path) {
+                paths.push(path);
+            }
+        }
+    }
+    if !paths.iter().any(|p| p == profile) {
+        paths.push(profile.to_owned());
+    }
+    paths
+}
+
 /// Whether [`make_portable`] from `from` to `to` can go ahead, asked before Hive closes for it:
 /// `from` is a folder, `to` is not there yet, and its folder takes a new folder (made and removed).
 pub fn can_make_portable(from: &Path, to: &Path) -> Result<(), String> {

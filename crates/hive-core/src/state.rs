@@ -279,6 +279,8 @@ pub struct State {
     /// Where this start keeps its files, when the user should hear it (7b.46): a first start
     /// that could not be portable, or a move to portable that left part of the profile.
     home_notice: Option<String>,
+    /// Hive's own files (7b.46 review finding 4), closed to the file pane: [`State::closing_own`].
+    own: Vec<PathBuf>,
     /// Why the last save failed, until one succeeds or the user dismisses it.
     save_error: Option<String>,
     live: Option<Live>,
@@ -344,6 +346,7 @@ impl State {
             tasks,
             tasks_notice,
             home_notice: None,
+            own: Vec::new(),
             save_error: None,
             live: None,
             cache: Arc::new(MemoryCache::new()),
@@ -1798,6 +1801,17 @@ impl State {
         self
     }
 
+    /// The state with Hive's own files closed (7b.46 review finding 4, [`crate::home::own_paths`]):
+    /// no session's preview tools open them, and the file pane writes nothing there, even when a
+    /// portable Hive's folder sits inside a listed project's.
+    pub fn closing_own(mut self, paths: &[PathBuf]) -> Self {
+        for path in paths {
+            crate::preview_tools::close_path(path);
+        }
+        self.own = paths.to_vec();
+        self
+    }
+
     /// The state with the notice of where this start keeps its files (7b.46), if any.
     pub fn with_home_notice(mut self, notice: Option<String>) -> Self {
         self.home_notice = notice;
@@ -1832,6 +1846,7 @@ impl State {
             .into_iter()
             .chain(self.codex.as_ref().map(|codex| codex.dir()))
             .chain(self.antigravity.as_ref().map(|a| a.dir()))
+            .chain(self.own.iter().map(PathBuf::as_path))
             .collect();
         crate::project_files::Writable::new(Path::new(root), self.root.dir())
             .map(|w| w.closing(&also))

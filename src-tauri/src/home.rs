@@ -66,6 +66,20 @@ pub fn notice() -> Option<String> {
     NOTICE.get().cloned().flatten()
 }
 
+/// Hive's own files in `data` and the browser profile this start uses, to close to sessions'
+/// preview tools and the file pane (7b.46 review finding 4): a portable Hive's profile, or the one
+/// `WEBVIEW2_USER_DATA_FOLDER` names (a try, a bench), or Tauri's own, `%LOCALAPPDATA%\Hive`.
+pub fn own_paths(data: &Path) -> Vec<PathBuf> {
+    let profile = get()
+        .and_then(|home| home.profile.clone())
+        .or_else(|| std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").map(PathBuf::from))
+        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("Hive")));
+    match profile {
+        Some(profile) => hive_core::home::own_paths(data, &profile),
+        None => hive_core::home::own_paths(data, data),
+    }
+}
+
 /// What Settings shows.
 pub fn info() -> Option<HomeInfo> {
     get().map(|home| home.info(exe_dir().as_deref()))
