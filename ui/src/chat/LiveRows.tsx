@@ -178,13 +178,30 @@ function moveAmongBoxes(e: KeyboardEvent<HTMLDivElement>) {
   e.preventDefault();
 }
 
-/** The preview of the option `label` names, as Markdown. */
-function OptionPreview({ q, label }: { q: Question; label: string }) {
-  const option = q.options.find((o) => o.label === label);
+/**
+ * Every option's preview, as Markdown, in one cell, only the one `label` names shown: the cell is
+ * the tallest's size whichever shows, so pointing at an option with a short preview no longer
+ * shrinks the card and slides the options under the pointer (7b.46, t583). A hidden layer is
+ * aria-hidden and inert.
+ */
+function OptionPreviews({ q, label }: { q: Question; label: string }) {
   return (
-    <section className="question-preview" aria-label={`Preview of ${label}`}>
-      {option?.preview ? <Markdown text={option.preview} /> : <p className="question-preview-none">No preview for this option.</p>}
-    </section>
+    <div className="question-previews">
+      {q.options.map((o) => {
+        const shown = o.label === label;
+        return (
+          <section
+            key={o.label}
+            className={`question-preview${shown ? "" : " stacked"}`}
+            aria-label={`Preview of ${o.label}`}
+            aria-hidden={shown ? undefined : true}
+            inert={!shown}
+          >
+            {o.preview ? <Markdown text={o.preview} /> : <p className="question-preview-none">No preview for this option.</p>}
+          </section>
+        );
+      })}
+    </div>
   );
 }
 
@@ -267,7 +284,7 @@ function QuestionCard({ session, card }: { session: string; card: PermissionCard
                   />
                 </div>
               </div>
-              {previewed !== null && <OptionPreview q={q} label={previewed} />}
+              {previewed !== null && <OptionPreviews q={q} label={previewed} />}
             </div>
             {/* A note beside the answer, for the model (item 239); it needs an answer to go with. */}
             {p.note === null ? (

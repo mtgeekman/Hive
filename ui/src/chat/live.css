@@ -682,6 +682,21 @@
   }
 }
 
+/* Every option's preview in one cell, the others hidden: the cell keeps the tallest's size (t583). */
+.question-previews {
+  display: grid;
+  min-width: 0;
+}
+
+.question-previews > .question-preview {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+
+.question-preview.stacked {
+  visibility: hidden;
+}
+
 .question-preview {
   max-height: 320px;
   overflow: auto;
