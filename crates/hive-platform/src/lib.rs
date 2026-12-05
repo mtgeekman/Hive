@@ -33,7 +33,7 @@ pub use instance::{MESSAGE_MAX, hand_over, hands_over, listen, pipe_name};
 pub use link::{MAX_LINK, check_link, open_link};
 pub use memory::{ProcessMemory, TreeMemory, private_working_set};
 pub use os::windows_build;
-pub use processes::{console_programs, processes_named, processes_started_by};
+pub use processes::{console_programs, processes_named, processes_started_by, wait_for_exit};
 pub use recycle::recycle;
 pub use reveal::{explorer_argument, reveal};
 pub use scheme::{

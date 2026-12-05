@@ -13,6 +13,17 @@ use tauri::utils::config::{AppDirectoriesOverride, AppDirectoryOverrides};
 
 /// Hive's: another folder for its files (the benches, `cargo xtask try`).
 const DATA_VAR: &str = "HIVE_DATA";
+/// The argument a Hive Make portable starts again is given: the id of the Hive closing, which it
+/// waits for before anything else (7b.46 review finding 1).
+pub const AFTER: &str = "--after";
+/// How long a start waits for the Hive that started it to end.
+const AFTER_WAIT: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// The process `--after` names, if this start was given one.
+fn after(args: &[String]) -> Option<u32> {
+    let at = args.iter().position(|a| a == AFTER)?;
+    args.get(at + 1)?.parse().ok()
+}
 
 static HOME: OnceLock<Option<Home>> = OnceLock::new();
 static NOTICE: OnceLock<Option<String>> = OnceLock::new();
@@ -26,12 +37,23 @@ fn exe_dir() -> Option<PathBuf> {
 /// Chooses the folder and takes a profile a move to portable left to copy, before WebView2 runs.
 /// Called once, at the start of `main`.
 pub fn init() {
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(pid) = after(&args) {
+        let _ = hive_platform::wait_for_exit(pid, AFTER_WAIT);
+    }
     let appdata = std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("Hive"));
     let named = std::env::var_os(DATA_VAR)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from);
     let home = hive_core::home::choose(exe_dir().as_deref(), appdata.as_deref(), named.as_deref());
     let mut notice = home.as_ref().and_then(|h| h.notice.clone());
+    // A Make portable that failed as the last Hive closed (7b.46 review finding 1).
+    if let Some(failed) = home
+        .as_ref()
+        .and_then(|h| hive_core::home::failure_told(&h.data))
+    {
+        notice = Some(failed);
+    }
     if let Some(home) = home.as_ref().filter(|h| h.kind == HomeKind::Portable)
         && let Some(fell_short) = hive_core::home::take_profile(home)
     {
@@ -114,4 +136,19 @@ pub fn make_portable() -> Result<(), String> {
         .map(|l| PathBuf::from(l).join("Hive"))
         .ok_or("LOCALAPPDATA is not set, so the browser profile cannot be found")?;
     hive_core::home::make_portable(&home.data, &to, &profile)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 7b.46 review finding 1: the Hive Make portable starts again names the one closing.
+    #[test]
+    fn a_start_after_make_portable_names_the_hive_it_waits_for() {
+        let args = |a: &[&str]| a.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+        assert_eq!(after(&args(&["hive-app.exe", AFTER, "4242"])), Some(4242));
+        assert_eq!(after(&args(&["hive-app.exe"])), None);
+        assert_eq!(after(&args(&["hive-app.exe", AFTER])), None);
+        assert_eq!(after(&args(&["hive-app.exe", AFTER, "hive://x"])), None);
+    }
 }

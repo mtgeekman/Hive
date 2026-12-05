@@ -374,12 +374,20 @@ pub fn close(app: &AppHandle) {
         }
         // Settings' Make portable (7b.46): the copy runs once every file Hive writes on its way
         // out is written, then this exe starts again, on the copy.
+        // A copy that fails leaves its why in the folder Hive stays on, for the next start to
+        // show; that start waits for this process to end (`--after`), or it would find this
+        // Hive still holding the folder, hand over to it and end (7b.46 review finding 1).
         if MAKE_PORTABLE.load(std::sync::atomic::Ordering::SeqCst) {
             if let Err(why) = crate::home::make_portable() {
                 eprintln!("hive: Make portable: {why}");
+                if let Some(home) = crate::home::get() {
+                    hive_core::home::record_failure(&home.data, &why);
+                }
             }
             if let Ok(exe) = std::env::current_exe()
-                && let Err(e) = std::process::Command::new(exe).spawn()
+                && let Err(e) = std::process::Command::new(exe)
+                    .args([crate::home::AFTER, &std::process::id().to_string()])
+                    .spawn()
             {
                 eprintln!("hive: Hive did not start again: {e}");
             }

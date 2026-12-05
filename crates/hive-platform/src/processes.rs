@@ -28,6 +28,13 @@ pub fn processes_named(names: &[&str]) -> io::Result<Vec<u32>> {
     imp::processes_named(names)
 }
 
+/// Waits up to `within` for process `pid` to end: true once it has (or was never there), false
+/// when it still runs at the deadline (7b.46 review finding 1: a Hive started again by Make
+/// portable waits for the one that started it).
+pub fn wait_for_exit(pid: u32, within: std::time::Duration) -> io::Result<bool> {
+    imp::wait_for_exit(pid, within)
+}
+
 /// What a walk of the tree below a process found.
 // Off Windows there are no process trees to walk; the tests still run.
 #[cfg_attr(not(windows), allow(dead_code))]
@@ -90,14 +97,32 @@ pub(crate) mod imp {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 
     use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, ProcessImageInformation};
+    use windows_sys::Win32::Foundation::WAIT_OBJECT_0;
     use windows_sys::Win32::Foundation::{FILETIME, HANDLE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
         CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW,
         TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Threading::{
-        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+        WaitForSingleObject,
     };
+
+    #[allow(unsafe_code)]
+    pub(crate) fn wait_for_exit(pid: u32, within: std::time::Duration) -> io::Result<bool> {
+        // SAFETY: opening a process by id takes no pointers.
+        let process = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, pid) };
+        if process.is_null() {
+            // Gone already: its id names no process.
+            return Ok(true);
+        }
+        // SAFETY: the handle is open and this is its only owner.
+        let process = unsafe { OwnedHandle::from_raw_handle(process) };
+        let ms = u32::try_from(within.as_millis()).unwrap_or(u32::MAX - 1);
+        // SAFETY: the handle is open, and waiting takes no pointers.
+        let waited = unsafe { WaitForSingleObject(process.as_raw_handle() as HANDLE, ms) };
+        Ok(waited == WAIT_OBJECT_0)
+    }
 
     /// `root` and every running process below it, each with its program's name, `root` first
     /// (see [`super::walk`]), and how many children could not be read.
@@ -297,6 +322,10 @@ pub(crate) mod imp {
     pub(crate) fn processes_named(_names: &[&str]) -> io::Result<Vec<u32>> {
         tree(0).map(|_| Vec::new())
     }
+
+    pub(crate) fn wait_for_exit(_pid: u32, _within: std::time::Duration) -> io::Result<bool> {
+        tree(0).map(|_| true)
+    }
 }
 
 #[cfg(test)]
@@ -418,6 +447,29 @@ mod tests {
         let tree = children(&[(8, &[12, 16]), (12, &[20]), (16, &[24])]);
         let walk = walk_keeping(8, 100, &tree, |_| Some(100), |pid| pid != 12);
         assert_eq!(walk.found, [8, 16, 24]);
+    }
+
+    /// 7b.46 review finding 1: a process still running is waited for up to the deadline, and one
+    /// that ends (or is gone) answers true.
+    #[cfg(windows)]
+    #[test]
+    fn a_process_is_waited_for_until_it_ends() {
+        use std::time::Duration;
+        let mut long = std::process::Command::new("powershell")
+            .args(["-NoProfile", "-Command", "Start-Sleep -Seconds 20"])
+            .spawn()
+            .unwrap();
+        assert!(!wait_for_exit(long.id(), Duration::from_millis(200)).unwrap());
+        long.kill().unwrap();
+        let _ = long.wait();
+        assert!(wait_for_exit(long.id(), Duration::from_secs(5)).unwrap());
+        let mut short = std::process::Command::new("cmd")
+            .args(["/C", "exit 0"])
+            .spawn()
+            .unwrap();
+        let id = short.id();
+        assert!(wait_for_exit(id, Duration::from_secs(10)).unwrap());
+        let _ = short.wait();
     }
 
     #[test]

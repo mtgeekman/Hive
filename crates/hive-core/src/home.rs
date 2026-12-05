@@ -136,6 +136,26 @@ pub fn choose(
     }
 }
 
+/// The note a Make portable that failed as Hive closed leaves in the folder Hive stays on.
+pub const PORTABLE_FAILED: &str = "portable-failed.txt";
+
+/// Leaves `why` a Make portable failed as Hive closed (7b.46 review finding 1), for the next start
+/// on `data` to show; the close itself has no window left to say it in.
+pub fn record_failure(data: &Path, why: &str) {
+    let _ = fs::write(data.join(PORTABLE_FAILED), why);
+}
+
+/// What [`record_failure`] left in `data`, as a notice, once: the note goes as it is read.
+pub fn failure_told(data: &Path) -> Option<String> {
+    let note = data.join(PORTABLE_FAILED);
+    let why = fs::read_to_string(&note).ok()?;
+    let _ = fs::remove_file(&note);
+    Some(format!(
+        "Make portable did not finish, so Hive keeps its files where they were: {}",
+        why.trim()
+    ))
+}
+
 /// The files Hive keeps in its folder, closed even before they are made.
 const OWN_FILES: &[&str] = &[
     "settings.json",
@@ -145,6 +165,7 @@ const OWN_FILES: &[&str] = &[
     "antigravity.json",
     "antigravity",
     PROFILE_FROM,
+    PORTABLE_FAILED,
 ];
 
 /// Hive's own files, closed to sessions' preview tools and to the file pane (7b.46 review finding
@@ -258,6 +279,15 @@ pub fn take_profile(home: &Home) -> Option<String> {
     let from = fs::read_to_string(&note).ok()?;
     let from = PathBuf::from(from.trim()).join(EBWEBVIEW);
     let to = home.profile.as_ref()?.join(EBWEBVIEW);
+    // Nothing there to wait for: only files in use are worth the wait (7b.46 review finding 5).
+    if !from.is_dir() {
+        let _ = fs::remove_file(&note);
+        return Some(format!(
+            "Hive is portable now, but its browser profile was not copied ({} is not there): \
+             pages in the preview start signed out.",
+            from.display()
+        ));
+    }
     let until = Instant::now() + PROFILE_WAIT;
     let mut left = Vec::new();
     loop {
@@ -310,8 +340,16 @@ fn copy_tree_skipping(from: &Path, to: &Path, left: &mut Vec<PathBuf>) -> io::Re
         if kind.is_dir() {
             copy_tree_skipping(&path, &target, left)?;
         } else if kind.is_file() {
+            // Copied whole on an earlier pass and not changed since: the same size and time
+            // (`fs::copy` keeps the time). A file the old browser rewrote in place at the same
+            // size goes again (7b.46 review finding 2).
             let done = match (fs::metadata(&path), fs::metadata(&target)) {
-                (Ok(a), Ok(b)) => a.len() == b.len(),
+                (Ok(a), Ok(b)) => {
+                    a.len() == b.len()
+                        && a.modified()
+                            .ok()
+                            .is_some_and(|t| b.modified().ok() == Some(t))
+                }
                 _ => false,
             };
             if !done && fs::copy(&path, &target).is_err() {
@@ -446,6 +484,62 @@ mod tests {
                 .unwrap_err()
                 .contains("there already")
         );
+    }
+
+    /// Review finding 1: a Make portable that failed as Hive closed leaves a note in the folder it
+    /// stays on, and the next start shows it once.
+    #[test]
+    fn a_failed_move_is_told_at_the_next_start() {
+        let (_tmp, _exe, appdata) = dirs();
+        fs::create_dir_all(&appdata).unwrap();
+        record_failure(&appdata, "the disk is full");
+        let told = failure_told(&appdata).unwrap();
+        assert!(
+            told.contains("the disk is full") && told.contains("Make portable"),
+            "{told}"
+        );
+        assert_eq!(failure_told(&appdata), None, "once");
+    }
+
+    /// Review finding 5: a noted profile that is not there ends the wait at once, with a notice.
+    #[test]
+    fn a_missing_profile_is_not_waited_for() {
+        let (_tmp, exe, _) = dirs();
+        let data = exe.join(PORTABLE_DIR);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(
+            data.join(PROFILE_FROM),
+            exe.join("gone").display().to_string(),
+        )
+        .unwrap();
+        let home = choose(Some(&exe), None, None).unwrap();
+        let started = Instant::now();
+        let told = take_profile(&home).unwrap();
+        assert!(
+            started.elapsed() < Duration::from_secs(3),
+            "{:?}",
+            started.elapsed()
+        );
+        assert!(told.contains("not copied"), "{told}");
+        assert!(!data.join(PROFILE_FROM).exists());
+    }
+
+    /// Review finding 2: a retry copies again a file changed since the last pass even when its
+    /// size is the same (a cookie database the old browser flushed in place).
+    #[test]
+    fn a_retry_copies_a_file_changed_at_the_same_size() {
+        let (_tmp, exe, _) = dirs();
+        let from = exe.join("from");
+        let to = exe.join("to");
+        fs::create_dir_all(&from).unwrap();
+        fs::write(from.join("Cookies"), "aaaa").unwrap();
+        let mut left = Vec::new();
+        copy_tree_skipping(&from, &to, &mut left).unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        fs::write(from.join("Cookies"), "bbbb").unwrap();
+        copy_tree_skipping(&from, &to, &mut left).unwrap();
+        assert!(left.is_empty());
+        assert_eq!(fs::read_to_string(to.join("Cookies")).unwrap(), "bbbb");
     }
 
     #[test]
