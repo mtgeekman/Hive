@@ -23,7 +23,9 @@ use ts_rs::TS;
 use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
-pub const TASKS_VERSION: u32 = 1;
+/// 2 (7b.46): a list's `sessionsActivate`; an older Hive would drop it on its next save, so it
+/// reads a version 2 file and never writes it.
+pub const TASKS_VERSION: u32 = 2;
 const FILE: &str = "tasks.json";
 
 /// The most a task's title may hold, in characters (decided 2026-11-16).
@@ -131,6 +133,11 @@ pub struct Phase {
 pub struct TaskList {
     #[serde(default)]
     pub phases: Vec<Phase>,
+    /// The user's switch in the Tasks pane (7b.46, the user, 2026-12-04, per project, off by
+    /// default): a session's update_phase to active makes the phase active at once, with no card.
+    /// Only the user changes it ([`UserChange::SessionsActivate`]); no session tool does.
+    #[serde(default)]
+    pub sessions_activate: bool,
 }
 
 /// What a project's Tasks button counts (7b.45, the user's choice B of 2026-12-04): the phases
@@ -287,7 +294,8 @@ impl TasksStore {
         let made = change(self, &mut list)?;
         // Ids taken are kept even when the change is not: an id is never given twice.
         let mut file = self.file.clone();
-        if list.phases.is_empty() {
+        // A list with no phases is kept while its switch is on, or the switch would be lost.
+        if list.phases.is_empty() && !list.sessions_activate {
             file.projects.remove(project);
         } else {
             file.projects.insert(project.to_owned(), list.clone());
@@ -423,6 +431,15 @@ impl TasksStore {
                 .position(|p| p.id == id)
                 .ok_or_else(|| format!("no phase {id:?} in this project's task list"))?;
             list.phases.remove(at);
+            Ok(())
+        })
+        .map(|((), list)| list)
+    }
+
+    /// The user's switch letting this project's sessions make a phase active with no card (7b.46).
+    pub fn set_sessions_activate(&mut self, project: &str, on: bool) -> Result<TaskList, String> {
+        self.change(project, |_, list| {
+            list.sessions_activate = on;
             Ok(())
         })
         .map(|((), list)| list)
@@ -581,6 +598,72 @@ mod tests {
     }
 
     const P: &str = "E:/p";
+
+    /// 7b.46 (the user, 2026-12-04): with the project's switch on, a session's ask to make a phase
+    /// active is made at once, stamped as the session's; off, it is a card as before.
+    #[test]
+    fn the_switch_lets_a_session_make_a_phase_active_with_no_card() {
+        let (_tmp, mut s) = store();
+        let (phase, _) = s
+            .add_phase(P, "Next", Status::Planned, None, user())
+            .unwrap();
+        let ask = PhaseChange {
+            status: Some(Status::Active),
+            ..PhaseChange::default()
+        };
+        assert!(matches!(
+            ask_active(&s, P, &phase.id, &ask),
+            AskActive::Card { .. }
+        ));
+        assert!(
+            activate_unasked(&mut s, P, &phase.id, session("s1")).is_err(),
+            "not without the switch"
+        );
+        let list = apply_user(&mut s, P, UserChange::SessionsActivate { on: true }).unwrap();
+        assert!(list.sessions_activate);
+        assert_eq!(ask_active(&s, P, &phase.id, &ask), AskActive::Unasked);
+        let (text, list) = activate_unasked(&mut s, P, &phase.id, session("s1")).unwrap();
+        assert!(text.contains("[active]"), "{text}");
+        let made = &list.phases[0];
+        assert_eq!(made.status, Status::Active);
+        assert_eq!(made.changed.by, Author::Session { id: "s1".into() });
+        // Already active: answered as before, the switch or not.
+        assert!(matches!(
+            ask_active(&s, P, &phase.id, &ask),
+            AskActive::Answer(_)
+        ));
+        // Another change in the same call is still refused.
+        let renamed = PhaseChange {
+            name: Some("x".into()),
+            ..ask
+        };
+        assert!(matches!(
+            ask_active(&s, P, "p999", &renamed),
+            AskActive::Refused(_)
+        ));
+    }
+
+    /// The switch is kept on a list with no phases, and read back from the file; a file from before
+    /// it reads off.
+    #[test]
+    fn the_switch_is_saved_and_kept_on_an_empty_list() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, _) = TasksStore::load(tmp.path());
+        s.set_sessions_activate(P, true).unwrap();
+        let (again, notice) = TasksStore::load(tmp.path());
+        assert!(notice.is_none());
+        assert!(again.get(P).sessions_activate);
+        let old = tempfile::tempdir().unwrap();
+        std::fs::write(
+            old.path().join(FILE),
+            r#"{"version":1,"next":1,"projects":{"E:/p":{"phases":[{"id":"p1","name":"A","status":"planned","items":[],"added":{"by":{"kind":"user"},"atMs":1},"changed":{"by":{"kind":"user"},"atMs":1}}]}}}"#,
+        )
+        .unwrap();
+        let (read, notice) = TasksStore::load(old.path());
+        assert!(notice.is_none(), "{notice:?}");
+        assert_eq!(read.get(P).phases.len(), 1);
+        assert!(!read.get(P).sessions_activate);
+    }
 
     #[test]
     fn phases_and_items_keep_their_order_authors_and_ids() {
@@ -994,6 +1077,9 @@ pub enum AskActive {
     },
     /// Answered at once: it is active already.
     Answer(String),
+    /// No card: the user's switch lets this project's sessions make a phase active (7b.46);
+    /// [`activate_unasked`] makes it.
+    Unasked,
     Refused(String),
 }
 
@@ -1019,6 +1105,9 @@ pub fn ask_active(
             "Phase {} {} is already [active].",
             found.id, found.name
         ));
+    }
+    if list.sessions_activate {
+        return AskActive::Unasked;
     }
     AskActive::Card {
         phase: found.id.clone(),
@@ -1071,6 +1160,33 @@ pub fn settle_active(
             None,
         ),
     }
+}
+
+/// Makes `phase` active for a session, with no card, under the user's switch (7b.46): stamped as
+/// the session's change. The answer for the model, and the list after it.
+pub fn activate_unasked(
+    store: &mut TasksStore,
+    project: &str,
+    phase: &str,
+    stamp: Stamp,
+) -> Result<(String, TaskList), String> {
+    if !store.get(project).sessions_activate {
+        return Err(
+            "The user has not let sessions make a phase active here: ask on a card.".into(),
+        );
+    }
+    let change = PhaseChange {
+        status: Some(Status::Active),
+        ..PhaseChange::default()
+    };
+    let (phase, list) = store.update_phase(project, phase, change, stamp)?;
+    Ok((
+        format!(
+            "Phase {} {} is [active]: the user lets sessions make a phase active in this list.",
+            phase.id, phase.name
+        ),
+        list,
+    ))
 }
 
 /// Runs a session's call on `project`'s list as `stamp`'s author: the answer for the model, and
@@ -1170,7 +1286,7 @@ pub fn tools() -> Vec<serde_json::Value> {
         }),
         json!({
             "name": "update_phase",
-            "description": "Rename a phase, change its status or move it, by its id from read_tasks. Making it active asks the user on a card, and the call answers whether they accepted.",
+            "description": "Rename a phase, change its status or move it, by its id from read_tasks. Making it active asks the user on a card unless they let sessions skip it; the call says which.",
             "inputSchema": {"type": "object", "properties": {
                 "phase": {"type": "string", "description": "The phase's id."},
                 "name": {"type": "string"},
@@ -1264,6 +1380,8 @@ pub enum UserChange {
     DeleteTask { task: String },
     /// Removes a phase and its items for good.
     DeletePhase { phase: String },
+    /// The switch letting this project's sessions make a phase active with no card (7b.46).
+    SessionsActivate { on: bool },
 }
 
 /// Runs the user's change on `project`'s list: the list after it.
@@ -1333,6 +1451,7 @@ pub fn apply_user(
         }
         UserChange::DeleteTask { task } => store.delete_task(project, &task)?,
         UserChange::DeletePhase { phase } => store.delete_phase(project, &phase)?,
+        UserChange::SessionsActivate { on } => store.set_sessions_activate(project, on)?,
     })
 }
 

@@ -829,7 +829,13 @@ pressEnter: boolean,
  */
 repo: string | null, };
 
-export type TaskList = { phases: Array<Phase>, };
+export type TaskList = { phases: Array<Phase>, 
+/**
+ * The user's switch in the Tasks pane (7b.46, the user, 2026-12-04, per project, off by
+ * default): a session's update_phase to active makes the phase active at once, with no card.
+ * Only the user changes it ([`UserChange::SessionsActivate`]); no session tool does.
+ */
+sessionsActivate: boolean, };
 
 export type OpenCount = { phases: number, tasks: number, };
 
@@ -853,7 +859,7 @@ export type UserChange = { "kind": "addPhase", name: string, status: Status, pos
 /**
  * The new note; empty clears it, and none keeps it.
  */
-note?: string, phase?: string, position?: number, } | { "kind": "deleteTask", task: string, } | { "kind": "deletePhase", phase: string, };
+note?: string, phase?: string, position?: number, } | { "kind": "deleteTask", task: string, } | { "kind": "deletePhase", phase: string, } | { "kind": "sessionsActivate", on: boolean, };
 
 export type ProjectCommand = { name: string, command: string, description: string, 
 /**

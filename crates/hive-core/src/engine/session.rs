@@ -1278,6 +1278,27 @@ impl LiveSession {
                     crate::tasks::AskActive::Answer(text) => {
                         return vec![reply(host_server::result(&id, &Outcome::Text(text)))];
                     }
+                    // The user's switch lets this project's sessions do it with no card (7b.46).
+                    crate::tasks::AskActive::Unasked => {
+                        let made = crate::tasks::activate_unasked(
+                            &mut tasks.lock(),
+                            project,
+                            phase,
+                            stamp,
+                        );
+                        return match made {
+                            Ok((text, list)) => vec![
+                                reply(host_server::result(&id, &Outcome::Text(text))),
+                                Effect::Tasks {
+                                    project: project.clone(),
+                                    list,
+                                },
+                            ],
+                            Err(why) => {
+                                vec![reply(host_server::result(&id, &Outcome::Error(why)))]
+                            }
+                        };
+                    }
                     crate::tasks::AskActive::Refused(why) => {
                         return vec![reply(host_server::result(&id, &Outcome::Error(why)))];
                     }

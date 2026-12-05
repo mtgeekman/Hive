@@ -1347,7 +1347,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async tasks(key) {
       fake.calls.push(`tasks ${key}`);
-      return structuredClone(fake.tasksState.lists[key] ?? { phases: [] });
+      return structuredClone(fake.tasksState.lists[key] ?? { phases: [], sessionsActivate: false });
     },
     async taskCounts() {
       fake.calls.push("taskCounts");

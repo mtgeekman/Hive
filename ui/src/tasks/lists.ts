@@ -31,7 +31,7 @@ function stamp(by: Author, now: number): Stamp {
 
 /** Runs `change` on `project`'s list as `by`, as core's `apply_user` and `run` do: the list after it. */
 export function applyChange(store: FakeTasks, project: string, change: UserChange, by: Author, now: number): TaskList {
-  const list: TaskList = structuredClone(store.lists[project] ?? { phases: [] });
+  const list: TaskList = structuredClone(store.lists[project] ?? { phases: [], sessionsActivate: false });
   const at = stamp(by, now);
   const phaseOf = (id: string): Phase => {
     const phase = list.phases.find((p) => p.id === id);
@@ -93,8 +93,12 @@ export function applyChange(store: FakeTasks, project: string, change: UserChang
       list.phases.splice(list.phases.indexOf(phase), 1);
       break;
     }
+    case "sessionsActivate":
+      list.sessionsActivate = change.on;
+      break;
   }
-  if (list.phases.length === 0) delete store.lists[project];
+  // As core: a list with no phases is kept while its switch is on (7b.46).
+  if (list.phases.length === 0 && !list.sessionsActivate) delete store.lists[project];
   else store.lists[project] = list;
   return structuredClone(list);
 }

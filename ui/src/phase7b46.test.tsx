@@ -1,6 +1,6 @@
 // Phase 7b.46, the user's items.
 
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { CompactBanner } from "./chat/CompactBanner";
@@ -57,6 +57,29 @@ describe("the compact banner's Compact is one click (t582)", () => {
     context(60_000);
     context(420_000);
     expect(banner()).not.toBeNull();
+  });
+});
+
+describe("the Tasks pane's switch for making a phase active (t613)", () => {
+  // 2026-12-04, the user: a switch in the Tasks pane, per project and off by default, letting the
+  // project's sessions make a phase active with no card.
+  test("off by default, and a click turns it on for this project", async () => {
+    const fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    fake.settingsState = { ...fake.settingsState, taskLists: true };
+    render(<App />);
+    fireEvent.click(await findTile("atlas"));
+    await screen.findByRole("region", { name: "Conversation" });
+    fireEvent.click(await screen.findByRole("button", { name: /^Tasks/ }));
+    const pane = await screen.findByRole("complementary", { name: "Tasks" });
+    const box = await within(pane).findByRole("checkbox", { name: /make a phase active without asking/ });
+    await waitFor(() => expect((box as HTMLInputElement).disabled).toBe(false));
+    expect((box as HTMLInputElement).checked).toBe(false);
+    fireEvent.click(box);
+    const project = (useHive.getState().view as { project: string }).project;
+    expect(fake.calls).toContain(`changeTasks ${project} sessionsActivate`);
+    await waitFor(() => expect((box as HTMLInputElement).checked).toBe(true));
+    expect(useHive.getState().tasks[project]?.sessionsActivate).toBe(true);
   });
 });
 

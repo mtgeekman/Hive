@@ -3387,6 +3387,17 @@
   gap: 14px;
 }
 
+/* The project's switch under the list (7b.46). */
+.tasks-switch {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .task-project {
   display: flex;
   flex-direction: column;

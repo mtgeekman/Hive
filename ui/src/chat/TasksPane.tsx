@@ -479,6 +479,17 @@ export function TasksPane({ project }: { project: string }) {
           <ProjectList key={key} project={key} name={projects.length > 1 ? (tiles.find((t) => t.key === key)?.name ?? key) : null} shown={shown} phase={picked} finished={finishedShown} />
         ))}
       </div>
+      {/* This project's switch (7b.46, the user, 2026-12-04): its sessions make a phase active with
+          no card. The user's alone: no session tool changes it. */}
+      <label className="tasks-switch">
+        <input
+          type="checkbox"
+          checked={lists[project]?.sessionsActivate ?? false}
+          disabled={!(project in lists)}
+          onChange={(e) => void changeTasks(project, { kind: "sessionsActivate", on: e.target.checked })}
+        />
+        Sessions may make a phase active without asking
+      </label>
     </aside>
   );
 }

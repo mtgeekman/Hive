@@ -459,3 +459,41 @@ fn rv4_a_second_ask_for_the_same_phase_raises_no_second_card() {
     assert!(error && text.contains("already asked"), "{text}");
     assert_eq!(s.state.proposals.len(), 1);
 }
+
+/// 7b.46 (the user, 2026-12-04): with the project's switch on in the Tasks pane, a session's
+/// update_phase to active is made at once, as the session's change, with no card; the list goes out.
+#[test]
+fn with_the_switch_on_a_session_makes_a_phase_active_with_no_card() {
+    let (_dir, mut s, store) = session(true);
+    let now = Instant::now();
+    let next = {
+        let mut store = store.lock();
+        store.set_sessions_activate(PROJECT, true).unwrap();
+        let user = Stamp {
+            by: Author::User,
+            at_ms: 1,
+        };
+        store
+            .add_phase(PROJECT, "Next", Status::Planned, None, user)
+            .unwrap()
+            .0
+            .id
+    };
+    let made = s.on_event(
+        call(
+            "c1",
+            2,
+            "update_phase",
+            json!({"phase": next, "status": "active"}),
+        ),
+        now,
+    );
+    let (text, error) = reply(&made);
+    assert!(!error && text.contains("[active]"), "{text}");
+    assert!(s.state.proposals.is_empty(), "no card");
+    assert!(made.iter().any(|e| matches!(e, Effect::Tasks { .. })));
+    let list = store.lock().get(PROJECT);
+    let phase = list.phases.iter().find(|p| p.id == next).unwrap();
+    assert_eq!(phase.status, Status::Active);
+    assert_eq!(phase.changed.by, Author::Session { id: "s7".into() });
+}
