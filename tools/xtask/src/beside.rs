@@ -64,8 +64,14 @@ pub fn bench_profile() -> PathBuf {
     local_hive().join("bench-profile")
 }
 
-/// The folder the user's own Hive keeps its layout, settings and notes in.
+/// The folder the user's own Hive keeps its layout, settings and notes in: `HiveData` beside the
+/// promoted build once it is portable (7b.46), else `%APPDATA%\Hive`.
 fn users_data() -> Result<PathBuf, String> {
+    if let Ok(portable) = program_folder().map(|dir| dir.join("HiveData"))
+        && portable.is_dir()
+    {
+        return Ok(portable);
+    }
     std::env::var_os("APPDATA")
         .map(|dir| PathBuf::from(dir).join("Hive"))
         .ok_or_else(|| "APPDATA is not set, so Hive's settings folder cannot be found".to_owned())
