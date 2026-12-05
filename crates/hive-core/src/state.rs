@@ -1804,11 +1804,15 @@ impl State {
     /// The state with Hive's own files closed (7b.46 review finding 4, [`crate::home::own_paths`]):
     /// no session's preview tools open them, and the file pane writes nothing there, even when a
     /// portable Hive's folder sits inside a listed project's.
-    pub fn closing_own(mut self, paths: &[PathBuf]) -> Self {
+    /// `folder` itself, Hive's data folder, is closed to the file pane too, which no chat uses (a
+    /// chat folder has no file pane), so it is neither moved nor written in at its top level; the
+    /// preview keeps the chat folder inside it open to its chats (7b.46 re-review).
+    pub fn closing_own(mut self, paths: &[PathBuf], folder: &Path) -> Self {
         for path in paths {
             crate::preview_tools::close_path(path);
         }
         self.own = paths.to_vec();
+        self.own.push(folder.to_owned());
         self
     }
 

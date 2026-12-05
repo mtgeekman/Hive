@@ -96,10 +96,10 @@ pub fn own_paths(data: &Path) -> Vec<PathBuf> {
         .and_then(|home| home.profile.clone())
         .or_else(|| std::env::var_os("WEBVIEW2_USER_DATA_FOLDER").map(PathBuf::from))
         .or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("Hive")));
-    match profile {
-        Some(profile) => hive_core::home::own_paths(data, &profile),
-        None => hive_core::home::own_paths(data, data),
-    }
+    // With no LOCALAPPDATA, no profile folder can be named; the data folder itself is not taken
+    // for one, which would close its chat folder too (7b.46 re-review).
+    let profile = profile.unwrap_or_else(|| data.join(hive_core::home::PROFILE_DIR));
+    hive_core::home::own_paths(data, &profile)
 }
 
 /// What Settings shows.

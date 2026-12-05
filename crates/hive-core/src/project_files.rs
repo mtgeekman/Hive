@@ -290,7 +290,15 @@ impl Writable {
         } else {
             entry.canonicalize()?
         };
-        self.not_data(checked)?;
+        self.not_data(checked.clone())?;
+        // Nor a folder holding one, moved, renamed or recycled with it inside (7b.46 re-review:
+        // `target` holding a portable Hive's folder).
+        let asked = lower(&checked);
+        if self.closed.iter().any(|place| place.starts_with(&asked)) {
+            return Err(refused(
+                "that folder holds data Hive does not write (Claude's, Codex's or Hive's own)",
+            ));
+        }
         Ok(entry)
     }
 

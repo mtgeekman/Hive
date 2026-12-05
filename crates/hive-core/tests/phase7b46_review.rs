@@ -47,12 +47,23 @@ fn hives_own_folder_is_closed_to_the_file_pane_and_the_preview() {
     let (project, data) = project_holding_hivedata(&tmp);
     let profile = data.join("WebView2");
     let state = State::open_with(ClaudeRoot::at(tmp.path().join("claude")), None, &data)
-        .closing_own(&hive_core::home::own_paths(&data, &profile));
+        .closing_own(&hive_core::home::own_paths(&data, &profile), &data);
     let w = state.writable(&project).expect("a listed project's folder");
     let inside = |p: &str| format!("target/release/HiveData/{p}");
     assert!(w.to_recycle(&[inside("settings.json")]).is_err());
     assert!(w.to_recycle(&[inside("WebView2")]).is_err());
     assert!(w.rename(&inside("antigravity"), "gone").is_err());
+    // Re-review: the folder itself, and the folders holding it, are no more the file pane's to
+    // move or recycle than what is in it.
+    assert!(
+        w.to_recycle(&["target/release/HiveData".to_owned()])
+            .is_err()
+    );
+    assert!(w.rename("target/release/HiveData", "Moved").is_err());
+    assert!(w.to_recycle(&["target".to_owned()]).is_err());
+    assert!(w.make_folder("target/release/HiveData", "new").is_err());
+    // A folder that only holds Hive's is still the user's to work in.
+    assert!(w.make_folder("target", "new").is_ok());
     assert_eq!(w.to_recycle(&["notes.md".to_owned()]).unwrap().len(), 1);
     let address = |p: &std::path::Path| url::Url::from_file_path(p).unwrap().to_string();
     use hive_core::preview_tools::is_closed;
