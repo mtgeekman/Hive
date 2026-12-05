@@ -1,7 +1,8 @@
 // The compact banner (7b.45, t554, the user's request of 2026-12-04; a user kept missing the right
 // panel's Compact and the tab's mark): past the compact mark set in Settings, and with its own
 // switch there on, a banner over the session's composer. Compact sends /compact as the Context
-// row's does; Dismiss hides it until the session is under the mark again, as after a compaction.
+// row's does; Compact and Dismiss hide it until the session is under the mark again, as after a
+// compaction.
 
 import { useEffect } from "react";
 import { useHive } from "../store";
@@ -26,7 +27,17 @@ export function CompactBanner({ session }: { session: string }) {
   return (
     <div className="composer-notice compact-banner" role="status" aria-label="Compacting suggested">
       {`This session is past ${compactMark(at)} tokens, the mark in Settings: compacting it is suggested.`}
-      <button type="button" className="button accent" disabled={!compactable} onClick={() => void send(session, "/compact", [])}>
+      <button
+        type="button"
+        className="button accent"
+        disabled={!compactable}
+        onClick={() => {
+          // Hidden as on Dismiss (7b.46, t582): after the /compact turn, until the session's context
+          // is read again, it is still past the mark, and the banner offered Compact a second time.
+          setDismissed(session, true);
+          void send(session, "/compact", []);
+        }}
+      >
         Compact
       </button>
       <button type="button" className="button" onClick={() => setDismissed(session, true)}>

@@ -3,9 +3,10 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
+import { CompactBanner } from "./chat/CompactBanner";
 import { createFake } from "./fake";
 import { PREVIEW_QUESTIONS } from "./fake-live";
-import type { Question } from "./generated/core";
+import type { LiveState, Question, SessionFacts } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -28,6 +29,36 @@ async function questionCard(questions: Question[]) {
   act(() => void fake.live.askQuestions("cinder-s0", questions));
   return screen.findByRole("region", { name: "Claude asks you" });
 }
+
+describe("the compact banner's Compact is one click (t582)", () => {
+  // 2026-12-04, the user: after Compact, the banner offered Compact again. The turn of /compact
+  // disables it only while it runs; after it, until the session's context is read again, the
+  // session is still past the mark. Compact now hides the banner as Dismiss does: it shows again
+  // once the session has been under the mark and is past it again.
+  test("Compact hides the banner until the session is past the mark again", async () => {
+    const fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    const settings = await fake.settings();
+    const context = (tokens: number) => act(() => useHive.setState({ facts: { s: { context: tokens } as SessionFacts } }));
+    const banner = () => screen.queryByRole("status", { name: "Compacting suggested" });
+    act(() =>
+      useHive.setState({
+        settings: { ...settings, compactAt: 400_000, compactBanner: true },
+        live: { s: { process: { kind: "live" }, turn: { kind: "idle" } } as unknown as LiveState },
+        send: (async () => true) as never,
+      }),
+    );
+    context(450_000);
+    render(<CompactBanner session="s" />);
+    fireEvent.click(screen.getByRole("button", { name: "Compact" }));
+    expect(banner()).toBeNull();
+    context(450_000);
+    expect(banner()).toBeNull();
+    context(60_000);
+    context(420_000);
+    expect(banner()).not.toBeNull();
+  });
+});
 
 describe("a question card's previews keep one size (t583)", () => {
   // 2026-12-04, the user: with a long preview on one option and a short one on the next, the card
