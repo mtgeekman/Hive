@@ -314,7 +314,8 @@ impl Writable {
 
     /// Makes folder `name` in `parent` (empty for the project's folder); refused when it is there.
     pub fn make_folder(&self, parent: &str, name: &str) -> io::Result<String> {
-        let path = self.folder(parent)?.join(plain_name(name)?);
+        // What it makes is checked too: a closed place not made yet stays unmade (7b.46).
+        let path = self.not_data(self.folder(parent)?.join(plain_name(name)?))?;
         std::fs::create_dir(&path)?;
         Ok(self.relative(&path))
     }
@@ -322,7 +323,7 @@ impl Writable {
     /// Renames `relative` to `name` in its own folder; refused when that name is taken.
     pub fn rename(&self, relative: &str, name: &str) -> io::Result<String> {
         let from = self.entry(relative)?;
-        let to = from.with_file_name(plain_name(name)?);
+        let to = self.not_data(from.with_file_name(plain_name(name)?))?;
         // Taken when another entry in the folder has the name, in any case: compared by name, so a
         // change of case to the entry's own name goes through (review finding 9), a name another
         // entry has where both cases can be (re-review 3) is refused, and no link is followed to
@@ -349,7 +350,7 @@ impl Writable {
         if folder.starts_with(&from) {
             return Err(refused("a folder cannot go inside itself"));
         }
-        let to = folder.join(from.file_name().expect("an entry has a name"));
+        let to = self.not_data(folder.join(from.file_name().expect("an entry has a name")))?;
         no_entry_at(&to)?;
         std::fs::rename(&from, &to)?;
         Ok(self.relative(&to))
@@ -695,6 +696,26 @@ mod writes {
         assert!(w.to_recycle(&["CLAUDE-data".to_owned()]).is_err());
         assert!(w.rename("claude-data/SETTINGS.JSON", "gone").is_err());
         assert!(p.join("claude-data/settings.json").is_file());
+    }
+
+    /// 7b.46 third round: a closed place not made yet (Codex's folder on a machine with no Codex,
+    /// the CLI's config file before its first run) is not made by the file pane either: a rename,
+    /// a new folder or a move would have put something of the user's where the CLI keeps its own.
+    #[test]
+    fn a_closed_place_not_there_yet_is_not_made_by_the_pane() {
+        let (tmp, w) = project();
+        let p = tmp.path().join("p");
+        fs::create_dir_all(p.join("old")).unwrap();
+        fs::create_dir_all(p.join("src").join("codex-data")).unwrap();
+        let w = w.closing(&[&p.join("codex-data"), &p.join("claude.json")]);
+        assert!(w.rename("old", "codex-data").is_err());
+        assert!(w.rename("notes.md", "CLAUDE.json").is_err(), "in any case");
+        assert!(w.make_folder("", "codex-data").is_err());
+        assert!(w.move_into("src/codex-data", "").is_err());
+        assert!(!p.join("codex-data").exists() && !p.join("claude.json").exists());
+        // A name that is no closed place is still the user's.
+        w.make_folder("", "codex").unwrap();
+        w.rename("old", "older").unwrap();
     }
 
     /// 7b.42, item 17: pillar 1 names Codex's files and the CLI's own config file beside the
