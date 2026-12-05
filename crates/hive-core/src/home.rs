@@ -275,6 +275,12 @@ fn keep_old_chats(from: &Path, to: &Path) -> Result<(), String> {
 /// [`PROFILE_DIR`], before WebView2 runs, waiting a while for the old Hive's browser to let go of
 /// its files; then the note goes. A notice when the copy fell short.
 pub fn take_profile(home: &Home) -> Option<String> {
+    take_profile_with(home, PROFILE_WAIT, hive_platform::held_open)
+}
+
+/// [`take_profile`], waiting `wait` at most, with `held` telling whether the old browser still
+/// holds a file.
+fn take_profile_with(home: &Home, wait: Duration, held: impl Fn(&Path) -> bool) -> Option<String> {
     let note = home.data.join(PROFILE_FROM);
     let from = fs::read_to_string(&note).ok()?;
     let from = PathBuf::from(from.trim()).join(EBWEBVIEW);
@@ -288,11 +294,20 @@ pub fn take_profile(home: &Home) -> Option<String> {
             from.display()
         ));
     }
-    let until = Instant::now() + PROFILE_WAIT;
+    let until = Instant::now() + wait;
     // The old Hive has ended (`--after`), but its WebView2 browser can outlive it a moment, still
     // writing files it does not lock (Local Storage, Preferences): the copy starts once it lets go
     // of the profile's `lockfile` (7b.46 re-review).
-    wait_until_free(&from.join(LOCKFILE), until, hive_platform::held_open);
+    // Still held at the deadline (another Hive on that profile, a hung browser): it is still being
+    // written, so nothing is copied, since a copy would be half old and half new (third round).
+    if !wait_until_free(&from.join(LOCKFILE), until, held) {
+        let _ = fs::remove_file(&note);
+        return Some(format!(
+            "Hive is portable now, but its browser profile was not copied: {} was still in use. \
+             Pages in the preview start signed out.",
+            from.display()
+        ));
+    }
     let mut left = Vec::new();
     loop {
         left.clear();
@@ -575,6 +590,28 @@ mod tests {
         assert_eq!(asked.get(), 4, "asked until it was let go");
         let now = Instant::now();
         assert!(!wait_until_free(Path::new("lockfile"), now, |_| true));
+    }
+
+    /// 7b.46 third round: a browser still holding the old profile when the wait ends is still
+    /// writing it, so nothing is copied (a copy would be half old, half new) and the user is told.
+    #[test]
+    fn a_profile_still_held_at_the_deadline_is_not_copied() {
+        let (_tmp, exe, _) = dirs();
+        let old = exe.join("old");
+        fs::create_dir_all(old.join(EBWEBVIEW).join("Default")).unwrap();
+        fs::write(old.join(EBWEBVIEW).join("Default").join("Cookies"), "c").unwrap();
+        fs::write(old.join(EBWEBVIEW).join(LOCKFILE), "").unwrap();
+        let data = exe.join(PORTABLE_DIR);
+        fs::create_dir_all(&data).unwrap();
+        fs::write(data.join(PROFILE_FROM), old.display().to_string()).unwrap();
+        let home = choose(Some(&exe), None, None).unwrap();
+        let told = take_profile_with(&home, Duration::from_millis(50), |_| true).unwrap();
+        assert!(told.contains("still in use"), "{told}");
+        assert!(
+            !home.profile.unwrap().join(EBWEBVIEW).exists(),
+            "nothing copied"
+        );
+        assert!(!data.join(PROFILE_FROM).exists());
     }
 
     #[test]
