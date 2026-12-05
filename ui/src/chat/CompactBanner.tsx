@@ -10,8 +10,13 @@ import { compactMark, compactSuggested } from "./compact";
 
 export function CompactBanner({ session }: { session: string }) {
   const at = useHive((s) => (s.settings?.compactBanner ? (s.settings.compactAt ?? null) : null));
-  const past = useHive((s) => compactSuggested(s.facts[session]?.context, at));
-  const dismissed = useHive((s) => s.compactDismissed[session] === true);
+  const context = useHive((s) => s.facts[session]?.context ?? null);
+  const past = compactSuggested(context, at);
+  // Dismiss holds until the session is under the mark; Compact until the context changes, as a
+  // compaction changes it, and as the next turn does when the /compact was stopped or failed
+  // (7b.46 review finding 3: holding it to the mark hid the banner for good then).
+  const held = useHive((s) => s.compactDismissed[session]);
+  const dismissed = held === true || (typeof held === "number" && context === held);
   const setDismissed = useHive((s) => s.setCompactDismissed);
   const send = useHive((s) => s.send);
   // As the Context row's Compact: while the session's process runs and no turn does.
@@ -21,8 +26,8 @@ export function CompactBanner({ session }: { session: string }) {
   });
   // Under the mark again (compacted), a dismissal is over.
   useEffect(() => {
-    if (!past && dismissed) setDismissed(session, false);
-  }, [past, dismissed, session, setDismissed]);
+    if (held !== undefined && (!past || !dismissed)) setDismissed(session, false);
+  }, [past, held, dismissed, session, setDismissed]);
   if (!past || dismissed || at === null) return null;
   return (
     <div className="composer-notice compact-banner" role="status" aria-label="Compacting suggested">
@@ -34,7 +39,7 @@ export function CompactBanner({ session }: { session: string }) {
         onClick={() => {
           // Hidden as on Dismiss (7b.46, t582): after the /compact turn, until the session's context
           // is read again, it is still past the mark, and the banner offered Compact a second time.
-          setDismissed(session, true);
+          setDismissed(session, context ?? true);
           void send(session, "/compact", []);
         }}
       >

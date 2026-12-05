@@ -61,6 +61,46 @@ describe("the compact banner's Compact is one click (t582)", () => {
   });
 });
 
+describe("7b.46 review finding 3: a Compact that does not compact", () => {
+  // The banner hid on Compact until the session was under the mark; a /compact stopped or failed
+  // never got it there, so the banner never came back. It hides now until the context changes:
+  // a compaction changes it, and so does the next turn when there was none.
+  test("Compact stopped: the banner shows again once the context moves", async () => {
+    const fake = createFake({ now: Date.now() });
+    setIpc(fake);
+    const settings = await fake.settings();
+    const context = (tokens: number) => act(() => useHive.setState({ facts: { s: { context: tokens } as SessionFacts } }));
+    const banner = () => screen.queryByRole("status", { name: "Compacting suggested" });
+    act(() =>
+      useHive.setState({
+        settings: { ...settings, compactAt: 400_000, compactBanner: true },
+        live: { s: { process: { kind: "live" }, turn: { kind: "idle" } } as unknown as LiveState },
+        send: (async () => true) as never,
+      }),
+    );
+    context(450_000);
+    render(<CompactBanner session="s" />);
+    fireEvent.click(screen.getByRole("button", { name: "Compact" }));
+    expect(banner()).toBeNull();
+    // Stopped: read again at the same size, still hidden (t582's double click).
+    context(450_000);
+    expect(banner()).toBeNull();
+    // The next turn grows it: the compaction did not happen, so the banner is back.
+    context(455_000);
+    expect(banner()).not.toBeNull();
+  });
+
+  test("Dismiss still holds until the session is under the mark", () => {
+    const context = (tokens: number) => act(() => useHive.setState({ facts: { s: { context: tokens } as SessionFacts } }));
+    act(() => useHive.setState({ settings: { compactAt: 400_000, compactBanner: true } as never }));
+    context(450_000);
+    render(<CompactBanner session="s" />);
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    context(470_000);
+    expect(screen.queryByRole("status", { name: "Compacting suggested" })).toBeNull();
+  });
+});
+
 describe("the Tasks pane's switch for making a phase active (t613)", () => {
   // 2026-12-04, the user: a switch in the Tasks pane, per project and off by default, letting the
   // project's sessions make a phase active with no card.

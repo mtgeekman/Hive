@@ -746,8 +746,10 @@ export type HiveStore = {
   /** One of the features' switches in Settings (7b.45, t552), for the sessions that start next. */
   setFeature(name: keyof Features, on: boolean): Promise<void>;
   /** The sessions whose compact banner was dismissed, until each is under the mark again. */
-  compactDismissed: Record<string, true>;
-  setCompactDismissed(session: string, dismissed: boolean): void;
+  /** The compact banner hidden per session (7b.45, 7b.46): `true` by Dismiss, until the session
+   * is under the mark; a context size by Compact, until the context is no longer that size. */
+  compactDismissed: Record<string, true | number>;
+  setCompactDismissed(session: string, dismissed: boolean | number): void;
   setSettingsOpen(open: boolean): void;
   setPreviewOpen(open: boolean): void;
   /** Reads a project's preview tabs from core. */
@@ -2848,8 +2850,8 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     compactDismissed: {},
     setCompactDismissed(session, dismissed) {
-      const others = Object.fromEntries(Object.entries(get().compactDismissed).filter(([id]) => id !== session)) as Record<string, true>;
-      set({ compactDismissed: dismissed ? { ...others, [session]: true } : others });
+      const others = Object.fromEntries(Object.entries(get().compactDismissed).filter(([id]) => id !== session)) as Record<string, true | number>;
+      set({ compactDismissed: dismissed === false ? others : { ...others, [session]: dismissed } });
     },
     setShowThinking(show) {
       pick({ showThinking: show });
