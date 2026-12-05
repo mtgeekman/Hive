@@ -20,7 +20,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 /// WebView2's own variable: the profile folder, over what the app asks for.
 pub const PROFILE_VAR: &str = "WEBVIEW2_USER_DATA_FOLDER";
-/// Hive's: the folder of its layout, settings and notes (`src-tauri/src/bench.rs`).
+/// Hive's: the folder of its layout, settings and notes, over the one Hive would choose
+/// (`src-tauri/src/home.rs`, `hive_core::home::choose`).
 pub const DATA_VAR: &str = "HIVE_DATA";
 /// All that Hive keeps in its settings folder that a run needs.
 const USER_FILES: [&str; 3] = ["layout.json", "settings.json", "notes.json"];

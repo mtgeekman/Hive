@@ -123,11 +123,11 @@ def _strings(x):
 def _codex_line(line):
     line = _replace_arrays(line, "approved_command_prefixes", lambda a: "[]")
     if APPROVED in line:
+        # Every copy of each string goes, a text carried in two fields included (7b.46 review
+        # finding 6); one not found as encoded is left, and leaks_in refuses it.
         for s in set(_strings(json.loads(line))):
             if APPROVED in s:
                 old = json.dumps(s, ensure_ascii=False)
-                if line.count(old) != 1:
-                    raise Leak("the approved-commands text is not found once as encoded")
                 line = line.replace(old, json.dumps(without_approved_list(s), ensure_ascii=False))
     return line
 

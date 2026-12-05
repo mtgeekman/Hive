@@ -1036,7 +1036,6 @@ function ChatFolderSetting() {
 
 const NO_FOLDERS: string[] = [];
 
-/** Hive's version and Claude Code's, and the licences (item 250). */
 /** Where Hive keeps its files (7b.46): beside the exe (portable), AppData, or a folder HIVE_DATA
  * names; on AppData, Make portable moves them beside the exe, Hive restarting to do it. */
 function HomeFiles() {
@@ -1096,6 +1095,7 @@ function HomeFiles() {
   );
 }
 
+/** Hive's version and Claude Code's, Hive's files, and the licences (item 250). */
 function About() {
   const [version, setVersion] = useState<string | null>(null);
   const cli = useHive((s) => s.cli.version);

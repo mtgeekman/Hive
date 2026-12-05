@@ -35,6 +35,14 @@ class Codex(unittest.TestCase):
         self.assertTrue(first.startswith('{"z":1,"permissions":{"approved_command_prefixes":[],"b":"x"}'))
         self.assertEqual(second, line({"other": [["git", "status"]]}))
 
+    def test_the_same_text_twice_in_a_line_is_scrubbed_in_both(self):
+        # 7b.46 review finding 6: a line carrying the permissions text in two fields was refused.
+        row = line({"turn": {"text": TEXT}, "content": [{"text": TEXT}]})
+        out = scrub("fixtures/codex-0.169.0/rollout/c01/r.jsonl", (row + "\n").encode()).decode()
+        o = json.loads(out.split("\n")[0])
+        self.assertNotIn('- ["git"', o["turn"]["text"])
+        self.assertEqual(o["turn"]["text"], o["content"][0]["text"])
+
     def test_a_clean_file_comes_back_as_the_same_object(self):
         data = (line({"approved_command_prefixes": []}) + "\n").encode()
         self.assertIs(scrub("fixtures/codex-0.169.0/x.jsonl", data), data)
