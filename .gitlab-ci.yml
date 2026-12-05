@@ -147,8 +147,12 @@ build:release:
     paths: [target/release/hive-app.exe]
     expire_in: 7 days
 
-# Pushes the history to GitHub with CLAUDE.md, .claude/ and spike/ taken out of every commit, once every
-# job above has passed. It needs GH_TOKEN, a masked CI/CD variable: a GitHub token with write access
+# Pushes the history to GitHub with CLAUDE.md, .claude/, spike/ and fixtures/ taken out of every commit,
+# once every job above has passed (ci/mirror_filter.py). With MIRROR_FIXTURES set to "scrub", fixtures/
+# is kept instead, every version of every fixture scrubbed of the user's own data (ci/fixture_scrub.py,
+# the recorders' scrubs of 2026-12-04), and the job fails before pushing on one still holding any;
+# turning it on rewrites every GitHub commit since the first fixture, once. The scripts come from this
+# pipeline's commit, read out of the mirror. It needs GH_TOKEN, a masked CI/CD variable: a GitHub token with write access
 # to the repository's contents; being protected, it reaches main and the protected tags, v*. filter-repo gives the same commits the same ids on each run, so
 # each push adds to the last, and --prune deletes a branch or tag GitHub holds that GitLab does not.
 # The pushes are forced (+) because GitHub is only a copy: a change to what is filtered rewrites its
@@ -166,6 +170,7 @@ mirror:github:
     GIT_STRATEGY: none
     FILTER_REPO_VERSION: "2.47.0"
     GITHUB_REPO: github.com/mtgeekman/Hive.git
+    MIRROR_FIXTURES: "no"
   script:
     - |
       set -euo pipefail
@@ -175,8 +180,15 @@ mirror:github:
       python3 -m venv "$scratch/venv"
       "$scratch/venv/bin/pip" install --quiet "git-filter-repo==$FILTER_REPO_VERSION"
       git clone --mirror "$CI_REPOSITORY_URL" "$scratch/work"
+      mkdir "$scratch/ci"
+      for f in mirror_filter.py fixture_scrub.py test_fixture_scrub.py; do
+        git -C "$scratch/work" show "$CI_COMMIT_SHA:ci/$f" > "$scratch/ci/$f"
+      done
+      "$scratch/venv/bin/python" -m unittest discover -s "$scratch/ci" -p 'test_*.py'
+      keep=()
+      if [ "$MIRROR_FIXTURES" = "scrub" ]; then keep=(--keep-fixtures); fi
       cd "$scratch/work"
-      "$scratch/venv/bin/git-filter-repo" --invert-paths --path CLAUDE.md --path-glob '*/CLAUDE.md' --path .claude/ --path spike/ --path fixtures/
+      "$scratch/venv/bin/python" "$scratch/ci/mirror_filter.py" "${keep[@]}"
       git push --prune "https://x-access-token:${GH_TOKEN}@${GITHUB_REPO}" \
         '+refs/heads/*:refs/heads/*' '+refs/tags/*:refs/tags/*'
 
