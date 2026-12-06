@@ -169,6 +169,8 @@ npm run tauri -- dev   # the whole app, with live reload
 
 Tests never call the real CLI. They replay recordings of it through a stand-in, `fake-claude`. Those recordings hold Claude Code's own text, so they aren't in this repository, and the tests that need them fail here; the full suite runs in the private repository this one is mirrored from. Building and running Hive doesn't need them.
 
+To send a change, see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## How it is built
 
 Hive is a Rust core with a React and TypeScript UI, on [Tauri 2](https://tauri.app).
