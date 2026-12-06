@@ -1,6 +1,7 @@
 """The GitHub mirror's history filter (mirror:github), run inside a `git clone --mirror`.
 
-Every commit loses CLAUDE.md (any folder's), .claude/ and spike/. fixtures/ goes too, unless
+Every commit loses CLAUDE.md (any folder's), .claude/, spike/ and docs/reconcile/ (the
+doc-reconcile skill's claims and results, which mean nothing outside the user's own setup). fixtures/ goes too, unless
 `--keep-fixtures`: then every version of every fixture in history is scrubbed (fixture_scrub.py)
 and the run fails, before anything is pushed, on one that still holds the user's own data.
 Without --keep-fixtures the result is the same history the earlier one-line filter-repo call made.
@@ -22,6 +23,7 @@ def main(argv):
         "--path-glob", "*/CLAUDE.md",
         "--path", ".claude/",
         "--path", "spike/",
+        "--path", "docs/reconcile/",
     ]
     if not keep_fixtures:
         args += ["--path", "fixtures/"]

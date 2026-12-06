@@ -147,7 +147,7 @@ build:release:
     paths: [target/release/hive-app.exe]
     expire_in: 7 days
 
-# Pushes the history to GitHub with CLAUDE.md, .claude/, spike/ and fixtures/ taken out of every commit,
+# Pushes the history to GitHub with CLAUDE.md, .claude/, spike/, docs/reconcile/ and fixtures/ taken out of every commit,
 # once every job above has passed (ci/mirror_filter.py). With MIRROR_FIXTURES set to "scrub", fixtures/
 # is kept instead, every version of every fixture scrubbed of the user's own data (ci/fixture_scrub.py,
 # the recorders' scrubs of 2026-12-04), and the job fails before pushing on one still holding any;
