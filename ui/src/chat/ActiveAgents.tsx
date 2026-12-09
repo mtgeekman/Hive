@@ -258,9 +258,14 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
       ...(all ? sideJobs(history ?? [], live, up).filter(isAgent) : recentAgents(sideJobs(history ?? [], live, up), now, minutes)),
       ...(all ? runs : runs.filter((run) => recentRun(run, now, minutes))).map(named),
       ...earlier,
-    ]).filter((job) => !closed.has(job.id));
-  }, [history, live, up, now, minutes, closed, runs, servers, all, parents, overview, session]);
-  const shown = jobs.find((job) => job.id === chosen) ?? jobs[0] ?? null;
+    ]);
+  }, [history, live, up, now, minutes, runs, servers, all, parents, overview, session]);
+  const tabs = useMemo(() => jobs.filter((job) => !closed.has(job.id)), [jobs, closed]);
+  // Show all is a table of every agent (7b.47, t633, the user's item of 2026-12-05): a row opens
+  // its agent in the pane, and Back returns to the table (the user's choice, 2026-12-08).
+  const [picked, setPicked] = useState<string | null>(null);
+  const opened = all ? (jobs.find((job) => job.id === picked) ?? null) : null;
+  const shown = all ? opened : (tabs.find((job) => job.id === chosen) ?? tabs[0] ?? null);
   // The context window of the server an agent of Hive's tools runs on (7b.32); none for a subagent
   // or a Codex agent.
   const windowOf = (job: SideJob) => {
@@ -276,39 +281,58 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
     <section className="side-pane active-agents" aria-label="Active agents" style={{ "--preview-width": `${width / 10}%` } as CSSProperties}>
       <AgentsGrip width={width} onDrag={setDragged} />
       <div className="agents-show-all">
-        <button type="button" className="button bare" aria-pressed={all} onClick={() => setAll(!all)}>
+        <button
+          type="button"
+          className="button bare"
+          aria-pressed={all}
+          onClick={() => {
+            setAll(!all);
+            setPicked(null);
+          }}
+        >
           Show all
         </button>
       </div>
-      <div className="preview-tabs" role="tablist" aria-label="Agents">
-        {jobs.map((job) => {
-          const name = tabTitle(job);
-          const about = job.kind === "run" && job.detail ? `${name}: ${job.detail}` : name;
-          const running = job.state === "started";
-          return (
-            <span key={job.id} className={`preview-tab${job === shown ? " on" : ""}${running ? "" : " ended"}`}>
-              <button type="button" role="tab" className="preview-tab-name" aria-selected={job === shown} title={`${about} (${running ? "running" : job.state})`} onClick={() => setChosen(job.id)}>
-                {running ? (
-                  <span className="agent-dot running" aria-hidden="true" />
-                ) : (
-                  <span className={`agent-mark ${job.state}`} aria-hidden="true">
-                    {ENDED_MARK[job.state] ?? ENDED_MARK.stopped}
-                  </span>
-                )}
-                {name}
-              </button>
-              <button type="button" className="preview-tab-close" aria-label={`Close ${name}`} onClick={() => setClosed(new Set([...closed, job.id]))}>
-                ×
-              </button>
-            </span>
-          );
-        })}
-      </div>
-      {shown === null ? (
+      {all && opened === null ? (
+        <AgentsTable jobs={jobs} onOpen={setPicked} />
+      ) : all ? (
+        <div className="agents-back">
+          <button type="button" className="button bare" onClick={() => setPicked(null)}>
+            ‹ All agents
+          </button>
+        </div>
+      ) : (
+        <div className="preview-tabs" role="tablist" aria-label="Agents">
+          {tabs.map((job) => {
+            const name = tabTitle(job);
+            const about = job.kind === "run" && job.detail ? `${name}: ${job.detail}` : name;
+            const running = job.state === "started";
+            return (
+              <span key={job.id} className={`preview-tab${job === shown ? " on" : ""}${running ? "" : " ended"}`}>
+                <button type="button" role="tab" className="preview-tab-name" aria-selected={job === shown} title={`${about} (${running ? "running" : job.state})`} onClick={() => setChosen(job.id)}>
+                  {running ? (
+                    <span className="agent-dot running" aria-hidden="true" />
+                  ) : (
+                    <span className={`agent-mark ${job.state}`} aria-hidden="true">
+                      {ENDED_MARK[job.state] ?? ENDED_MARK.stopped}
+                    </span>
+                  )}
+                  {name}
+                </button>
+                <button type="button" className="preview-tab-close" aria-label={`Close ${name}`} onClick={() => setClosed(new Set([...closed, job.id]))}>
+                  ×
+                </button>
+              </span>
+            );
+          })}
+        </div>
+      )}
+      {all ? null : shown === null ? (
         <p className="preview-empty">
           No subagent of this session is running or ended in the last {minutes} minutes. One that starts gets a tab here.
         </p>
-      ) : (
+      ) : null}
+      {shown !== null && (
         <>
           <AgentStatus job={shown} rows={rows} window={windowOf(shown)} />
           {shown.kind === "run" ? (
@@ -323,5 +347,80 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
         </>
       )}
     </section>
+  );
+}
+
+const KIND: Record<string, string> = { agent: "Subagent", skill: "Skill", run: "Hive agent" };
+
+/**
+ * Show all's table (7b.47, t633): every agent the session ran, newest first, one row each with how
+ * it stands, its title, its kind, the model it asked for, when it started and how long it ran
+ * (ticking while it runs). An agent of an earlier run of Hive's has no start or model on record:
+ * a dash. A row, or its title's button from the keyboard, opens that agent.
+ */
+function AgentsTable({ jobs, onOpen }: { jobs: SideJob[]; onOpen: (id: string) => void }) {
+  const now = useNow(jobs.some((job) => job.state === "started") ? 1_000 : 60_000);
+  if (jobs.length === 0) return <p className="preview-empty">This session has run no agents.</p>;
+  const ran = (job: SideJob) => {
+    const started = job.started === null ? Number.NaN : Date.parse(job.started);
+    const until = job.state === "started" ? now : job.ended === null ? Number.NaN : Date.parse(job.ended);
+    return Number.isNaN(started) || Number.isNaN(until) ? "\u2014" : elapsed((until - started) / 1000);
+  };
+  return (
+    <div className="agents-table-wrap">
+      <table className="agents-table" aria-label="Every agent">
+        <caption>
+          {jobs.length} {jobs.length === 1 ? "agent" : "agents"}, newest first
+        </caption>
+        <thead>
+          <tr>
+            <th scope="col">
+              <span className="sr-only">State</span>
+            </th>
+            <th scope="col">Agent</th>
+            <th scope="col">Kind</th>
+            <th scope="col">Model</th>
+            <th scope="col">Started</th>
+            <th scope="col">Ran</th>
+          </tr>
+        </thead>
+        <tbody>
+          {jobs.map((job) => {
+            const running = job.state === "started";
+            const name = tabTitle(job);
+            return (
+              <tr key={job.id} className={running ? "running" : "ended"} onClick={() => onOpen(job.id)}>
+                <td>
+                  {running ? (
+                    <span className="agent-dot running" role="img" aria-label="Running" />
+                  ) : (
+                    <span className={`agent-mark ${job.state}`} role="img" aria-label={ENDED[job.state] ?? job.state}>
+                      {ENDED_MARK[job.state] ?? ENDED_MARK.stopped}
+                    </span>
+                  )}
+                </td>
+                <td>
+                  <button
+                    type="button"
+                    className="agents-table-open"
+                    title={job.kind === "run" && job.detail ? `${name}: ${job.detail}` : name}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpen(job.id);
+                    }}
+                  >
+                    {name}
+                  </button>
+                </td>
+                <td>{KIND[job.kind] ?? job.kind}</td>
+                <td>{job.model ?? "\u2014"}</td>
+                <td title={job.started ? wholeTime(job.started) : undefined}>{clockTime(job.started) ?? "\u2014"}</td>
+                <td className="mono">{ran(job)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
   );
 }

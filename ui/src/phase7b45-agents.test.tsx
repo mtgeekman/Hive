@@ -3,7 +3,7 @@
 // ran, an agent of an earlier run of Hive's tools included, and an agent's bar says the model it
 // asked for beside the one it ran on.
 
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { ActiveAgents, AgentStatus } from "./chat/ActiveAgents";
 import { createFake } from "./fake";
@@ -48,11 +48,14 @@ describe("Show all in the Active agents pane", () => {
     expect(screen.getByRole("tab", { name: /Recent one/ })).toBeDefined();
     expect(screen.queryByRole("tab", { name: /Long ago/ })).toBeNull();
     expect(screen.queryByRole("tab", { name: /old-agent/ })).toBeNull();
+    // Since 7b.47 (t633) Show all lists them in a table, not as tabs.
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
-    expect(screen.getByRole("tab", { name: /Long ago/ })).toBeDefined();
-    expect(screen.getByRole("tab", { name: /old-agent/ })).toBeDefined();
-    expect(screen.queryByRole("tab", { name: /other-agent/ })).toBeNull();
+    const table = screen.getByRole("table", { name: "Every agent" });
+    expect(within(table).getByRole("button", { name: /Long ago/ })).toBeDefined();
+    expect(within(table).getByRole("button", { name: /old-agent/ })).toBeDefined();
+    expect(within(table).queryByRole("button", { name: /other-agent/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(screen.queryByRole("table")).toBeNull();
     expect(screen.queryByRole("tab", { name: /Long ago/ })).toBeNull();
   });
 });

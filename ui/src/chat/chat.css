@@ -3269,6 +3269,85 @@
   border-color: var(--honey-edge);
 }
 
+/* Show all's table (7b.47, t633): one row an agent, its own scroll, the head held in view. */
+.agents-table-wrap {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+  padding: 4px 8px 8px;
+}
+
+.agents-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.agents-table caption {
+  padding: 2px 4px 6px;
+  text-align: left;
+  color: var(--text-muted);
+}
+
+.agents-table th {
+  position: sticky;
+  top: 0;
+  padding: 4px 6px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-muted);
+  font-weight: 500;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.agents-table td {
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--hairline);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.agents-table tbody tr {
+  cursor: pointer;
+}
+
+.agents-table tbody tr:hover {
+  background: var(--hover-ground);
+}
+
+.agents-table td:nth-child(2) {
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.agents-table-open {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.agents-table-open:focus-visible {
+  outline: 2px solid var(--honey-edge);
+  outline-offset: 1px;
+}
+
+.agents-back {
+  display: flex;
+  padding: 2px 8px 4px;
+  font-size: 12px;
+}
+
 .agent-status {
   display: flex;
   flex-wrap: wrap;
