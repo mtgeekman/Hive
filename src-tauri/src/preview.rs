@@ -965,6 +965,22 @@ pub async fn preview_close_tab(
     Ok(tabs)
 }
 
+/// A tab's page as markdown for the user's Markdown view (7b.47, t679): its main content as a
+/// session's `read_page` with `format: "markdown"` reads it, and its headings, for the outline.
+/// The user's own look at a page they see, so no session's host rule applies.
+#[tauri::command]
+pub async fn preview_markdown(app: AppHandle, project: String, tab: u32) -> Result<Value, String> {
+    let webview = page(&app, &project, tab).ok_or("This tab has no page yet.")?;
+    eval(
+        &webview,
+        format!(
+            "(() => {{ const hive = ({PAGE_SCRIPT}); return hive.markdownView({}); }})()",
+            preview_tools::PAGE_TEXT_MAX
+        ),
+    )
+    .await
+}
+
 /// Back, forward or reload in a tab's page's own history.
 #[tauri::command]
 pub async fn preview_go(
@@ -1228,7 +1244,18 @@ async fn tool(
             max_chars,
             selector,
             offset,
-        } => read_page(&existing()?, hosts, max_chars, selector.as_deref(), offset).await,
+            how,
+        } => {
+            read_page(
+                &existing()?,
+                hosts,
+                max_chars,
+                selector.as_deref(),
+                offset,
+                &how,
+            )
+            .await
+        }
         PreviewTool::Click { target } => {
             let webview = existing()?;
             let answer = call(&webview, hosts, "click", &[target_of(&target)]).await?;
@@ -1501,17 +1528,24 @@ async fn read_page(
     max_chars: u32,
     selector: Option<&str>,
     offset: u32,
+    how: &preview_tools::ReadHow,
 ) -> Result<Outcome, String> {
     // As far into the text as this read goes, and no further (7b.35 review finding 6).
     let needed = offset
         .saturating_add(max_chars)
         .min(preview_tools::PAGE_TEXT_MAX);
-    let read = call(webview, hosts, "read", &[json!(needed), json!(selector)]).await?;
+    let read = call(
+        webview,
+        hosts,
+        "read",
+        &[json!(needed), json!(selector), how.to_json()],
+    )
+    .await?;
     if let Some(error) = read.get("error").and_then(Value::as_str) {
         return Ok(Outcome::Error(error.to_owned()));
     }
     Ok(Outcome::Text(preview_tools::read_answer(
-        &read, selector, max_chars, offset,
+        &read, selector, max_chars, offset, how,
     )))
 }
 

@@ -144,14 +144,20 @@
   /** The page's address, title and text, and its links, buttons and fields with a ref each; or,
    * with `selector`, those of the first element it matches (7b.35). A ref keeps naming its element
    * from read to read until the page loads again (7b.35): a read of one part, or one after the
-   * page changed, never makes an earlier ref name another element. */
-  read(max, selector) {
+   * page changed, never makes an earlier ref name another element.
+   *
+   * `how` (7b.47, t679) reads it as markdown (`format: "markdown"`), as an outline of its
+   * headings, each with a section id and its size (`outline`), or as one section's markdown
+   * (`section`, an id from an outline), with the links, buttons and fields of that section only.
+   * A section id lasts until the page loads again, as a ref does. */
+  read(max, selector, how) {
+    how = how || {};
     const shown = (el) => {
       if (!el.getClientRects().length) return false;
       const style = getComputedStyle(el);
       return style.visibility !== "hidden" && style.display !== "none";
     };
-    let root = document.body;
+    let root = how.format === "markdown" || how.outline || how.section != null ? this.mainOf() : document.body;
     if (selector != null) {
       try {
         root = document.querySelector(selector);
@@ -174,8 +180,26 @@
       known.set(el, ref);
       return ref;
     };
+    // As markdown, an outline or one section (7b.47, t679).
+    let md = null;
+    let part = null;
+    if (how.format === "markdown" || how.outline || how.section != null) {
+      // Known before this read, its heading since gone: the converter lets go of such ids.
+      const known = how.section != null && !!window.__hiveHeads && window.__hiveHeads.has(how.section);
+      md = this.markdown(root);
+      if (how.section != null) {
+        part = md.heads.find((h) => h.id === how.section);
+        if (!part) {
+          return {
+            error: known
+              ? "section " + how.section + " is no longer on the page: read the outline again"
+              : "no section " + how.section + " on this page: read the outline for the sections' ids",
+          };
+        }
+      }
+    }
     const items = [];
-    const all = root
+    const all = root && !how.outline
       ? root.querySelectorAll(
           'a[href], button, input:not([type=hidden]), select, textarea, summary, [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem], [contenteditable=""], [contenteditable=true]',
         )
@@ -183,6 +207,7 @@
     for (const el of all) {
       if (items.length >= 300) break;
       if (!shown(el)) continue;
+      if (part && !this.inSection(el, part)) continue;
       const ref = refOf(el);
       const tag = el.tagName.toLowerCase();
       const type = (el.type || "").toLowerCase();
@@ -204,14 +229,230 @@
     // Only as much text as the read needs goes back, with the whole text's length (review
     // finding 6), both in characters as core counts them, never cutting one in two (re-review
     // RR2: a string's own length and slice count halves of an emoji).
-    const text = (root ? root.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
+    let text = (root ? root.innerText : "").replace(/\n{3,}/g, "\n\n").trim();
+    if (how.outline) text = this.outline(md.heads);
+    else if (part) text = Array.from(md.text).slice(part.start, part.end).join("").trim();
+    else if (md) text = md.text;
     let length = 0;
     let end = 0;
     for (const ch of text) {
       if (length < max) end += ch.length;
       length++;
     }
-    return { url: location.href, title: document.title, text: text.slice(0, end), length, items };
+    const answer = { url: location.href, title: document.title, text: text.slice(0, end), length, items };
+    if (part) answer.section = { id: part.id, text: part.text };
+    return answer;
+  },
+
+  /** The part of the page a markdown read starts from: its main content where it says which
+   * (`main`, `[role=main]`, an only `article`), else the body, so menus and footers stay out. */
+  mainOf() {
+    const main = document.querySelector("main, [role=main]");
+    if (main) return main;
+    const articles = document.querySelectorAll("article");
+    return articles.length === 1 ? articles[0] : document.body;
+  },
+
+  /** Whether `el` comes after a section's heading and before the heading that ends it. */
+  inSection(el, part) {
+    const after = part.el.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING;
+    return !!after && (!part.until || !!(part.until.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_PRECEDING));
+  },
+
+  /** An outline's lines: each heading indented by its level, with its id and its size. */
+  outline(heads) {
+    if (!heads.length) return "This part of the page has no headings: read it whole, or by a CSS selector.";
+    return heads
+      .map((h) => "  ".repeat(h.level - 1) + "#".repeat(h.level) + " " + h.text + "  [" + h.id + ", " + (h.end - h.start).toLocaleString("en-US") + " characters]")
+      .join("\n");
+  },
+
+  /**
+   * `root` as markdown (7b.47, t679): headings, paragraphs, links with their addresses, emphasis,
+   * code and code blocks, lists, tables, quotes, rules and images; hidden elements, scripts,
+   * styles and form controls (the read's list holds those) left out. Each heading gets a section
+   * id kept until the page loads again; `heads` lists them in order, each with where its section
+   * starts and ends in the text, in characters as core counts them, up to the next heading of
+   * its level or higher.
+   */
+  markdown(root) {
+    const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "IFRAME", "OBJECT", "HEAD", "INPUT", "SELECT", "TEXTAREA", "BUTTON"]);
+    const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DETAILS|DIALOG|DD|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|UL)$/;
+    const shown = (el) => {
+      if (!el.getClientRects().length) return false;
+      const style = getComputedStyle(el);
+      return style.visibility !== "hidden" && style.display !== "none";
+    };
+    const skipped = (node) => node.nodeType === 1 && (SKIP.has(node.tagName.toUpperCase()) || !shown(node));
+    const abs = (href) => {
+      try {
+        return new URL(href, location.href).href;
+      } catch (e) {
+        return href;
+      }
+    };
+    const found = [];
+    const inline = (node) => {
+      if (node.nodeType === 3) return node.nodeValue.replace(/\s+/g, " ");
+      if (node.nodeType !== 1 || skipped(node)) return "";
+      const tag = node.tagName.toUpperCase();
+      const kids = () => Array.from(node.childNodes).map(inline).join("");
+      if (tag === "BR") return "\n";
+      if (tag === "A") {
+        const t = kids().trim();
+        const href = node.getAttribute("href");
+        if (!t) return "";
+        return !href || /^javascript:/i.test(href) || href[0] === "#" ? t : "[" + t + "](" + abs(href) + ")";
+      }
+      if (tag === "CODE" || tag === "KBD" || tag === "SAMP") {
+        const t = node.textContent;
+        return t.includes("`") ? "`` " + t + " ``" : "`" + t + "`";
+      }
+      if (tag === "STRONG" || tag === "B") {
+        const t = kids().trim();
+        return t ? "**" + t + "**" : "";
+      }
+      if (tag === "EM" || tag === "I") {
+        const t = kids().trim();
+        return t ? "*" + t + "*" : "";
+      }
+      if (tag === "IMG") {
+        const src = node.getAttribute("src");
+        const alt = node.getAttribute("alt") || "";
+        return src ? "![" + alt + "](" + abs(src) + ")" : alt;
+      }
+      return kids();
+    };
+    const tidy = (t) => t.replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
+    const blocks = (el, out) => {
+      let run = "";
+      const flush = () => {
+        const t = tidy(run);
+        if (t) out.push(t);
+        run = "";
+      };
+      for (const node of el.childNodes) {
+        if (skipped(node)) continue;
+        if (node.nodeType === 1 && BLOCK.test(node.tagName.toUpperCase())) {
+          flush();
+          block(node, out);
+        } else run += inline(node);
+      }
+      flush();
+    };
+    const list = (el, out) => {
+      const ordered = el.tagName.toUpperCase() === "OL";
+      let n = Number(el.getAttribute("start")) || 1;
+      const lines = [];
+      for (const li of el.children) {
+        if (li.tagName.toUpperCase() !== "LI" || skipped(li)) continue;
+        const inner = [];
+        blocks(li, inner);
+        const mark = ordered ? n++ + ". " : "- ";
+        const pad = " ".repeat(mark.length);
+        lines.push(
+          inner
+            .join("\n")
+            .split("\n")
+            .map((line, i) => (i === 0 ? mark : pad) + line)
+            .join("\n"),
+        );
+      }
+      if (lines.length) out.push(lines.join("\n"));
+    };
+    const table = (el, out) => {
+      const rows = Array.from(el.rows)
+        .filter((r) => !skipped(r))
+        .map((r) => Array.from(r.cells).map((c) => tidy(inline(c)).replace(/\s*\n\s*/g, " ").replace(/\|/g, "\\|")));
+      if (!rows.length) return;
+      const width = Math.max(...rows.map((r) => r.length));
+      const full = rows.map((r) => r.concat(Array(width - r.length).fill("")));
+      const line = (r) => "| " + r.join(" | ") + " |";
+      out.push([line(full[0]), "|" + " --- |".repeat(width), ...full.slice(1).map(line)].join("\n"));
+    };
+    const block = (el, out) => {
+      const tag = el.tagName.toUpperCase();
+      if (/^H[1-6]$/.test(tag)) {
+        const t = tidy(inline(el)).replace(/\n+/g, " ");
+        if (!t) return;
+        // A mark where the heading's line starts, found and taken out once the text is whole.
+        found.push({ el, level: Number(tag[1]), text: t });
+        out.push("\u0001" + (found.length - 1) + "\u0002" + "#".repeat(Number(tag[1])) + " " + t);
+        return;
+      }
+      if (tag === "HR") return void out.push("---");
+      if (tag === "PRE") {
+        const code = el.textContent.replace(/\n$/, "");
+        const inner = el.querySelector("code");
+        const lang = ((inner && inner.className) || "").match(/language-(\S+)/);
+        const fence = code.includes("```") ? "````" : "```";
+        return void out.push(fence + (lang ? lang[1] : "") + "\n" + code + "\n" + fence);
+      }
+      if (tag === "UL" || tag === "OL") return list(el, out);
+      if (tag === "TABLE") return table(el, out);
+      if (tag === "BLOCKQUOTE") {
+        const inner = [];
+        blocks(el, inner);
+        if (inner.length) out.push(inner.join("\n\n").split("\n").map((line) => "> " + line).join("\n"));
+        return;
+      }
+      blocks(el, out);
+    };
+    const out = [];
+    if (root) {
+      if (root.nodeType === 1 && BLOCK.test(root.tagName.toUpperCase()) && root !== document.body) block(root, out);
+      else blocks(root, out);
+    }
+    // The marks out, each heading's start counted in characters as core counts them.
+    const marked = out.join("\n\n");
+    let text = "";
+    let at = 0;
+    const starts = [];
+    for (let i = 0; i < marked.length; ) {
+      if (marked[i] === "\u0001") {
+        const close = marked.indexOf("\u0002", i);
+        starts[Number(marked.slice(i + 1, close))] = at;
+        i = close + 1;
+        continue;
+      }
+      const cp = marked.codePointAt(i);
+      const ch = String.fromCodePoint(cp);
+      text += ch;
+      at++;
+      i += ch.length;
+    }
+    const ids = (window.__hiveHeads = window.__hiveHeads || new Map());
+    const idOf = (window.__hiveHeadOf = window.__hiveHeadOf || new WeakMap());
+    for (const [id, el] of ids) if (!el.isConnected) ids.delete(id);
+    const heads = found.map((h, i) => {
+      let id = idOf.get(h.el);
+      if (id === undefined || ids.get(id) !== h.el) {
+        id = "s" + (window.__hiveNextHead = (window.__hiveNextHead || 0) + 1);
+        ids.set(id, h.el);
+        idOf.set(h.el, id);
+      }
+      return { id, el: h.el, level: h.level, text: h.text, start: starts[i] };
+    });
+    heads.forEach((h, i) => {
+      const next = heads.slice(i + 1).find((o) => o.level <= h.level);
+      h.end = next ? next.start : at;
+      h.until = next ? next.el : null;
+    });
+    return { text, heads };
+  },
+
+  /** The page as markdown for the user's own Markdown view (7b.47, t679): its main content as a
+   * markdown read gives it to a session, and its headings in order. At most `max` characters. */
+  markdownView(max) {
+    const md = this.markdown(this.mainOf());
+    const chars = Array.from(md.text);
+    return {
+      url: location.href,
+      title: document.title,
+      markdown: chars.slice(0, max).join(""),
+      cut: chars.length > max,
+      heads: md.heads.map((h) => ({ id: h.id, level: h.level, text: h.text })),
+    };
   },
 
   /** A click, as a pointer's: down, up, then the element's own click. */

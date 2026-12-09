@@ -1,0 +1,150 @@
+// 7b.47 t679 (the user's item of 2026-12-05): the preview page script's markdown, outline and
+// section reads, run in jsdom as previewPage.test.ts runs read_page. jsdom lays nothing out, so an
+// element counts as shown unless its style hides it, and its text is its textContent.
+
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import source from "../../src-tauri/src/preview_page.js?raw";
+
+type How = { format?: string; outline?: boolean; section?: string | null };
+type Read = { text: string; length: number; items: string[]; error?: string; section?: { id: string; text: string } };
+type View = { markdown: string; cut: boolean; heads: { id: string; level: number; text: string }[] };
+type Page = {
+  read(max: number, selector: string | null, how?: How): Read;
+  markdownView(max: number): View;
+};
+
+const script = (): Page => (0, eval)(source) as Page;
+const rects = Element.prototype.getClientRects;
+const inner = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText");
+
+beforeEach(() => {
+  Element.prototype.getClientRects = function () {
+    return [{}] as unknown as DOMRectList;
+  };
+  Object.defineProperty(HTMLElement.prototype, "innerText", {
+    configurable: true,
+    get(this: HTMLElement) {
+      return this.textContent ?? "";
+    },
+  });
+  for (const key of ["__hiveRefs", "__hiveRefOf", "__hiveNextRef", "__hiveHeads", "__hiveHeadOf", "__hiveNextHead"]) {
+    delete (window as unknown as Record<string, unknown>)[key];
+  }
+  document.body.innerHTML = `
+    <nav><a href="/">Home</a><h2>Site menu</h2></nav>
+    <main>
+      <h1>Hive guide</h1>
+      <p>Read the <a href="/docs/start">start page</a> first, with <strong>care</strong> and <em>time</em> \u{1F41D}; run <code>npm ci</code>.</p>
+      <script>var hidden = 1;</script>
+      <p style="display:none">Not shown</p>
+      <h2>Install</h2>
+      <ol><li>Download it</li><li>Run it<ul><li>on Windows</li></ul></li></ol>
+      <pre><code class="language-sh">cargo build
+cargo test</code></pre>
+      <h3>Options</h3>
+      <table><tr><th>Name</th><th>Default</th></tr><tr><td>port</td><td>5173 | 8080</td></tr></table>
+      <button>Copy</button>
+      <h2>Use \u{1F41D}</h2>
+      <blockquote><p>Quoted line</p></blockquote>
+      <img src="/hex.png" alt="A hex">
+      <hr>
+      <p>Last <a href="#top">back to top</a>.</p>
+      <button>Done</button>
+    </main>`;
+});
+
+afterEach(() => {
+  Element.prototype.getClientRects = rects;
+  if (inner) Object.defineProperty(HTMLElement.prototype, "innerText", inner);
+  else delete (HTMLElement.prototype as { innerText?: unknown }).innerText;
+});
+
+const MD = [
+  "# Hive guide",
+  "Read the [start page](http://localhost:3000/docs/start) first, with **care** and *time* \u{1F41D}; run `npm ci`.",
+  "## Install",
+  "1. Download it\n2. Run it\n   - on Windows",
+  "```sh\ncargo build\ncargo test\n```",
+  "### Options",
+  "| Name | Default |\n| --- | --- |\n| port | 5173 \\| 8080 |",
+  "## Use \u{1F41D}",
+  "> Quoted line",
+  "![A hex](http://localhost:3000/hex.png)",
+  "---",
+  "Last back to top.",
+].join("\n\n");
+
+describe("7b.47 t679: read_page as markdown", () => {
+  test("the main content as markdown: headings, links, emphasis, code, lists, a table, a quote, an image and a rule; no menu, script or hidden text", () => {
+    const read = script().read(1_000_000, null, { format: "markdown" });
+    expect(read.text).toBe(MD);
+    expect(read.length).toBe(Array.from(MD).length);
+    // The list of controls stays.
+    expect(read.items).toEqual(['[1] link "start page" -> /docs/start', '[2] button "Copy"', '[3] link "back to top" -> #top', '[4] button "Done"']);
+  });
+
+  test("with no main, the body; with a selector, that element", () => {
+    document.body.innerHTML = `<h1>Top</h1><div id="part"><h2>Part</h2><p>Inside</p></div><p>After</p>`;
+    expect(script().read(1_000_000, null, { format: "markdown" }).text).toBe("# Top\n\n## Part\n\nInside\n\nAfter");
+    expect(script().read(1_000_000, "#part", { format: "markdown" }).text).toBe("## Part\n\nInside");
+  });
+
+  test("the outline lists the headings, indented, each with its section id and size", () => {
+    const read = script().read(1_000_000, null, { outline: true });
+    const lines = read.text.split("\n");
+    expect(lines.map((l) => l.replace(/\s+\[.*$/, ""))).toEqual(["# Hive guide", "  ## Install", "    ### Options", "  ## Use \u{1F41D}"]);
+    expect(lines[0]).toMatch(/\[s1, [\d,]+ characters\]$/);
+    expect(read.items).toEqual([]);
+    // The whole guide's section runs to the end of the text.
+    expect(lines[0]).toContain(`[s1, ${Array.from(MD).length.toLocaleString("en-US")} characters]`);
+  });
+
+  test("a section is its heading down to the next of its level or higher, with only its own controls", () => {
+    const page = script();
+    page.read(1_000_000, null, { outline: true });
+    const install = page.read(1_000_000, null, { section: "s2" });
+    expect(install.text).toBe(MD.slice(MD.indexOf("## Install"), MD.indexOf("## Use")).trim());
+    expect(install.text).toContain("### Options");
+    expect(install.items).toEqual(['[1] button "Copy"']);
+    expect(install.section).toEqual({ id: "s2", text: "Install" });
+    // After an emoji in the text, characters still count as core counts them.
+    expect(page.read(1_000_000, null, { section: "s4" }).text).toBe(MD.slice(MD.indexOf("## Use")));
+  });
+
+  test("a section id lasts until its heading leaves the page; an unknown one is said to be", () => {
+    const page = script();
+    page.read(1_000_000, null, { outline: true });
+    // A heading added before keeps the others' ids.
+    document.querySelector("main")!.insertAdjacentHTML("afterbegin", "<h2>New</h2>");
+    expect(page.read(1_000_000, null, { section: "s2" }).text.startsWith("## Install")).toBe(true);
+    document.querySelectorAll("h2")[2]!.remove();
+    expect(page.read(1_000_000, null, { section: "s2" }).error).toBe("section s2 is no longer on the page: read the outline again");
+    expect(page.read(1_000_000, null, { section: "s99" }).error).toBe("no section s99 on this page: read the outline for the sections' ids");
+  });
+
+  test("a page with no headings has an outline that says so", () => {
+    document.body.innerHTML = "<main><p>Only text</p></main>";
+    expect(script().read(1_000_000, null, { outline: true }).text).toBe("This part of the page has no headings: read it whole, or by a CSS selector.");
+  });
+
+  test("a plain read is as before", () => {
+    const read = script().read(1_000_000, null);
+    expect(read.text).toContain("Site menu");
+    expect(read.text).not.toContain("**care**");
+  });
+
+  test("the user's Markdown view: the same markdown, its headings, and a cut past the most", () => {
+    const view = script().markdownView(1_000_000);
+    expect(view.markdown).toBe(MD);
+    expect(view.cut).toBe(false);
+    expect(view.heads.map((h) => [h.level, h.text])).toEqual([
+      [1, "Hive guide"],
+      [2, "Install"],
+      [3, "Options"],
+      [2, "Use \u{1F41D}"],
+    ]);
+    const cut = script().markdownView(12);
+    expect(cut.markdown).toBe("# Hive guide");
+    expect(cut.cut).toBe(true);
+  });
+});

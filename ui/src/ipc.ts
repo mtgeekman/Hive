@@ -69,6 +69,16 @@ export type KeyChange = { kind: "keep" } | { kind: "set"; key: string } | { kind
 
 export type PreviewRect = { x: number; y: number; width: number; height: number };
 
+/** A page as markdown (7b.47, t679): the page script's `markdownView`. */
+export interface PageMarkdown {
+  url: string;
+  title: string;
+  markdown: string;
+  /** Whether the page ran past the most that is read. */
+  cut: boolean;
+  heads: { id: string; level: number; text: string }[];
+}
+
 export type CloseAsked = { sessions: boolean; remote: boolean; terminals: string[]; unsaved: boolean };
 
 /** A project's notes as they now read, after the user accepted a session's proposal (Phase 7b.7). */
@@ -364,6 +374,8 @@ export interface Ipc {
   /** Closes `project`'s pages (the pane's close button), keeping its tabs. */
   previewClose(project: string): Promise<void>;
   previewGo(project: string, tab: number, to: "back" | "forward" | "reload"): Promise<void>;
+  /** A tab's page as markdown, as a session's markdown read gets it, and its headings (7b.47, t679). */
+  previewMarkdown(project: string, tab: number): Promise<PageMarkdown>;
   /**
    * The address a tab's page starts loading, each time it does, with the address the shell last
    * asked that page to load (7b.6 review finding 5): a load that came of an earlier ask, or of
@@ -662,6 +674,7 @@ export const tauriIpc: Ipc = {
   previewHide: (project) => invoke("preview_hide", { project }),
   previewClose: (project) => invoke("preview_close", { project }),
   previewGo: (project, tab, to) => invoke("preview_go", { project, tab, to }),
+  previewMarkdown: (project, tab) => invoke("preview_markdown", { project, tab }),
   onPreviewUrl: (handler) =>
     subscribe<{ project: string; tab: number; url: string; asked: string | null }>("preview-url", (e) =>
       handler(e.project, e.tab, e.url, e.asked),

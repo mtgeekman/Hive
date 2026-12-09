@@ -15,8 +15,9 @@
 import { type CSSProperties, type FormEvent, useEffect, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { PREVIEW_WIDTH_DEFAULT, type TabView } from "../generated/core";
-import { ipc, type PreviewRect } from "../ipc";
+import { errorText, ipc, type PageMarkdown, type PreviewRect } from "../ipc";
 import { overOrStuck, previewAddress, previewCovered, shownTab, useHive } from "../store";
+import { Markdown } from "./Markdown";
 import { PreviewGrip } from "./PreviewGrip";
 
 function rectOf(el: HTMLElement): PreviewRect {
@@ -97,7 +98,9 @@ export function PreviewPane({ project }: { project: string }) {
   const [refused, setRefused] = useState<string | null>(null);
   // A reset of the page size that failed (7b.37 re-review RR1), until one works (third round T2).
   const [sizeProblem, setSizeProblem] = useState<string | null>(null);
-  const showing = kept !== null && tab !== null && !covered;
+  // The page as a session's markdown read sees it, in place of the page (7b.47, t679).
+  const [asMarkdown, setAsMarkdown] = useState(false);
+  const showing = kept !== null && tab !== null && !covered && !asMarkdown;
 
   // The project's tabs are read once the pane shows it.
   useEffect(() => {
@@ -274,6 +277,11 @@ export function PreviewPane({ project }: { project: string }) {
             </Tip>
           </span>
         )}
+        <Tip text="The page as a session reads it in markdown, with its headings beside it">
+          <button type="button" className="button" aria-pressed={asMarkdown} disabled={kept === null} onClick={() => setAsMarkdown(!asMarkdown)}>
+            Markdown
+          </button>
+        </Tip>
         <button type="button" className="button" disabled={kept === null} onClick={() => kept && openLink(kept)}>
           Open in browser
         </button>
@@ -287,7 +295,93 @@ export function PreviewPane({ project }: { project: string }) {
       {sizeProblem && <p className="preview-refused" role="alert">{sizeProblem}</p>}
       <div ref={surface} className="preview-surface">
         {kept === null && <p className="preview-empty">Type an address above to preview it here. Each project remembers its tabs.</p>}
+        {asMarkdown && kept !== null && tab !== null && <MarkdownView key={`${tab} ${kept}`} project={project} tab={tab} />}
       </div>
+    </section>
+  );
+}
+
+type Reading = { kind: "reading" } | { kind: "read"; page: PageMarkdown } | { kind: "failed"; why: string };
+
+/**
+ * The page as markdown (7b.47, t679, the user's item of 2026-12-05 and choice of 2026-12-08): the
+ * markdown a session's `read_page` with `format: "markdown"` gets, rendered, or as its text with
+ * Source, and the page's headings down the side, each going to its heading. Read when it opens and
+ * on Read again; a new address or tab reads anew (its key).
+ */
+function MarkdownView({ project, tab }: { project: string; tab: number }) {
+  const [reading, setReading] = useState<Reading>({ kind: "reading" });
+  const [source, setSource] = useState(false);
+  const [round, setRound] = useState(0);
+  const body = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let gone = false;
+    ipc()
+      .previewMarkdown(project, tab)
+      .then((page) => !gone && setReading({ kind: "read", page }))
+      .catch((e: unknown) => !gone && setReading({ kind: "failed", why: errorText(e) }));
+    return () => {
+      gone = true;
+    };
+  }, [project, tab, round]);
+  // The nth heading drawn, in the same order as the outline lists them.
+  const goTo = (n: number) => {
+    const heads = body.current?.querySelectorAll("h1, h2, h3, h4, h5, h6");
+    heads?.[n]?.scrollIntoView({ block: "start" });
+  };
+  const page = reading.kind === "read" ? reading.page : null;
+  return (
+    <section className="preview-markdown" aria-label="The page as markdown">
+      <div className="preview-markdown-bar">
+        <button type="button" className="button bare" aria-pressed={source} disabled={page === null} onClick={() => setSource(!source)}>
+          Source
+        </button>
+        <button
+          type="button"
+          className="button bare"
+          onClick={() => {
+            setReading({ kind: "reading" });
+            setRound(round + 1);
+          }}
+        >
+          Read again
+        </button>
+        {page && <span className="preview-markdown-size mono">{`${Array.from(page.markdown).length.toLocaleString("en-US")} characters${page.cut ? ", cut" : ""}`}</span>}
+      </div>
+      {reading.kind === "reading" && <p className="preview-empty">Reading the page{"\u2026"}</p>}
+      {reading.kind === "failed" && (
+        <p className="preview-refused" role="alert">
+          {`The page could not be read: ${reading.why}`}
+        </p>
+      )}
+      {page && (
+        <div className="preview-markdown-room">
+          <nav className="preview-markdown-outline" aria-label="Headings">
+            {page.heads.length === 0 ? (
+              <p className="preview-empty">No headings</p>
+            ) : (
+              <ul>
+                {page.heads.map((h, i) => (
+                  <li key={h.id} style={{ paddingLeft: `${(h.level - 1) * 12}px` }}>
+                    <button type="button" className="preview-markdown-head" disabled={source} title={h.text} onClick={() => goTo(i)}>
+                      {h.text}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </nav>
+          <div ref={body} className="preview-markdown-body">
+            {page.markdown === "" ? (
+              <p className="preview-empty">The page has no text to read.</p>
+            ) : source ? (
+              <pre className="preview-markdown-source mono">{page.markdown}</pre>
+            ) : (
+              <Markdown text={page.markdown} />
+            )}
+          </div>
+        </div>
+      )}
     </section>
   );
 }

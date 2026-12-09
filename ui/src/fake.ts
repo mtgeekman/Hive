@@ -49,7 +49,7 @@ import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, Projec
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
-import type { HistoryEvent, Ipc, NotesChanged, PreviewRect, TasksChanged } from "./ipc";
+import type { HistoryEvent, Ipc, NotesChanged, PageMarkdown, PreviewRect, TasksChanged } from "./ipc";
 import { applyChange, fakeTasks, openCount, type FakeTasks } from "./tasks/lists";
 
 const DIRECTIONS: Cell[] = [
@@ -198,6 +198,8 @@ export type Fake = Ipc & {
   emitTasks(project: string, list: TaskList): void;
   /** Each project folder's origin remote as its web page, for the repository Suggest (item 204). */
   origins: Record<string, string>;
+  /** What the preview's Markdown view reads from a page (7b.47); null as a tab with no page. */
+  pageMarkdown: PageMarkdown | null;
   emitOverview(overview: Overview): void;
   emitCliStatus(status: CliStatus): void;
   emitHistory(event: HistoryEvent): void;
@@ -874,6 +876,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       tasksHandlers.forEach((h) => h({ project, list: structuredClone(list) }));
     },
     origins: {},
+    pageMarkdown: null,
     liveStates: live.liveStates,
     warm: live.warm,
     codex: SAMPLE_CODEX,
@@ -2019,6 +2022,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async previewGo(_project, _tab, to) {
       fake.calls.push(`previewGo ${to}`);
+    },
+    async previewMarkdown(project, tab) {
+      fake.calls.push(`previewMarkdown ${project} ${tab}`);
+      if (fake.pageMarkdown === null) throw "This tab has no page yet.";
+      return structuredClone(fake.pageMarkdown);
     },
     onPreviewUrl: (handler) => listener(previewHandlers, (e) => handler(e.project, e.tab, e.url, e.asked)),
     onPreviewDriven: (handler) => listener(drivenHandlers, (e) => handler(e.project, e.tab, e.url)),

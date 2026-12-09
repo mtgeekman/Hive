@@ -206,6 +206,7 @@ fn main() -> std::process::ExitCode {
                 preview::preview_hide,
                 preview::preview_viewport_reset,
                 preview::preview_go,
+                preview::preview_markdown,
                 preview::preview_close,
                 commands::notes,
                 commands::set_notes,

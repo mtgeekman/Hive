@@ -346,7 +346,10 @@ mod tests {
                 // lines and line_chars, against up to 300,000 characters off a full console.
                 // 7b.37: viewport, the user's request (a page size for a session's checks), its
                 // description trimmed to one line: about 330 characters.
-                6_350,
+                // 7b.47 (t679, the user's choice of 2026-12-08: raise it, the descriptions being
+                // as short as they go): read_page's format, outline and section, about 380
+                // characters, against a long page read by one section in place of all of it.
+                6_750,
             ),
             (
                 "hive-project",
@@ -418,7 +421,8 @@ mod tests {
         }
         for (name, namespace, max) in [
             // 7b.37: viewport, as above.
-            ("hive-preview", crate::preview_tools::codex_tools(), 7_100),
+            // 7b.47: read_page's format, outline and section, as above.
+            ("hive-preview", crate::preview_tools::codex_tools(), 7_500),
             (
                 "hive-project",
                 crate::project_tools::codex_tools(crate::project_tools::Served::ALL),

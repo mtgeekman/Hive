@@ -65,6 +65,29 @@ const INSTRUCTIONS: &str = "These tools drive the preview pane beside this sessi
     the user sees changes with switch_tab, a navigate on the tab the user sees, a link on it that \
     opens a new window, or closing it.";
 
+/// How `read_page` reads a page (7b.47, t679, the user's item of 2026-12-05): its visible text
+/// (the default, the user's choice of 2026-12-08: an agent asks for markdown), as markdown, as an
+/// outline of its headings with a section id and a size each, or one section's markdown. The page
+/// script does the reading (`preview_page.js`'s `read`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ReadHow {
+    pub markdown: bool,
+    pub outline: bool,
+    /// A section's id, from an outline.
+    pub section: Option<String>,
+}
+
+impl ReadHow {
+    /// As the page script takes it.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "format": if self.markdown { "markdown" } else { "text" },
+            "outline": self.outline,
+            "section": self.section,
+        })
+    }
+}
+
 /// One tool call, its arguments read.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PreviewTool {
@@ -83,6 +106,8 @@ pub enum PreviewTool {
         selector: Option<String>,
         /// Where in the answer's text and list to start, in characters, to continue past a cut.
         offset: u32,
+        /// As markdown, an outline or one section (7b.47, t679); the plain text by default.
+        how: ReadHow,
     },
     Click {
         target: Target,
@@ -251,6 +276,7 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
                     "offset is a whole number, the character a cut read said to go on from",
                 )?,
             },
+            how: read_how(args)?,
         },
         "click" => PreviewTool::Click {
             target: target(args)?,
@@ -320,17 +346,70 @@ fn tool(name: &str, args: &Value) -> Result<PreviewTool, String> {
     })
 }
 
+/// `read_page`'s `format`, `outline` and `section` (7b.47, t679). An outline and a section are
+/// asked apart, and a section is the whole page's, so it takes no selector.
+fn read_how(args: &Value) -> Result<ReadHow, String> {
+    let markdown = match args.get("format") {
+        None | Some(Value::Null) => false,
+        Some(f) => match f.as_str() {
+            Some("text") => false,
+            Some("markdown") => true,
+            _ => return Err("format is \"text\" or \"markdown\"".into()),
+        },
+    };
+    let outline = match args.get("outline") {
+        None | Some(Value::Null) => false,
+        Some(o) => o.as_bool().ok_or("outline is true or false")?,
+    };
+    let section = match args.get("section") {
+        None | Some(Value::Null) => None,
+        Some(s) => Some(
+            s.as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .ok_or("a section is its id from an outline, as text")?
+                .to_owned(),
+        ),
+    };
+    if outline && section.is_some() {
+        return Err("ask for the outline or a section, not both".into());
+    }
+    if section.is_some() && args.get("selector").is_some_and(|s| !s.is_null()) {
+        return Err("a section is the whole page's: leave the selector out".into());
+    }
+    Ok(ReadHow {
+        markdown,
+        outline,
+        section,
+    })
+}
+
 /// `read_page`'s answer from what the page script's `read` gave (`url`, `title`, `text` as far as
 /// the read needs it, `length`, the whole text's in characters, and `items`, one line each): the
 /// address and title,
 /// then the text and the list of links, buttons and fields as one run of characters, of which
 /// `max_chars` from `offset` are answered (7b.35). A cut says the offset that goes on, and a
 /// continued answer where it starts, so the model reads on without reading again from the top.
-pub fn read_answer(read: &Value, selector: Option<&str>, max_chars: u32, offset: u32) -> String {
+pub fn read_answer(
+    read: &Value,
+    selector: Option<&str>,
+    max_chars: u32,
+    offset: u32,
+    how: &ReadHow,
+) -> String {
     let text = |key: &str| read[key].as_str().unwrap_or_default();
     let mut head = format!("Address: {}\nTitle: {}", text("url"), text("title"));
     if let Some(selector) = selector {
         head += &format!("\nPart read: the first element matching {selector}");
+    }
+    // What the text is (7b.47, t679).
+    if how.outline {
+        head += "\nThe page's headings: read one with section and its id";
+    } else if let Some(id) = &how.section {
+        let named = read["section"]["text"].as_str().unwrap_or_default();
+        head += &format!("\nSection {id} ({named}), as markdown");
+    } else if how.markdown {
+        head += "\nAs markdown";
     }
     // The script hands over the text only as far as the read needs it, and its whole length
     // (7b.35 review finding 6): the run is the whole text, as far as PAGE_TEXT_MAX, then the list.
@@ -929,7 +1008,8 @@ pub(crate) fn tools() -> Value {
             "name": "read_page",
             "description": "The preview page's address, title and visible text, then its links, \
                 buttons and fields, each with a ref for click and type that lasts until the page \
-                loads again. A cut answer names the offset to go on from.",
+                loads again. A cut answer names the offset to go on from. For a long page, \
+                outline gives its headings with section ids to read one by.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -939,6 +1019,9 @@ pub(crate) fn tools() -> Value {
                     },
                     "selector": {"type": "string", "description": "Read only the first element this CSS selector matches."},
                     "offset": {"type": "integer", "description": "Where to go on from."},
+                    "format": {"type": "string", "enum": ["text", "markdown"], "description": "markdown keeps headings, links, lists, tables and code."},
+                    "outline": {"type": "boolean", "description": "Only the headings, each with its section id and size."},
+                    "section": {"type": "string", "description": "One section's markdown, by its id."},
                 },
             },
         },
@@ -1298,6 +1381,7 @@ mod tests {
                 max_chars: READ_CHARS,
                 selector: None,
                 offset: 0,
+                how: ReadHow::default(),
             }
         );
         assert_eq!(
@@ -1306,6 +1390,7 @@ mod tests {
                 max_chars: READ_CHARS_MAX,
                 selector: None,
                 offset: 0,
+                how: ReadHow::default(),
             }
         );
         assert_eq!(
@@ -1580,7 +1665,116 @@ mod tests {
                 max_chars: READ_CHARS,
                 selector: Some("main".into()),
                 offset: 6000,
+                how: ReadHow::default(),
             }
+        );
+    }
+
+    /// 7b.47 (t679): format, outline and section are read and checked: markdown on asking, an
+    /// outline or a section but not both, a section with no selector.
+    #[test]
+    fn t679_read_pages_format_outline_and_section_are_checked() {
+        let how = |args: Value| match call("read_page", args) {
+            Handled::Call { tool, .. } => match tool.tool {
+                PreviewTool::ReadPage { how, .. } => Ok(how),
+                other => panic!("{other:?}"),
+            },
+            Handled::Reply(reply) => Err(reply["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned()),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(how(json!({})), Ok(ReadHow::default()));
+        assert_eq!(how(json!({"format": "text"})), Ok(ReadHow::default()));
+        assert!(how(json!({"format": "markdown"})).unwrap().markdown);
+        assert!(how(json!({"outline": true})).unwrap().outline);
+        assert_eq!(
+            how(json!({"section": " s3 ", "format": "markdown"}))
+                .unwrap()
+                .section
+                .as_deref(),
+            Some("s3")
+        );
+        for (bad, said) in [
+            (json!({"format": "html"}), "format is"),
+            (json!({"outline": "yes"}), "outline is true or false"),
+            (json!({"section": ""}), "a section is its id"),
+            (json!({"outline": true, "section": "s1"}), "not both"),
+            (
+                json!({"section": "s1", "selector": "main"}),
+                "leave the selector out",
+            ),
+        ] {
+            let refused = how(bad.clone()).unwrap_err();
+            assert!(refused.contains(said), "{bad}: {refused}");
+        }
+        // Outline with a selector is that part's outline.
+        assert!(
+            how(json!({"outline": true, "selector": "main"}))
+                .unwrap()
+                .outline
+        );
+        // As the page script takes it.
+        assert_eq!(
+            ReadHow {
+                markdown: true,
+                outline: false,
+                section: Some("s2".into())
+            }
+            .to_json(),
+            json!({"format": "markdown", "outline": false, "section": "s2"})
+        );
+    }
+
+    /// 7b.47 (t679): the answer's head says what the text is.
+    #[test]
+    fn t679_the_answer_says_whether_it_is_markdown_an_outline_or_a_section() {
+        let mut read = page(
+            "## Install
+
+Run it",
+            &[],
+        );
+        read["section"] = json!({"id": "s2", "text": "Install"});
+        let said = |how: ReadHow| read_answer(&read, None, READ_CHARS, 0, &how);
+        assert!(
+            said(ReadHow {
+                markdown: true,
+                ..ReadHow::default()
+            })
+            .contains(
+                "
+As markdown
+"
+            )
+        );
+        assert!(
+            said(ReadHow {
+                outline: true,
+                ..ReadHow::default()
+            })
+            .contains(
+                "
+The page's headings: read one with section and its id
+"
+            )
+        );
+        assert!(
+            said(ReadHow {
+                section: Some("s2".into()),
+                ..ReadHow::default()
+            })
+            .contains(
+                "
+Section s2 (Install), as markdown
+"
+            )
+        );
+        let plain = said(ReadHow::default());
+        assert!(
+            !plain.contains("markdown") && !plain.contains("headings"),
+            "{plain}"
         );
     }
 
@@ -1595,7 +1789,7 @@ mod tests {
     fn a_long_read_is_cut_and_says_where_to_go_on() {
         let text = "x".repeat(50);
         let read = page(&text, &["[1] link \"Home\" -> /", "[2] button \"Save\""]);
-        let whole = read_answer(&read, None, 1_000, 0);
+        let whole = read_answer(&read, None, 1_000, 0, &ReadHow::default());
         assert!(
             whole.starts_with("Address: http://localhost:5173/\nTitle: Docs\n\n"),
             "{whole}"
@@ -1609,11 +1803,11 @@ mod tests {
             .1
             .chars()
             .count();
-        let first = read_answer(&read, None, 40, 0);
+        let first = read_answer(&read, None, 40, 0, &ReadHow::default());
         let cut = format!("[cut at character 40 of {total}: read_page with offset 40 goes on]");
         assert!(first.ends_with(&cut), "{first}");
         assert!(!first.contains("Save"), "{first}");
-        let next = read_answer(&read, None, 1_000, 40);
+        let next = read_answer(&read, None, 1_000, 40, &ReadHow::default());
         assert!(next.contains("[from character 40]"), "{next}");
         assert!(next.contains("[2] button \"Save\""), "{next}");
         // The two parts together are the whole run, nothing lost or said twice.
@@ -1626,7 +1820,7 @@ mod tests {
             body(&whole, "Title: Docs\n\n")
         );
 
-        let past = read_answer(&read, None, 40, 500);
+        let past = read_answer(&read, None, 40, 500, &ReadHow::default());
         let end = format!("Nothing past character 500: this read ends at {total}.");
         assert!(past.contains(&end), "{past}");
     }
@@ -1637,7 +1831,7 @@ mod tests {
         // The user's value (2026-11-19).
         assert_eq!(READ_CHARS, 6_000);
         let read = page(&"word ".repeat(10_000), &["[1] link \"Home\" -> /"]);
-        let answer = read_answer(&read, None, READ_CHARS, 0);
+        let answer = read_answer(&read, None, READ_CHARS, 0, &ReadHow::default());
         let head = "Address: http://localhost:5173/\nTitle: Docs\n\n";
         let body = answer.strip_prefix(head).unwrap();
         let part = body.split("\n[cut at").next().unwrap();
@@ -1651,7 +1845,13 @@ mod tests {
     /// A part read says so; a page whose text ran past what the script hands over says that too.
     #[test]
     fn a_part_read_and_an_overlong_page_say_so() {
-        let answer = read_answer(&page("Intro", &[]), Some("#intro"), READ_CHARS, 0);
+        let answer = read_answer(
+            &page("Intro", &[]),
+            Some("#intro"),
+            READ_CHARS,
+            0,
+            &ReadHow::default(),
+        );
         assert!(
             answer.contains("Part read: the first element matching #intro"),
             "{answer}"
@@ -1663,7 +1863,7 @@ mod tests {
         // 7b.35 review finding 6: the script says the text's whole length, not a cut flag.
         let mut long = page("a", &[]);
         long["length"] = json!(PAGE_TEXT_MAX as u64 + 5);
-        let answer = read_answer(&long, None, READ_CHARS, 0);
+        let answer = read_answer(&long, None, READ_CHARS, 0, &ReadHow::default());
         assert!(!answer.contains("runs past"), "not yet: {answer}");
     }
 
@@ -1726,7 +1926,7 @@ mod tests {
         read["length"] = json!(1_000);
         let tail = "\n\nLinks, buttons and fields (ref, kind, name):\n[1] link \"Home\" -> /";
         let total = 1_000 + tail.chars().count();
-        let answer = read_answer(&read, None, 40, 10);
+        let answer = read_answer(&read, None, 40, 10, &ReadHow::default());
         assert!(answer.contains("[from character 10]"), "{answer}");
         assert!(
             answer.ends_with(&format!(
@@ -1741,6 +1941,9 @@ mod tests {
         // Past PAGE_TEXT_MAX the read says so, after the text it was handed.
         let mut long = page(&"a".repeat(PAGE_TEXT_MAX as usize), &[]);
         long["length"] = json!(PAGE_TEXT_MAX as u64 + 5);
-        assert!(read_answer(&long, None, 100, PAGE_TEXT_MAX - 1).contains("runs past"));
+        assert!(
+            read_answer(&long, None, 100, PAGE_TEXT_MAX - 1, &ReadHow::default())
+                .contains("runs past")
+        );
     }
 }

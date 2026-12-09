@@ -28,7 +28,8 @@ fn asked(now: Instant) -> super::session::LiveSession {
         PreviewTool::ReadPage {
             max_chars: crate::preview_tools::READ_CHARS,
             selector: None,
-            offset: 0
+            offset: 0,
+            how: Default::default(),
         }
     );
     s.changed = false;
@@ -72,7 +73,8 @@ fn allowed_the_call_goes_on_where_it_was_and_the_host_stays_allowed() {
         PreviewTool::ReadPage {
             max_chars: crate::preview_tools::READ_CHARS,
             selector: None,
-            offset: 0
+            offset: 0,
+            how: Default::default(),
         }
     );
     assert!(hosts.allows(PAGE));
