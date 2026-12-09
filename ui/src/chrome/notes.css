@@ -46,6 +46,14 @@
   color: var(--text-muted);
 }
 
+.notes-repo-gitlab {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 .notes-link input {
   flex: 1 1 auto;
   min-width: 0;

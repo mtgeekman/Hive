@@ -827,7 +827,13 @@ pressEnter: boolean,
  * The project's repository page: an http or https address (version 4, item 204), kept
  * apart from the text and the wiki link.
  */
-repo: string | null, };
+repo: string | null, 
+/**
+ * The repository link is on a GitLab server whose address does not say so (version 6, 7b.47,
+ * t634, the user's choice of 2026-12-08): the Repo button's menu then offers GitLab's pages,
+ * as it does for a host named gitlab. Set only by the user's checkbox in the notes panel.
+ */
+repoGitlab?: boolean, };
 
 export type TaskList = { phases: Array<Phase>, 
 /**

@@ -214,6 +214,7 @@ fn main() -> std::process::ExitCode {
                 commands::set_task_lists,
                 commands::set_features,
                 commands::set_repo,
+                commands::set_repo_gitlab,
                 commands::repo_suggestion,
                 commands::set_commands,
                 commands::set_folded,

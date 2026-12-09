@@ -431,6 +431,11 @@
   cursor: pointer;
 }
 
+.header-more-list .header-more-sub {
+  padding-left: 24px;
+  color: var(--text-muted);
+}
+
 .header-more-list [role^="menuitem"]:hover,
 .header-more-list [role^="menuitem"]:focus-visible {
   background: var(--hover-ground);

@@ -116,6 +116,9 @@ fn a_projects_repository_link_is_kept_and_suggested() {
             .is_err()
     );
     assert!(state.set_repo("E:/nowhere", "https://x.example/y").is_err());
+    // 7b.47, t634: the GitLab mark, kept with the link, refused for no project.
+    assert!(state.set_repo_gitlab(&key, true).unwrap().repo_gitlab);
+    assert!(state.set_repo_gitlab("E:/nowhere", true).is_err());
     drop(state);
     let again = r.open();
     assert_eq!(

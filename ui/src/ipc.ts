@@ -179,6 +179,8 @@ export interface Ipc {
   setNotes(key: string, text: string, link: string): Promise<ProjectNotes>;
   /** A project's repository link, an http or https address or "" for none (item 204). */
   setRepo(key: string, repo: string): Promise<ProjectNotes>;
+  /** Whether a project's repository link is on a GitLab server its address does not name (7b.47, t634). */
+  setRepoGitlab(key: string, on: boolean): Promise<ProjectNotes>;
   /** The page the project's folder names as its `origin` remote, read on the user's ask. */
   repoSuggestion(key: string): Promise<string | null>;
   /** Replaces a project's commands and whether Run in terminal presses Enter (Phase 7b.7). */
@@ -565,6 +567,7 @@ export const tauriIpc: Ipc = {
   changeTasks: (key, change) => invoke("change_tasks", { key, change }),
   setNotes: (key, text, link) => invoke("set_notes", { key, text, link }),
   setRepo: (key, repo) => invoke("set_repo", { key, repo }),
+  setRepoGitlab: (key, on) => invoke("set_repo_gitlab", { key, on }),
   repoSuggestion: (key) => invoke("repo_suggestion", { key }),
   setCommands: (key, commands, pressEnter) => invoke("set_commands", { key, commands, pressEnter }),
   search: (session, query) => invoke("search", { session, query }),

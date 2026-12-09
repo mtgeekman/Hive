@@ -1390,6 +1390,14 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (trimmed && !/^https?:\/\/\S+$/i.test(trimmed)) throw `${trimmed} is not an http or https address`;
       return keepNotes(key, { ...(fake.notesState[key] ?? projectNotes("")), repo: trimmed || null });
     },
+    async setRepoGitlab(key, on) {
+      fake.calls.push(`setRepoGitlab ${key} ${on}`);
+      if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;
+      // As core writes it: off is no field at all.
+      const rest = { ...(fake.notesState[key] ?? projectNotes("")) };
+      delete rest.repoGitlab;
+      return keepNotes(key, on ? { ...rest, repoGitlab: true } : rest);
+    },
     async repoSuggestion(key) {
       fake.calls.push(`repoSuggestion ${key}`);
       if (!fake.state.tiles.some((t) => t.key === key) && !hiddenTiles.has(key)) throw `there is no project ${key}`;

@@ -457,6 +457,8 @@ export type HiveStore = {
   saveNotes(project: string, text: string, link: string): Promise<string | null>;
   /** Saves a project's repository link (item 204); answers why it was refused, or null. */
   saveRepo(project: string, repo: string): Promise<string | null>;
+  /** Saves whether the repository link is on a GitLab server (7b.47, t634); why it was refused, or null. */
+  saveRepoGitlab(project: string, on: boolean): Promise<string | null>;
   /** Saves a project's commands and whether Run in terminal presses Enter (Phase 7b.7); what went wrong, or null. */
   saveCommands(project: string, commands: ProjectCommand[], pressEnter: boolean): Promise<string | null>;
   /** The search of the session in view, while its bar is open; it closes on a move to another. */
@@ -3299,6 +3301,9 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     saveRepo(project, repo) {
       return saveNotesWith(project, () => ipc().setRepo(project, repo));
+    },
+    saveRepoGitlab(project, on) {
+      return saveNotesWith(project, () => ipc().setRepoGitlab(project, on));
     },
     saveCommands(project, commands, pressEnter) {
       return saveNotesWith(project, () => ipc().setCommands(project, commands, pressEnter));

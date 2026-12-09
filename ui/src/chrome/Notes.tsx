@@ -17,6 +17,8 @@ import { useHive, featureOn } from "../store";
 import { InstructionsButton } from "./Instructions";
 import { Spend } from "./Spend";
 import { CommandsButton } from "./Commands";
+import { useQuickMenu } from "./quickMenu";
+import { kindByHost, repoPages } from "./repoPages";
 import { Tip } from "./Tip";
 import "./notes.css";
 
@@ -76,13 +78,7 @@ export function NotesButtons({ project, compact = false }: { project: string; co
           </button>
         </Tip>
       )}
-      {notes && repo && !compact && (
-        <Tip text={repo}>
-          <button type="button" className="button" onClick={() => openLink(repo)}>
-            Repo
-          </button>
-        </Tip>
-      )}
+      {notes && repo && !compact && <RepoButton key={project} project={project} repo={repo} />}
       {notes && (
         <Tip text="This project's notes, wiki link and repository link">
           <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
@@ -93,6 +89,87 @@ export function NotesButtons({ project, compact = false }: { project: string; co
       {commands && <CommandsButton project={project} />}
       {!compact && <InstructionsButton project={project} />}
     </>
+  );
+}
+
+/**
+ * The Repo button (item 204), and on a GitLab or GitHub repository an arrow joined to it (7b.47,
+ * t634, the user's item of 2026-12-05): a menu of the repository's Pipelines, Jobs and Artifacts on
+ * GitLab, Actions and Releases on GitHub, each opened in the browser as the button's link is.
+ */
+function RepoButton({ project, repo }: { project: string; repo: string }) {
+  const marked = useHive((s) => s.notes?.[project]?.repoGitlab ?? false);
+  const openLink = useHive((s) => s.openLink);
+  const pages = repoPages(repo, marked);
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLSpanElement>(null);
+  const arrow = useRef<HTMLButtonElement>(null);
+  const close = (focus: boolean) => {
+    setOpen(false);
+    if (focus) arrow.current?.focus();
+  };
+  useQuickMenu(open, box, close);
+  const main = (
+    <Tip text={repo}>
+      <button type="button" className={`button${pages.length > 0 ? " split-main" : ""}`} onClick={() => openLink(repo)}>
+        Repo
+      </button>
+    </Tip>
+  );
+  if (pages.length === 0) return main;
+  const move = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    const items = [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]") ?? [])];
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    items[(i + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+    e.preventDefault();
+  };
+  return (
+    <span className="split-button">
+      {main}
+      <span className="quick-commands" ref={box}>
+        <Tip text={pages.map((p) => p.label).join(", ")}>
+          <button
+            ref={arrow}
+            type="button"
+            className="button split-arrow"
+            aria-label="Repository pages"
+            aria-haspopup="menu"
+            aria-expanded={open}
+            onClick={() => (open ? close(false) : setOpen(true))}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown" && !open) {
+                e.preventDefault();
+                setOpen(true);
+              }
+            }}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <path d="M2 3.5l3 3 3-3" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
+        </Tip>
+        {open && (
+          <div className="command-menu quick-menu" role="menu" aria-label="Repository pages" onKeyDown={move}>
+            {pages.map((page, i) => (
+              <button
+                key={page.label}
+                type="button"
+                role="menuitem"
+                autoFocus={i === 0}
+                title={page.url}
+                onClick={() => {
+                  close(false);
+                  openLink(page.url);
+                }}
+              >
+                {page.label}
+              </button>
+            ))}
+          </div>
+        )}
+      </span>
+    </span>
   );
 }
 
@@ -273,6 +350,8 @@ function Panel({ project, name }: { project: string; name: string }) {
 function RepoField({ project }: { project: string }) {
   const kept = useHive((s) => s.notes?.[project]?.repo ?? "");
   const saveRepo = useHive((s) => s.saveRepo);
+  const marked = useHive((s) => s.notes?.[project]?.repoGitlab ?? false);
+  const saveRepoGitlab = useHive((s) => s.saveRepoGitlab);
   const [field, setField] = useState(kept);
   const [problem, setProblem] = useState<string | null>(null);
   const shown = useRef(kept);
@@ -328,6 +407,14 @@ function RepoField({ project }: { project: string }) {
           </button>
         </Tip>
       </div>
+      {/* A host whose name does not say what it is may be a GitLab server (7b.47, t634): marked,
+          the Repo button gets GitLab's pages. Shown once a link is kept, and kept marked or not. */}
+      {kept !== "" && kindByHost(kept) === null && (
+        <label className="notes-repo-gitlab">
+          <input type="checkbox" checked={marked} onChange={(e) => void saveRepoGitlab(project, e.target.checked).then(setProblem)} />
+          This is a GitLab server (the Repo button then offers its pipelines, jobs and artifacts)
+        </label>
+      )}
       {problem !== null && <p className="notes-problem">{problem}</p>}
     </>
   );

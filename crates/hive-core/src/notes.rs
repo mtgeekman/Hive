@@ -15,7 +15,8 @@
 //! Version 2 (Phase 7b.7, item 44) adds each project's commands, the ones that matter for it,
 //! and whether Run in terminal presses Enter after typing one; a version 1 file reads with no
 //! commands and Enter on. Version 3 (Phase 7b.15, item 145) adds a command's section; a version 2
-//! file reads with every command in none.
+//! file reads with every command in none. Version 6 (7b.47, t634) adds whether the repository
+//! link is on a GitLab server its address does not name as one; a version 5 file reads with no.
 
 use std::collections::BTreeMap;
 use std::io;
@@ -30,7 +31,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const NOTES_VERSION: u32 = 5;
+pub const NOTES_VERSION: u32 = 6;
 const FILE: &str = "notes.json";
 /// The longest note kept, in characters: far past a page of notes, short of a pasted log.
 pub const NOTE_MAX_CHARS: usize = 100_000;
@@ -63,6 +64,16 @@ pub struct ProjectNotes {
     /// apart from the text and the wiki link.
     #[serde(default)]
     pub repo: Option<String>,
+    /// The repository link is on a GitLab server whose address does not say so (version 6, 7b.47,
+    /// t634, the user's choice of 2026-12-08): the Repo button's menu then offers GitLab's pages,
+    /// as it does for a host named gitlab. Set only by the user's checkbox in the notes panel.
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(as = "Option<bool>", optional)]
+    pub repo_gitlab: bool,
+}
+
+fn is_false(on: &bool) -> bool {
+    !*on
 }
 
 fn enter_on() -> bool {
@@ -77,6 +88,7 @@ impl Default for ProjectNotes {
             commands: Vec::new(),
             press_enter: true,
             repo: None,
+            repo_gitlab: false,
         }
     }
 }
@@ -376,6 +388,17 @@ impl NotesStore {
         self.save(project, kept)
     }
 
+    /// Says whether a project's repository link is on a GitLab server its address does not name
+    /// (7b.47, t634). The link, the notes and the commands stay as they are; a change holds for
+    /// this run even when the file cannot be written, which the error says.
+    pub fn keep_repo_gitlab(&mut self, project: &str, on: bool) -> Result<ProjectNotes, String> {
+        let kept = ProjectNotes {
+            repo_gitlab: on,
+            ..self.get(project)
+        };
+        self.save(project, kept)
+    }
+
     fn save(&mut self, project: &str, kept: ProjectNotes) -> Result<ProjectNotes, String> {
         let saved = self.set(project, kept.clone());
         saved.map_err(|e| format!("the notes hold until Hive closes, but were not saved: {e}"))?;
@@ -515,7 +538,7 @@ mod tests {
             .keep_commands("E:\\a", vec![command("test", "cargo test")], false)
             .unwrap();
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
     }
 
     #[test]
@@ -776,7 +799,7 @@ mod tests {
         assert_eq!(again.all()["E:\\a"], wiki);
         assert_eq!(notice, None);
         let text = fs::read_to_string(dir.path().join(FILE)).unwrap();
-        assert!(text.contains("\"version\": 5"), "{text}");
+        assert!(text.contains("\"version\": 6"), "{text}");
     }
 
     #[test]
@@ -879,6 +902,37 @@ mod tests {
         let again = store.keep("E:/a", "moved on".into(), "").unwrap();
         assert_eq!(again.repo.as_deref(), Some("https://git.example/g/a"));
         assert_eq!(store.keep_repo("E:/a", "").unwrap().repo, None);
+    }
+
+    /// 7b.47, t634: the GitLab checkbox is kept on its own and survives a reload; the link, the
+    /// text and a later link change keep it; a version 5 file reads with it off, and off is not
+    /// written.
+    #[test]
+    fn the_gitlab_mark_is_kept_on_its_own_and_reads_off_from_version_5() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(
+            dir.path().join(FILE),
+            r#"{"version":5,"projects":{"E:/a":{"text":"t","repo":"https://git.example/g/a"}}}"#,
+        )
+        .unwrap();
+        let (mut store, _) = NotesStore::load(dir.path());
+        assert!(!store.get("E:/a").repo_gitlab);
+        let kept = store.keep_repo_gitlab("E:/a", true).unwrap();
+        assert!(kept.repo_gitlab);
+        assert_eq!(kept.repo.as_deref(), Some("https://git.example/g/a"));
+        assert_eq!(kept.text, "t");
+        assert_eq!(NotesStore::load(dir.path()).0.get("E:/a"), kept);
+        assert!(
+            store
+                .keep_repo("E:/a", "https://git.example/g/b")
+                .unwrap()
+                .repo_gitlab
+        );
+        assert!(store.keep("E:/a", "moved".into(), "").unwrap().repo_gitlab);
+        store.keep_repo_gitlab("E:/a", false).unwrap();
+        let written = fs::read_to_string(dir.path().join(FILE)).unwrap();
+        assert!(!written.contains("repoGitlab"), "{written}");
+        assert!(written.contains("\"version\": 6"), "{written}");
     }
 
     /// Item 204: the folder's `origin` remote, read from `.git/config`, as the page a browser

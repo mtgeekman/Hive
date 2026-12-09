@@ -1925,6 +1925,15 @@ impl State {
         self.notes.lock().keep_repo(key, repo)
     }
 
+    /// Says whether a project's repository link is on a GitLab server its address does not name
+    /// (7b.47, t634). Refused for a key that names no project.
+    pub fn set_repo_gitlab(&mut self, key: &str, on: bool) -> Result<ProjectNotes, String> {
+        if !self.present().iter().any(|p| p == key) {
+            return Err(format!("there is no project {key}"));
+        }
+        self.notes.lock().keep_repo_gitlab(key, on)
+    }
+
     /// The repository page the project's folder names as its `origin` remote, read from its
     /// `.git/config` on the user's ask (item 204); none when it names none Hive can open.
     pub fn repo_suggestion(&self, key: &str) -> Result<Option<String>, String> {

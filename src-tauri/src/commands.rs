@@ -367,6 +367,17 @@ pub async fn set_repo(hive: Hold<'_>, key: String, repo: String) -> Result<Proje
         .await?
 }
 
+/// Says whether a project's repository link is on a GitLab server (7b.47, t634).
+#[tauri::command]
+pub async fn set_repo_gitlab(
+    hive: Hold<'_>,
+    key: String,
+    on: bool,
+) -> Result<ProjectNotes, String> {
+    hive.with_state(move |state| state.set_repo_gitlab(&key, on))
+        .await?
+}
+
 /// The repository page a project's folder names as its `origin` remote, read on the user's ask
 /// from its `.git/config` (item 204); no network call.
 #[tauri::command]

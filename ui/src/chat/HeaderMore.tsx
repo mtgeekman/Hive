@@ -9,6 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useInstructions } from "../chrome/Instructions";
 import { useQuickMenu } from "../chrome/quickMenu";
+import { repoPages } from "../chrome/repoPages";
 import { Tip } from "../chrome/Tip";
 import { agentsPaneOpen, featureOn, gitPaneOpen, previewIsOpen, tasksOn, tasksPaneOpen, useHive } from "../store";
 import { countText } from "../tasks/lists";
@@ -76,6 +77,7 @@ export function HeaderMore({ project, canFocus, running = 0 }: { project: string
   // Off in Settings, a feature's entries go (7b.45, t552).
   const link = useHive((s) => (featureOn(s, "notes") ? (s.notes?.[project]?.link ?? null) : null));
   const repo = useHive((s) => (featureOn(s, "notes") ? (s.notes?.[project]?.repo ?? null) : null));
+  const repoGitlab = useHive((s) => s.notes?.[project]?.repoGitlab ?? false);
   const gitOn = useHive((s) => featureOn(s, "git"));
   const previewOn = useHive((s) => featureOn(s, "preview"));
   const previewOpen = useHive(previewIsOpen);
@@ -129,6 +131,13 @@ export function HeaderMore({ project, canFocus, running = 0 }: { project: string
               Repo
             </button>
           )}
+          {/* The Repo arrow's pages (7b.47, t634), each under Repo. */}
+          {repo &&
+            repoPages(repo, repoGitlab).map((page) => (
+              <button key={page.label} type="button" role="menuitem" className="header-more-sub" aria-label={`Repo: ${page.label}`} title={page.url} onClick={act(() => s().openLink(page.url))}>
+                {page.label}
+              </button>
+            ))}
           <button type="button" role="menuitemcheckbox" aria-checked={instructions.showing !== null} onClick={act(instructions.toggle)}>
             Agent Instructions{instructions.held ? " *" : ""}
           </button>
