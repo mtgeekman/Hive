@@ -887,6 +887,8 @@ export type HiveStore = {
   followLink(url: string): void;
   /** Starts the session's process unless one runs or the session is live elsewhere. */
   warm(session: string): void;
+  /** Restart session (7b.47, t659): its process ends and starts again, reading its MCP servers and environment anew. */
+  restartSession(session: string): void;
   /** Sends a message; false when it could not be sent (the reason is shown). */
   /** `uuid` is the message's, which its sent row carries; a new one when not given. */
   send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean, uuid?: string): Promise<boolean>;
@@ -3401,6 +3403,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     loadConversation(session) {
       if (engineOf(session) === "antigravity") start(session);
+    },
+    restartSession(session) {
+      const cwd = cwdOf(session);
+      if (cwd === null) return;
+      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
+      engineCommand(() => ipc().restartSession(target));
     },
     askRemoveAgy(project, session) {
       set({ agyRemoving: { project, session } });

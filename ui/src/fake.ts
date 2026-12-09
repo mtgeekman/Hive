@@ -937,6 +937,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     setEffort: live.setEffort,
     setMode: live.setMode,
     stopSession: live.stopSession,
+    restartSession: live.restartSession,
     whereabouts: live.whereabouts,
     followSession: live.followSession,
     pickFolder: live.pickFolder,

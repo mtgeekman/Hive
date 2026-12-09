@@ -205,6 +205,8 @@ export interface Ipc {
   liveStates(): Promise<LiveState[]>;
   /** Starts the session's process unless one runs (the composer got focus). */
   warm(target: Target): Promise<void>;
+  /** Restart session (7b.47, t659): the process ends, and a new one starts once the old has exited. */
+  restartSession(target: Target): Promise<void>;
   /**
    * The models a new session may start on in Codex (7b.29): since 7b.31 from Codex's own cache, or
    * the list a Codex session's process read this run (`onCodexModels`); rejects with why when there
@@ -578,6 +580,7 @@ export const tauriIpc: Ipc = {
   openLink: (url) => invoke("open_link", { url }),
   liveStates: () => invoke("live_states"),
   warm: (target) => invoke("warm", { target }),
+  restartSession: (target) => invoke("restart_session", { target }),
   codexModels: () => invoke("codex_models"),
   claudeModels: () => invoke("claude_models"),
   codexInstalled: () => invoke("codex_installed"),

@@ -113,6 +113,8 @@ struct Rig {
     notes: Vec<(String, ProjectNotes)>,
     /// The environment each process started with, in order (Phase 7b.10).
     started_with: Arc<Mutex<Vec<ChildEnv>>>,
+    /// How each process started: new, a resume or a fork (7b.47, t659).
+    starts: Arc<Mutex<Vec<Start>>>,
 }
 
 /// A child's environment as the engine set it.
@@ -148,6 +150,8 @@ impl Rig {
         let taken = tmp.path().join("taken");
         let started_with = Arc::new(Mutex::new(Vec::new()));
         let seen = started_with.clone();
+        let starts = Arc::new(Mutex::new(Vec::new()));
+        let started = starts.clone();
         let mut config = EngineConfig::new(fake_claude().into());
         config.host_tools = host_tools;
         config.env = vec![(
@@ -156,6 +160,7 @@ impl Rig {
         )];
         config.customize = Some(Arc::new(move |target: &Target, options| {
             seen.lock().push(options.env.clone());
+            started.lock().push(target.start.clone());
             let next = plan.lock().pop_front().expect("a replay for every start");
             let recorded = repo().join("fixtures").join(next.version);
             let stream = recorded.join(format!("stream/{}.jsonl", next.probe));
@@ -190,6 +195,7 @@ impl Rig {
             previews: Vec::new(),
             notes: Vec::new(),
             started_with,
+            starts,
         }
     }
 
@@ -1725,4 +1731,81 @@ async fn the_artifacts_switch_leaves_a_running_process_alone() {
         "nothing stopped or started"
     );
     assert_eq!(rig.started_with.lock().len(), 1);
+}
+
+/// 7b.47 (t659, the user's item of 2026-12-05): Restart session ends the process and starts a new
+/// one only once the old has exited, never two at once on one transcript; a session that has run a
+/// turn resumes, whatever its target says.
+#[tokio::test(flavor = "multi_thread")]
+async fn t659_a_restart_starts_the_new_process_after_the_old_one_exits_and_resumes() {
+    let mut rig = Rig::new(
+        vec![replay("p10", "main", P10), replay("p10", "main", P10)],
+        Some("[]"),
+    );
+    let target = rig.target(P10, Start::New);
+    rig.engine
+        .send(target.clone(), message("Reply with exactly: ok"))
+        .await
+        .unwrap();
+    rig.until("the first turn's end", |r| {
+        r.turns(P10) == 1 && r.says(P10, "ok") && r.state(P10).turn == Turn::Idle
+    })
+    .await;
+    let Process::Live { pid: old } = rig.state(P10).process else {
+        panic!("the first process is live");
+    };
+
+    rig.engine.restart(target.clone()).await.unwrap();
+    // Never two processes at once while the old one ends and the new one starts.
+    let deadline = tokio::time::Instant::now() + WAIT;
+    loop {
+        assert!(
+            rig.engine.started_pids().len() <= 1,
+            "two processes on one session"
+        );
+        if matches!(rig.states.get(P10).map(|s| s.process), Some(Process::Live { pid }) if pid != old)
+        {
+            break;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "timed out waiting for the new process"
+        );
+        if let Ok(Some(update)) =
+            tokio::time::timeout(Duration::from_millis(20), rig.updates.recv()).await
+            && let Update::State(state) = update
+        {
+            rig.states.insert(state.session.clone(), *state);
+        }
+    }
+    assert_eq!(rig.engine.started_pids().len(), 1);
+    assert_eq!(
+        *rig.starts.lock(),
+        vec![Start::New, Start::Resume],
+        "the second start resumes"
+    );
+}
+
+/// 7b.47 (t659): a restart is refused while a turn runs, and a session with no process just starts
+/// one (the user's choice, 2026-12-08).
+#[tokio::test(flavor = "multi_thread")]
+async fn t659_a_restart_is_refused_mid_turn_and_starts_an_asleep_session() {
+    let mut rig = Rig::new(vec![replay("p10", "main", P10)], Some("[]"));
+    let target = rig.target(P10, Start::New);
+    rig.engine.restart(target.clone()).await.unwrap();
+    rig.until("the process starts", |r| {
+        r.states
+            .get(P10)
+            .is_some_and(|s| matches!(s.process, Process::Live { .. }))
+    })
+    .await;
+    assert_eq!(rig.engine.started_pids().len(), 1);
+    rig.engine
+        .send(target.clone(), message("Reply with exactly: ok"))
+        .await
+        .unwrap();
+    let refused = rig.engine.restart(target.clone()).await.unwrap_err();
+    assert!(refused.contains("A turn is running"), "{refused}");
+    rig.until("the turn", |r| r.turns(P10) == 1).await;
+    assert_eq!(rig.starts.lock().len(), 1, "nothing restarted");
 }

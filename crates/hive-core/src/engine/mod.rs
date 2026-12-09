@@ -1339,6 +1339,9 @@ enum Command {
     SetRemote(String, bool, Option<String>),
     SetMode(String, String),
     Stop(String),
+    /// Ends the session's process and starts it again once the old one has exited (7b.47,
+    /// t659), so it reads its MCP servers and environment anew.
+    Restart(Target),
     /// Ends every process, as Hive closes.
     EndAll,
     /// Withdraws a waiting message; `answer` hears the CLI's word (item 256).
@@ -1724,6 +1727,15 @@ impl Engine {
     /// 5 s later.
     pub async fn stop(&self, session: &str) -> Result<(), String> {
         self.call(Command::Stop(session.to_owned())).await
+    }
+
+    /// Restarts the session's process (7b.47, t659, the user's item of 2026-12-05): it ends,
+    /// and once it has exited a new one starts on `target`, resuming the session, so the CLI
+    /// reads its MCP servers and environment again. A session with no process just starts one
+    /// (the user's choice, 2026-12-08). Refused while a turn runs or a card waits; a message
+    /// sent before the new process starts is refused too, since it would reach neither.
+    pub async fn restart(&self, target: Target) -> Result<(), String> {
+        self.call(Command::Restart(target)).await
     }
 
     /// Withdraws the session's waiting message `message` (item 256, probe p49): `Ok(true)` once

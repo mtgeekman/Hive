@@ -1237,6 +1237,15 @@ pub async fn warm(hive: Hold<'_>, target: Target) -> Result<(), String> {
     record_local(&hive, target).await
 }
 
+/// Restart session on a session tab (7b.47, t659): its process ends and a new one starts once the
+/// old has exited, reading its MCP servers and environment again.
+#[tauri::command]
+pub async fn restart_session(hive: Hold<'_>, target: Target) -> Result<(), String> {
+    let target = with_project(&hive, target).await?;
+    hive.login_told().await;
+    hive.engine().restart(target).await
+}
+
 /// Records a local session's server once the engine took its target (7b.26 review finding 1).
 async fn record_local(hive: &Hold<'_>, target: Target) -> Result<(), String> {
     if target.local.is_none() && target.start != hive_core::engine::Start::New {

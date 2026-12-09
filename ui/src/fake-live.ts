@@ -48,6 +48,7 @@ export type FakeLive = {
   setEffort(session: string, level: string): Promise<void>;
   setMode(session: string, mode: string): Promise<void>;
   stopSession(session: string): Promise<void>;
+  restartSession(target: Target): Promise<void>;
   whereabouts(session: string): Promise<Whereabouts>;
   followSession(session: string): Promise<void>;
   pickFolder(purpose?: "default"): Promise<string | null>;
@@ -450,6 +451,14 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       current.process = { kind: "asleep" };
       current.turn = { kind: "idle" };
       emit(session);
+    },
+    async restartSession(target) {
+      calls.push(`restartSession ${target.session} ${target.start.kind}`);
+      // As the engine refuses it.
+      const current = states.get(target.session);
+      if (current && current.turn.kind === "working") throw "A turn is running: stop it, or let it end, then restart.";
+      up(target);
+      emit(target.session);
     },
     async whereabouts(session) {
       calls.push(`whereabouts ${session}`);

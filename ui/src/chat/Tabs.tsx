@@ -417,6 +417,10 @@ export function Tabs({
               </button>
             </>
           )}
+          {/* Restart session (7b.47, t659, the user's item of 2026-12-05): a new process, which
+              reads the MCP servers and environment again; on a session with none, its start (the
+              user's choice, 2026-12-08). Not while a turn runs or a card waits. */}
+          {!(menu.hidden || hiddenIds.includes(menu.session)) && <RestartItem session={menu.session} onDone={() => setMenu(null)} />}
           {/* Load again (7b.39): agy's own record replayed over Hive's copy of the rows. */}
           {sessions.find((s) => s.id === menu.session)?.engine === "antigravity" && (
             <button
@@ -485,5 +489,34 @@ export function Tabs({
         </div>
       )}
     </div>
+  );
+}
+
+/**
+ * Restart session on a session tab's menu (7b.47, t659). Greyed out while a turn runs or a card
+ * waits on the user, with why in its tooltip: a restart then would cut the turn off or drop the
+ * card.
+ */
+function RestartItem({ session, onDone }: { session: string; onDone: () => void }) {
+  const why = useHive((s) => {
+    const live = s.live[session];
+    if (live?.turn.kind === "working") return "A turn is running: stop it, or let it end, first";
+    if (live && (live.cards.length > 0 || live.sites.length > 0 || live.proposals.length > 0 || live.elicitations.length > 0 || live.agentCards.length > 0)) return "A card is waiting for you: answer it first";
+    return null;
+  });
+  const restartSession = useHive((s) => s.restartSession);
+  return (
+    <button
+      type="button"
+      role="menuitem"
+      disabled={why !== null}
+      title={why ?? "End this session's process and start it again, reading its MCP servers and environment anew"}
+      onClick={() => {
+        onDone();
+        restartSession(session);
+      }}
+    >
+      Restart session
+    </button>
   );
 }

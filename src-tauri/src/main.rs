@@ -107,6 +107,7 @@ fn main() -> std::process::ExitCode {
                 commands::open_link,
                 commands::live_states,
                 commands::warm,
+                commands::restart_session,
                 commands::send,
                 commands::codex_models,
                 commands::codex_installed,

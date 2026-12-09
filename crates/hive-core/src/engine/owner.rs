@@ -17,7 +17,7 @@ use super::pool::{self, Slot};
 use super::session::{Effect, LiveSession, now_ms};
 use super::{
     Call, Command, ContextBreakdown, EngineConfig, PlanUsage, PreviewCall, Process, Proposed,
-    Refusal, SavedFile, Shared, SiteAnswer, Start, Target, Update, spawn_options,
+    Refusal, SavedFile, Shared, SiteAnswer, Start, Target, Turn, Update, spawn_options,
 };
 use crate::agent_runs::{self, AgentMode, AgentRunCall, AgentState};
 use crate::claude_md;
@@ -138,6 +138,9 @@ struct Owner {
     children: HashMap<ChildId, String>,
     /// Children Hive is ending, kept until they exit.
     retiring: HashMap<ChildId, Child>,
+    /// Restarts waiting for their session's old process to exit (7b.47, t659), by that child:
+    /// two processes on one session would write one transcript at once.
+    restarts: HashMap<ChildId, Target>,
     /// Who waits for the CLI's word on withdrawing a message (item 256), by session and message.
     withdrawals: HashMap<(String, String), oneshot::Sender<Result<bool, String>>>,
     updates: mpsc::UnboundedSender<Update>,
@@ -248,6 +251,7 @@ impl Owner {
             entries: HashMap::new(),
             children: HashMap::new(),
             retiring: HashMap::new(),
+            restarts: HashMap::new(),
             withdrawals: HashMap::new(),
             updates,
             shared,
@@ -279,6 +283,11 @@ impl Owner {
 
     fn command(&mut self, command: Command) -> Result<(), String> {
         let now = Instant::now();
+        if let Command::Send(target, _) = &command
+            && self.restarting(&target.session)
+        {
+            return Err("The session is restarting: send it again once it has started.".into());
+        }
         match command {
             Command::Bridge {
                 token,
@@ -681,6 +690,7 @@ impl Owner {
                 self.stop(&session, now);
                 Ok(())
             }
+            Command::Restart(target) => self.restart(target, now),
             Command::CancelQueued {
                 session,
                 message,
@@ -2437,6 +2447,10 @@ impl Owner {
         {
             self.children.remove(&event.child);
             self.shared.pids.lock().remove(&child.pid());
+            // A restart waiting on this child starts the new process now (7b.47, t659).
+            if let Some(target) = self.restarts.remove(&event.child) {
+                self.restarted(target, now);
+            }
             return;
         }
         // A stopped child's other lines are no longer its session's (7b.42): `stop` has told the
@@ -2559,7 +2573,69 @@ impl Owner {
         }
     }
 
+    /// Whether a restart of `session` waits for its old process to exit.
+    fn restarting(&self, session: &str) -> bool {
+        self.restarts.values().any(|t| t.session == session)
+    }
+
+    /// Ends the session's process and, once it has exited, starts a new one on `target`
+    /// ([`super::Engine::restart`]). Refused while a turn runs or a card waits. A session that
+    /// has run a turn resumes, whatever start its target names.
+    fn restart(&mut self, mut target: Target, now: Instant) -> Result<(), String> {
+        let session = target.session.clone();
+        if self.restarting(&session) {
+            return Ok(());
+        }
+        if let Some(entry) = self.entries.get(&session) {
+            let state = &entry.live.state;
+            // A message sent and not yet answered counts, before its turn has begun.
+            if matches!(state.turn, Turn::Working { .. }) || entry.live.results_owed() > 0 {
+                return Err("A turn is running: stop it, or let it end, then restart.".into());
+            }
+            if state.needs_you() {
+                return Err("A card is waiting for you: answer it, then restart.".into());
+            }
+            if state.turns > 0 {
+                target.start = Start::Resume;
+            }
+        }
+        let old = self
+            .entries
+            .get(&session)
+            .and_then(|e| e.child.as_ref().map(Child::id));
+        self.stop(&session, now);
+        match old {
+            Some(id) if self.retiring.contains_key(&id) => {
+                self.restarts.insert(id, target);
+                // Shown as starting while the old process ends.
+                if let Some(entry) = self.entries.get_mut(&session) {
+                    entry.live.starting();
+                }
+                Ok(())
+            }
+            _ => self.ensure(target, now),
+        }
+    }
+
+    /// The old process of a restart has exited: the new one starts. A start that fails says
+    /// so on the session, as a resume that fails does.
+    fn restarted(&mut self, target: Target, now: Instant) {
+        let session = target.session.clone();
+        if let Some(entry) = self.entries.get_mut(&session) {
+            entry.live.state.process = Process::Asleep;
+        }
+        if let Err(why) = self.ensure(target, now)
+            && let Some(entry) = self.entries.get_mut(&session)
+        {
+            entry.live.state.process = Process::Asleep;
+            entry.live.state.notice = Some(format!("The session could not start again: {why}"));
+            entry.live.changed = true;
+        }
+    }
+
     fn stop(&mut self, session: &str, now: Instant) {
+        // A restart waiting on the session's old process is called off.
+        self.restarts.retain(|_, t| t.session != session);
         // A withdrawal still waiting has no word coming: its caller hears so.
         self.withdrawals.retain(|(s, _), _| s != session);
         self.drop_waits(session, None);
@@ -4464,6 +4540,73 @@ mod agent_tests {
             "{said:?}"
         );
         r.owner.stop("parent", now);
+    }
+
+    /// A child's end as the driver reports one that closed when asked.
+    fn gone() -> hive_protocol::driver::Exit {
+        hive_protocol::driver::Exit {
+            code: Some(0),
+            killed: false,
+            stderr_tail: String::new(),
+            stderr_truncated: false,
+            problems: Vec::new(),
+        }
+    }
+
+    /// 7b.47 (t659): while a restart waits for the old process to exit, the session shows as
+    /// starting, a message is refused rather than reaching neither process, and the new process
+    /// starts only on the old one's exit; a Stop meanwhile calls the restart off.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn t659_a_restart_waits_for_the_old_process_and_refuses_a_message_meanwhile() {
+        let mut r = rig();
+        let now = Instant::now();
+        r.owner.spawn("parent", now).unwrap();
+        let old = r.owner.entries["parent"]
+            .child
+            .as_ref()
+            .map(Child::id)
+            .unwrap();
+        let target = r.owner.entries["parent"].target.clone();
+        r.owner.command(Command::Restart(target.clone())).unwrap();
+        assert!(
+            r.owner.entries["parent"].child.is_none(),
+            "no new process before the old exits"
+        );
+        assert_eq!(
+            r.owner.entries["parent"].live.state.process,
+            Process::Starting
+        );
+        let sent = r.owner.command(Command::Send(
+            target.clone(),
+            super::super::Outgoing {
+                uuid: "u1".into(),
+                text: "hi".into(),
+                attachments: Vec::new(),
+            },
+        ));
+        assert!(sent.is_err_and(|e| e.contains("restarting")));
+        r.owner.child_event(ChildEvent {
+            child: old,
+            kind: ChildEventKind::Exited(gone()),
+        });
+        assert!(
+            r.owner.entries["parent"].child.is_some(),
+            "the new process started"
+        );
+        assert!(!r.owner.restarting("parent"));
+        // Restarted and stopped before the old one ends: nothing starts after.
+        let second = r.owner.entries["parent"]
+            .child
+            .as_ref()
+            .map(Child::id)
+            .unwrap();
+        r.owner.command(Command::Restart(target)).unwrap();
+        r.owner.stop("parent", now);
+        r.owner.child_event(ChildEvent {
+            child: second,
+            kind: ChildEventKind::Exited(gone()),
+        });
+        assert!(r.owner.entries["parent"].child.is_none());
     }
 
     /// 7b.35 review finding 7: whether Codex is here is looked for once, not at every start
