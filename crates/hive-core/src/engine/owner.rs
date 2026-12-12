@@ -155,6 +155,8 @@ struct Owner {
     /// Whether a process started now may publish artifacts, as Hive's settings hold it (Phase
     /// 7b.10, item 62).
     artifacts: bool,
+    /// Whether a process started now is asked for prompt suggestions (7b.47, t635).
+    suggestions: bool,
     /// Whether the CLI's sessions run on the claude.ai login (Phase 7b.17, item 164).
     subscription: bool,
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
@@ -260,6 +262,7 @@ impl Owner {
             last_pool: Instant::now(),
             open_sites: BTreeSet::new(),
             artifacts: false,
+            suggestions: false,
             subscription: false,
             notes: None,
             tasks: None,
@@ -422,6 +425,10 @@ impl Owner {
             }
             Command::Artifacts(on) => {
                 self.artifacts = on;
+                Ok(())
+            }
+            Command::PromptSuggestions(on) => {
+                self.suggestions = on;
                 Ok(())
             }
             Command::Subscription(yes) => {
@@ -1033,6 +1040,7 @@ impl Owner {
             &entry.target,
             self.subscription,
             self.artifacts,
+            self.suggestions,
         );
         let child = match self.driver.spawn(&options) {
             Ok(child) => child,
@@ -3643,7 +3651,7 @@ mod agent_tests {
         assert_eq!(entry.target.agent_of.as_deref(), Some("parent"));
         assert_eq!(entry.target.cwd, r.tmp.path().to_string_lossy());
         assert!(entry.live.is_agent, "an agent starts none of its own");
-        let args = spawn_options(&r.owner.config, &entry.target, false, false).args();
+        let args = spawn_options(&r.owner.config, &entry.target, false, false, false).args();
         assert!(
             args.windows(2).any(|w| w == ["--tools", "Read,Glob,Grep"]),
             "{args:?}"
@@ -3654,7 +3662,7 @@ mod agent_tests {
         );
         let mut everything = entry.target.clone();
         everything.tools = AgentMode::Everything.tools().map(str::to_owned);
-        let args = spawn_options(&r.owner.config, &everything, false, false).args();
+        let args = spawn_options(&r.owner.config, &everything, false, false, false).args();
         assert!(
             !args
                 .iter()

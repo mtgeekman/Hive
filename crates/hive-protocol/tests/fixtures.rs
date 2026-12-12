@@ -45,7 +45,7 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
     // system/task_progress (p27), command_lifecycle (p28), system/bridge_state and
     // system/post_turn_summary (p35), first recorded on 2.1.305; control_cancel_request and
     // system/task_summary (p44), on 2.1.316; system/compact_boundary (p52, a /compact on a local
-    // server's session), on 2.1.322.
+    // server's session), on 2.1.322; prompt_suggestion (p55), on 2.1.346.
     let kinds: Vec<&str> = seen.keys().map(String::as_str).collect();
     assert_eq!(
         kinds,
@@ -55,6 +55,7 @@ fn every_recorded_cli_line_parses_to_a_known_event() {
             "control_cancel_request",
             "control_request",
             "control_response",
+            "prompt_suggestion",
             "rate_limit_event",
             "result",
             "stream_event",

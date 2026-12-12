@@ -176,6 +176,7 @@ export interface Ipc {
   setTasksFinishedShown(shown: boolean): Promise<Settings>;
   setShowThinking(show: boolean): Promise<Settings>;
   setCompactBanner(on: boolean): Promise<Settings>;
+  setPromptSuggestions(on: boolean): Promise<Settings>;
   setFeatures(features: Features): Promise<Settings>;
   /** The user's notes on every project, by key. */
   notes(): Promise<Record<string, ProjectNotes>>;
@@ -574,6 +575,7 @@ export const tauriIpc: Ipc = {
   setTasksFinishedShown: (shown) => invoke("set_tasks_finished_shown", { shown }),
   setShowThinking: (show) => invoke("set_show_thinking", { show }),
   setCompactBanner: (on) => invoke("set_compact_banner", { on }),
+  setPromptSuggestions: (on) => invoke("set_prompt_suggestions", { on }),
   setFeatures: (features) => invoke("set_features", { features }),
   notes: () => invoke("notes"),
   tasks: (key) => invoke("tasks", { key }),

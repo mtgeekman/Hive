@@ -816,6 +816,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       railOpen: false,
       showThinking: false,
       compactBanner: false,
+      promptSuggestions: false,
       features: { notes: true, commands: true, git: true, preview: true },
       chatFont: null,
       chatFontSize: null,
@@ -1452,6 +1453,11 @@ export function createFake(options: FakeOptions = {}): Fake {
     async setCompactBanner(on) {
       fake.calls.push(`setCompactBanner ${on}`);
       fake.settingsState = { ...fake.settingsState, compactBanner: on };
+      return structuredClone(fake.settingsState);
+    },
+    async setPromptSuggestions(on) {
+      fake.calls.push(`setPromptSuggestions ${on}`);
+      fake.settingsState = { ...fake.settingsState, promptSuggestions: on };
       return structuredClone(fake.settingsState);
     },
     async setShowThinking(show) {

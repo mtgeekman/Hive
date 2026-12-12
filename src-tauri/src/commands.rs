@@ -1642,6 +1642,19 @@ pub async fn set_artifacts(hive: Hold<'_>, on: bool) -> Result<Settings, String>
     saved?
 }
 
+/// Turns prompt suggestions on or off (7b.47, t635), kept across restarts; the engine holds it at
+/// once, for the processes that start from now on. The change holds for this run even when the
+/// file cannot be written, which the error says.
+#[tauri::command]
+pub async fn set_prompt_suggestions(hive: Hold<'_>, on: bool) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
+    let saved = hive
+        .with_state(move |state| state.set_prompt_suggestions(on))
+        .await;
+    hive.engine().prompt_suggestions(on).await?;
+    saved?
+}
+
 /// Stops the running turn (Stop, or Esc while the session in view works).
 #[tauri::command]
 pub async fn interrupt(hive: Hold<'_>, session: String) -> Result<(), String> {

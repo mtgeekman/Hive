@@ -173,6 +173,7 @@ const NO_SETTINGS: Settings = {
   railOpen: false,
   showThinking: false,
   compactBanner: false,
+  promptSuggestions: false,
   features: { notes: true, commands: true, git: true, preview: true },
   chatFont: null,
   chatFontSize: null,
@@ -794,6 +795,8 @@ export type HiveStore = {
   filesOpen: Record<string, string[]>;
   toggleFileFolder(project: string, folder: string): void;
   setArtifacts(on: boolean): Promise<void>;
+  /** Prompt suggestions on or off (7b.47, t635), for the processes that start from now on. */
+  setPromptSuggestions(on: boolean): Promise<void>;
   /** Turns the task lists on or off (7b.33): the Tasks button and pane, and sessions' task tools. */
   setTaskLists(on: boolean): Promise<void>;
   setOptimizePrompt(prompt: string | null): Promise<void>;
@@ -3093,6 +3096,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setArtifacts(on) {
       pick({ artifacts: on });
       await kept(["artifacts"], () => ipc().setArtifacts(on));
+    },
+    async setPromptSuggestions(on) {
+      pick({ promptSuggestions: on });
+      await kept(["promptSuggestions"], () => ipc().setPromptSuggestions(on));
     },
     async setFeature(name, on) {
       const features = { ...(get().settings?.features ?? { notes: true, commands: true, git: true, preview: true }), [name]: on };

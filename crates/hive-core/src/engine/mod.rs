@@ -458,6 +458,11 @@ pub struct LiveState {
     pub agents: Vec<crate::agent_runs::AgentRun>,
     /// For an agent another session started: that session's id (item 264).
     pub agent_of: Option<String>,
+    /// The CLI's suggested next prompt after the last turn (7b.47, t635; probe p55), for the
+    /// composer's ghost text: until a message is sent, a turn starts or the process ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub suggestion: Option<String>,
 }
 
 /// A session asked the preview pane to open a page on a host that is not this machine's: the
@@ -651,6 +656,7 @@ impl LiveState {
             agent_cards: Vec::new(),
             agents: Vec::new(),
             agent_of: None,
+            suggestion: None,
         }
     }
 
@@ -1381,6 +1387,8 @@ enum Command {
     LocalServers(Vec<crate::local::LocalServer>),
     /// Whether a process started from now on may publish artifacts, as Hive's settings hold it.
     Artifacts(bool),
+    /// Whether a process started from now on is asked for prompt suggestions (7b.47, t635).
+    PromptSuggestions(bool),
     /// Whether the CLI's sessions run on the claude.ai login, as the shell last read it.
     Subscription(bool),
     /// The notes store the window state holds, for the project's tools.
@@ -1640,6 +1648,13 @@ impl Engine {
         self.call(Command::Artifacts(on)).await
     }
 
+    /// Whether a Claude process started from now on is asked for a suggested next prompt after
+    /// each turn (7b.47, t635), as Hive's settings hold it. A process already running keeps what
+    /// it started with.
+    pub async fn prompt_suggestions(&self, on: bool) -> Result<(), String> {
+        self.call(Command::PromptSuggestions(on)).await
+    }
+
     /// Whether the CLI's sessions run on the claude.ai login (item 164), which says what a process
     /// started from now on is called (`child_env::session_vars`). A process already running keeps
     /// what it started with, and one started before the login is read has the CLI's default.
@@ -1893,6 +1908,7 @@ fn spawn_options(
     target: &Target,
     subscription: bool,
     artifacts: bool,
+    suggestions: bool,
 ) -> SpawnOptions {
     let mut options = SpawnOptions::new(PathBuf::from(&target.cwd), Some(session_start(target)));
     options.program = config.program.clone();
@@ -1927,6 +1943,12 @@ fn spawn_options(
             tools.clone(),
             "--strict-mcp-config".to_owned(),
         ]);
+    }
+    // Asked for a suggested next prompt after each turn (7b.47, t635; probe p55's flags).
+    if suggestions {
+        options
+            .extra_args
+            .extend(["--prompt-suggestions".to_owned(), "true".to_owned()]);
     }
     if let Some(customize) = &config.customize {
         customize(target, &mut options);
@@ -2001,7 +2023,7 @@ mod tests {
         };
         let config = EngineConfig::new("claude".into());
         let tail = |t: &Target| {
-            let args = spawn_options(&config, t, false, false).args();
+            let args = spawn_options(&config, t, false, false, false).args();
             args[args.len() - 5..].join(" ")
         };
         assert_eq!(
@@ -2013,7 +2035,7 @@ mod tests {
             "haiku --permission-mode plan --session-id s-new"
         );
         let fork = target(Start::Fork { from: "old".into() });
-        let args = spawn_options(&config, &fork, false, false).args();
+        let args = spawn_options(&config, &fork, false, false, false).args();
         assert!(
             args.ends_with(&[
                 "--resume".into(),
@@ -2024,10 +2046,21 @@ mod tests {
             ]),
             "{args:?}"
         );
+        // 7b.47 (t635): the prompt suggestions switch adds p55's flag, before the session flags;
+        // off, nothing.
+        let asked = spawn_options(&config, &target(Start::New), false, false, true).args();
+        assert_eq!(
+            asked[asked.len() - 5..].join(" "),
+            "plan --prompt-suggestions true --session-id s-new"
+        );
+        assert!(
+            !tail(&target(Start::New)).contains("--prompt-suggestions"),
+            "off, no flag"
+        );
         // An effort chosen while the session slept goes with its start (probe p30's order).
         let mut chosen = target(Start::Resume);
         chosen.effort = Some("low".into());
-        let args = spawn_options(&config, &chosen, false, false).args();
+        let args = spawn_options(&config, &chosen, false, false, false).args();
         assert_eq!(
             args[args.len() - 7..].join(" "),
             "haiku --effort low --permission-mode plan --resume s-new"
@@ -2038,7 +2071,7 @@ mod tests {
             let mut t = target(start);
             t.chat = chat;
             t.mode = mode.map(str::to_owned);
-            spawn_options(&config, &t, false, false).permission_mode
+            spawn_options(&config, &t, false, false, false).permission_mode
         };
         assert_eq!(mode(true, Start::New, None).as_deref(), Some("plan"));
         assert_eq!(
@@ -2079,7 +2112,7 @@ mod tests {
         };
         let config = EngineConfig::new("claude".into());
         let env = |t: &Target| {
-            spawn_options(&config, t, true, false)
+            spawn_options(&config, t, true, false, false)
                 .env
                 .into_iter()
                 .map(|(n, v)| {

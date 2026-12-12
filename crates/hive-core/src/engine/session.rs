@@ -395,6 +395,8 @@ impl LiveSession {
         if input.text.split_whitespace().next() == Some("/model") {
             self.model_typed = results;
         }
+        // The suggestion was for the message just sent, or one the user chose not to send.
+        self.state.suggestion = None;
         self.state.sent.push(SentPrompt {
             uuid,
             text: input.text.clone(),
@@ -761,6 +763,13 @@ impl LiveSession {
             Event::User(_) => self.follow(now),
             Event::RateLimit(line) => {
                 effects.extend(line.rate_limit_info.windows.map(Effect::Usage))
+            }
+            // After the turn's result (p55): kept for the composer until the next message, turn
+            // or the process's end. A blank one is none.
+            Event::PromptSuggestion(line) => {
+                let text = line.suggestion.trim();
+                self.state.suggestion = (!text.is_empty()).then(|| text.to_owned());
+                self.changed = true;
             }
             Event::Result(result) => {
                 // The CLI's total is the session's running total, carried into a process that
@@ -1957,6 +1966,8 @@ impl LiveSession {
         match system {
             System::Init(init) => {
                 self.state.turn = Turn::Working { since_ms: now_ms() };
+                // A turn Hive did not send (the other device's, a task's wake) outdates it too.
+                self.state.suggestion = None;
                 if init.model.is_some() {
                     self.state.model = init.model;
                 }
@@ -2269,6 +2280,7 @@ impl LiveSession {
         self.state.turn = Turn::Idle;
         self.state.cards.clear();
         self.state.overlay = None;
+        self.state.suggestion = None;
         self.waiting.clear();
         // The preview calls, site cards and proposals were the process's; the hosts allowed were
         // for its run.

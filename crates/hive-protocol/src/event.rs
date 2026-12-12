@@ -29,6 +29,10 @@ pub enum Event {
     RateLimit(RateLimitLine),
     /// What became of a message sent with an id (2.1.305; probe p28).
     CommandLifecycle(CommandLifecycle),
+    /// A predicted next prompt, sent after a turn's `result` by a process started with
+    /// `--prompt-suggestions` (probe p55, 2.1.346, 7b.47): none after a reply that invites no next
+    /// step.
+    PromptSuggestion(PromptSuggestion),
     /// The CLI asks Hive something (a permission). Every one needs an answer.
     ControlRequest(CliRequest),
     /// The CLI no longer waits on a request it made (probe p44, 2.1.316): one the other device
@@ -415,6 +419,12 @@ pub struct CommandLifecycle {
     pub session_id: Option<String>,
 }
 
+/// A `prompt_suggestion` line: `{suggestion, uuid, session_id, written_at}` (probe p55).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct PromptSuggestion {
+    pub suggestion: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct RateLimitLine {
     #[serde(default, deserialize_with = "crate::json::null_as_default")]
@@ -493,6 +503,7 @@ fn from_value(value: Value) -> Event {
         Some("result") => typed(&value, Event::Result),
         Some("rate_limit_event") => typed(&value, Event::RateLimit),
         Some("command_lifecycle") => typed(&value, Event::CommandLifecycle),
+        Some("prompt_suggestion") => typed(&value, Event::PromptSuggestion),
         Some("control_request") => match CliRequest::from_value(&value) {
             Some(request) => Ok(Event::ControlRequest(request)),
             None => Err("a control_request needs a string request_id and request.subtype".into()),
@@ -677,6 +688,7 @@ impl Event {
             Self::Result(_) => "result",
             Self::RateLimit(_) => "rate_limit_event",
             Self::CommandLifecycle(_) => "command_lifecycle",
+            Self::PromptSuggestion(_) => "prompt_suggestion",
             Self::ControlRequest(_) => "control_request",
             Self::ControlCancel { .. } => "control_cancel_request",
             Self::ControlResponse(_) => "control_response",
@@ -743,6 +755,31 @@ mod tests {
             panic!("{updated:?}")
         };
         assert_eq!(updated.patch.end_time, Some(1792257773198));
+    }
+
+    /// 7b.47 (t635): a suggestion line, as p55 recorded it, is read; one with no text is not.
+    #[test]
+    fn a_prompt_suggestion_is_read() {
+        let read = event(json!({
+            "type": "prompt_suggestion", "suggestion": "start with step 1",
+            "uuid": "u", "session_id": "s", "written_at": "2026-12-12T16:29:09.664Z"
+        }));
+        assert_eq!(
+            read,
+            Event::PromptSuggestion(PromptSuggestion {
+                suggestion: "start with step 1".into()
+            })
+        );
+        assert!(read.is_fully_known());
+        assert_eq!(read.kind(), "prompt_suggestion");
+        let bad = event(json!({"type": "prompt_suggestion", "suggestion": null}));
+        assert!(matches!(
+            bad,
+            Event::Unknown(Unknown {
+                reason: UnknownReason::BadShape(_),
+                ..
+            })
+        ));
     }
 
     #[test]

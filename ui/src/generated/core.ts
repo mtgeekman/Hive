@@ -491,6 +491,12 @@ compactBanner: boolean,
  */
 features: Features, 
 /**
+ * Since version 33 (7b.47, t635, the user's item of 2026-12-05, choices of 2026-12-12): a
+ * session's process, when it next starts, is asked for a suggested next prompt after each turn
+ * (`--prompt-suggestions`), one more model request a turn. Off until the user turns it on.
+ */
+promptSuggestions: boolean, 
+/**
  * Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
  * face or one installed on the machine, by family name; `None` is Hive's own default.
  */
@@ -1441,7 +1447,12 @@ agents: Array<AgentRun>,
 /**
  * For an agent another session started: that session's id (item 264).
  */
-agentOf: string | null, };
+agentOf: string | null, 
+/**
+ * The CLI's suggested next prompt after the last turn (7b.47, t635; probe p55), for the
+ * composer's ghost text: until a message is sent, a turn starts or the process ends.
+ */
+suggestion?: string, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 

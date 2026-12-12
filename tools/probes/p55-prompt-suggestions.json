@@ -1,0 +1,106 @@
+{
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--model",
+    "haiku",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local",
+    "--prompt-suggestions",
+    "true"
+  ],
+  "env": {
+    "CLAUDE_CODE_ENTRYPOINT": "hive",
+    "CLAUDE_CODE_ARTIFACT": "0"
+  },
+  "steps": [
+    {
+      "note": "Phase 7b.47 (t635): a session started with --prompt-suggestions, as Hive starts one with its Settings switch on. What does each turn's suggestion look like, and when does it come? The CLI sends none after a reply that invites no next step (a bare number did not, 2026-12-12), so each reply here ends on a question."
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_response",
+        "response.request_id": "init"
+      },
+      "timeout_ms": 60000
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "I want to add a dark mode to my small web app. Give me a three-step plan, briefly, and ask which step I want to start with."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r1"
+    },
+    {
+      "note": "the suggestion after the first turn"
+    },
+    {
+      "wait": {
+        "type": "prompt_suggestion"
+      },
+      "timeout_ms": 60000,
+      "as": "s1"
+    },
+    {
+      "note": "a second turn: is there a suggestion after each one?"
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Start with step 1: describe it in two sentences, then ask what I want to do next."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 180000,
+      "as": "r2"
+    },
+    {
+      "wait": {
+        "type": "prompt_suggestion"
+      },
+      "timeout_ms": 60000,
+      "as": "s2"
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}

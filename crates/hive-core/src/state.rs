@@ -113,6 +113,7 @@ pub struct ForEngine {
     agent_sessions: std::collections::BTreeSet<String>,
     local_servers: Vec<crate::local::LocalServer>,
     artifacts: bool,
+    prompt_suggestions: bool,
     notes: notes::Shared,
     tasks: crate::tasks::Shared,
     task_lists: bool,
@@ -144,6 +145,11 @@ impl ForEngine {
         if let Err(e) = engine.artifacts(self.artifacts).await {
             problems.push(format!(
                 "the artifacts switch was not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.prompt_suggestions(self.prompt_suggestions).await {
+            problems.push(format!(
+                "the prompt suggestions switch was not given to the engine: {e}"
             ));
         }
         if let Err(e) = engine.serve_editors(self.editors).await {
@@ -1323,6 +1329,7 @@ impl State {
             agent_sessions: settings.agent_sessions,
             local_servers: settings.local_servers,
             artifacts: settings.artifacts,
+            prompt_suggestions: settings.prompt_suggestions,
             notes: self.notes_store(),
             tasks: self.tasks.clone(),
             task_lists: settings.task_lists.is_on(),
@@ -1453,6 +1460,14 @@ impl State {
 
     pub fn set_artifacts(&mut self, on: bool) -> Result<Settings, String> {
         let saved = self.settings.change(|s| s.artifacts = on);
+        saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Turns prompt suggestions on or off (7b.47, t635) for the processes that start from now on.
+    /// The change holds for this run even when the file cannot be written, which the error says.
+    pub fn set_prompt_suggestions(&mut self, on: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.prompt_suggestions = on);
         saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }

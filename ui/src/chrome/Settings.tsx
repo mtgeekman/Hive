@@ -210,6 +210,8 @@ function SessionDefaults() {
   const compactAt = useHive((s) => s.settings?.compactAt ?? null);
   const compactBanner = useHive((s) => s.settings?.compactBanner ?? false);
   const setCompactBanner = useHive((s) => s.setCompactBanner);
+  const promptSuggestions = useHive((s) => s.settings?.promptSuggestions ?? false);
+  const setPromptSuggestions = useHive((s) => s.setPromptSuggestions);
   const setAgentsRecent = useHive((s) => s.setAgentsRecent);
   const agentsRecent = useHive((s) => s.settings?.agentsRecent ?? AGENTS_RECENT_DEFAULT);
   return (
@@ -296,6 +298,12 @@ function SessionDefaults() {
         <span>Also a banner over the message box</span>
         <input type="checkbox" checked={compactBanner} disabled={compactAt === null} onChange={(e) => setCompactBanner(e.target.checked)} />
       </label>
+
+      <label className="settings-row">
+        <span>Suggest a next prompt</span>
+        <input type="checkbox" checked={promptSuggestions} onChange={(e) => void setPromptSuggestions(e.target.checked)} />
+      </label>
+      <p className="settings-note">After each turn Claude suggests what you might send next, in grey in the empty message box; Tab takes it, Enter sends it. Each suggestion is one more model request, so it uses your plan. A session takes the change when its process next starts (or on Restart session).</p>
 
       <label className="settings-row">
         <span>Ended agents stay</span>
@@ -504,6 +512,7 @@ const ALSO: Record<string, string> = {
   "Open hive:// links in Hive": "session history registry scheme",
   "Ended agents stay": "active agents subagent",
   "Suggest compacting": "context tokens",
+  "Suggest a next prompt": "prompt suggestions ghost tab",
   "Background": "colour color theme",
   "Font": "typeface",
   "Width": "column",
@@ -516,7 +525,7 @@ const ALSO: Record<string, string> = {
  */
 export const SECTIONS = [
   { id: "conversation", label: "Conversation", settings: ["Font", "Text size", "Background", "Width"] },
-  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Ended agents stay"] },
+  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Suggest a next prompt", "Ended agents stay"] },
   { id: "local", label: "Local models", settings: ["Local model servers"] },
   { id: "preview", label: "Preview and links", settings: ["A link clicked opens in", "Open hive:// links in Hive", "Preview tabs a project may hold", "Sessions may publish artifacts to claude.ai"] },
   {

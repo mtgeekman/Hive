@@ -328,8 +328,22 @@ export function canSend(whereabouts: Whereabouts | undefined): boolean {
   return whereabouts?.kind !== "elsewhere";
 }
 
+/**
+ * The CLI's suggested next prompt (7b.47, t635), while the session waits on nothing: core keeps it
+ * from a turn's end until a message is sent, a turn starts or the process ends.
+ */
+export function suggested(live: LiveState | undefined): string | null {
+  if (live === undefined || needsYou(live) || working(live)) return null;
+  return live.suggestion ?? null;
+}
+
+/** The ghost text an empty composer shows for a suggestion: Tab takes it. */
+export const SUGGESTION_HINT = "  (Tab)";
+
 /** The composer's placeholder, from what the session is doing (the canvas's wording). */
 export function placeholder(live: LiveState | undefined, draft: Draft | undefined): string {
+  const suggestion = suggested(live);
+  if (suggestion !== null) return `${suggestion}${SUGGESTION_HINT}`;
   if (needsYou(live)) return "Reply, or answer the request above";
   // A message sent mid-turn joins the turn at the CLI's next step (probe p23).
   if (working(live)) return "Send a message into this turn";

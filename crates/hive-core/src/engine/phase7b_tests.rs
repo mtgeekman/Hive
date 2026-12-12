@@ -785,3 +785,36 @@ fn a_process_that_ends_leaves_the_level_unknown() {
     assert_eq!(read.len(), 1);
     assert_eq!(requests(&s.read_effort(now)).len(), 1);
 }
+
+/// Phase 7b.47, t635: the CLI's suggested next prompt (p55), one assertion per place that drops
+/// it, since each is the other's backstop on a turn Hive sends.
+#[test]
+fn t635_a_suggestion_is_kept_trimmed_and_dropped_at_each_new_turn() {
+    let now = Instant::now();
+    let suggest = |text: &str| {
+        parse(&json!({"type": "prompt_suggestion", "suggestion": text, "uuid": "u", "session_id": "s"}).to_string())
+    };
+    let mut s = LiveSession::new("s", now);
+    s.on_event(suggest("  start with step 1\n"), now);
+    assert_eq!(s.state.suggestion.as_deref(), Some("start with step 1"));
+    s.on_event(suggest("   "), now);
+    assert_eq!(s.state.suggestion, None, "a blank one is none");
+
+    // Sending a message drops it at once, before the CLI says anything.
+    s.on_event(suggest("start with step 1"), now);
+    s.prompt(hive_protocol::UserInput::text("start with step 1"), now);
+    assert_eq!(s.state.suggestion, None);
+
+    // A turn Hive did not send drops it at the turn's start.
+    s.on_event(suggest("look at the current styles"), now);
+    s.on_event(
+        parse(r#"{"type":"system","subtype":"init","session_id":"s"}"#),
+        now,
+    );
+    assert_eq!(s.state.suggestion, None);
+
+    // And the process's end.
+    s.on_event(suggest("look at the current styles"), now);
+    s.exited(None, now);
+    assert_eq!(s.state.suggestion, None);
+}

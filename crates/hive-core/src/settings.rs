@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 32;
+pub const SETTINGS_VERSION: u32 = 33;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -77,6 +77,11 @@ pub struct Settings {
     /// buttons and panes are hidden and new sessions are served none of its tools.
     #[serde(default)]
     pub features: Features,
+    /// Since version 33 (7b.47, t635, the user's item of 2026-12-05, choices of 2026-12-12): a
+    /// session's process, when it next starts, is asked for a suggested next prompt after each turn
+    /// (`--prompt-suggestions`), one more model request a turn. Off until the user turns it on.
+    #[serde(default)]
+    pub prompt_suggestions: bool,
     /// Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
     /// face or one installed on the machine, by family name; `None` is Hive's own default.
     #[serde(default)]
@@ -610,6 +615,23 @@ mod tests {
         assert!(!f.git && f.notes && f.commands && f.preview);
     }
 
+    /// 7b.47 (t635): prompt suggestions are off until the user turns them on, and kept; a version
+    /// 32 file reads with them off.
+    #[test]
+    fn prompt_suggestions_are_off_until_turned_on_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = SettingsStore::load(dir.path());
+        assert!(!store.settings().prompt_suggestions);
+        store.change(|s| s.prompt_suggestions = true).unwrap();
+        let (again, _) = SettingsStore::load(dir.path());
+        assert!(again.settings().prompt_suggestions);
+        let old = tempfile::tempdir().unwrap();
+        fs::write(old.path().join(FILE), r#"{"version": 32}"#).unwrap();
+        let (before, notice) = SettingsStore::load(old.path());
+        assert_eq!(notice, None);
+        assert!(!before.settings().prompt_suggestions);
+    }
+
     /// 7b.45 (t554, the user's request of 2026-12-04): the compact banner is off until the user
     /// turns it on, and kept; a version 30 file reads with it off.
     #[test]
@@ -742,7 +764,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 32);
+        assert_eq!(SETTINGS_VERSION, 33);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

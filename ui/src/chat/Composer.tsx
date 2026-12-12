@@ -62,6 +62,7 @@ import {
   renameHooks,
   runningFor,
   slashQuery,
+  suggested,
   working,
 } from "./live";
 
@@ -436,6 +437,13 @@ export function Composer({ session }: { session: string }) {
   }
 
   function onKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    // Tab in an empty box takes the suggested next prompt (7b.47, t635), for Enter to send.
+    const suggestion = suggested(live);
+    if (e.key === "Tab" && !e.shiftKey && !e.nativeEvent.isComposing && text === "" && suggestion !== null) {
+      e.preventDefault();
+      setText(suggestion);
+      return;
+    }
     // A command brought back keeps the arrows for the history, not for the command list.
     const browsing = recall !== null && text === recall.entries[recall.at];
     if (browsing && browse(e, true)) {

@@ -115,6 +115,8 @@ struct Rig {
     started_with: Arc<Mutex<Vec<ChildEnv>>>,
     /// How each process started: new, a resume or a fork (7b.47, t659).
     starts: Arc<Mutex<Vec<Start>>>,
+    /// Each process's arguments, in order (7b.47, t635).
+    args: Arc<Mutex<Vec<Vec<String>>>>,
 }
 
 /// A child's environment as the engine set it.
@@ -152,6 +154,8 @@ impl Rig {
         let seen = started_with.clone();
         let starts = Arc::new(Mutex::new(Vec::new()));
         let started = starts.clone();
+        let args = Arc::new(Mutex::new(Vec::new()));
+        let argued = args.clone();
         let mut config = EngineConfig::new(fake_claude().into());
         config.host_tools = host_tools;
         config.env = vec![(
@@ -161,6 +165,7 @@ impl Rig {
         config.customize = Some(Arc::new(move |target: &Target, options| {
             seen.lock().push(options.env.clone());
             started.lock().push(target.start.clone());
+            argued.lock().push(options.args());
             let next = plan.lock().pop_front().expect("a replay for every start");
             let recorded = repo().join("fixtures").join(next.version);
             let stream = recorded.join(format!("stream/{}.jsonl", next.probe));
@@ -196,6 +201,7 @@ impl Rig {
             notes: Vec::new(),
             started_with,
             starts,
+            args,
         }
     }
 
@@ -1731,6 +1737,63 @@ async fn the_artifacts_switch_leaves_a_running_process_alone() {
         "nothing stopped or started"
     );
     assert_eq!(rig.started_with.lock().len(), 1);
+}
+
+/// p55's session (2.1.346, 7b.47).
+const P55: &str = "3ffc5126-3232-4f2f-ab02-9078cce2e221";
+
+/// 7b.47 (t635, the user's item of 2026-12-05, choices of 2026-12-12): with the Settings switch on,
+/// a process starts with `--prompt-suggestions`, and the suggestion after each turn (p55) is the
+/// session's, for the composer, until the next message is sent.
+#[tokio::test(flavor = "multi_thread")]
+async fn t635_each_turns_suggestion_is_kept_until_the_next_message() {
+    let mut rig = Rig::new(
+        vec![Replay {
+            version: "cli-2.1.346",
+            probe: "p55-prompt-suggestions",
+            proc_name: "main",
+            transcript: P55,
+        }],
+        Some("[]"),
+    );
+    rig.engine.prompt_suggestions(true).await.unwrap();
+    let target = rig.target(P55, Start::New);
+    rig.engine
+        .send(
+            target.clone(),
+            message("I want to add a dark mode to my small web app. Give me a three-step plan, briefly, and ask which step I want to start with."),
+        )
+        .await
+        .unwrap();
+    rig.until("the first suggestion", |r| {
+        r.states
+            .get(P55)
+            .is_some_and(|s| s.suggestion.as_deref() == Some("start with step 1"))
+    })
+    .await;
+    let args = rig.args.lock()[0].clone();
+    assert!(
+        args.windows(2)
+            .any(|w| w[0] == "--prompt-suggestions" && w[1] == "true"),
+        "{args:?}"
+    );
+    rig.engine
+        .send(
+            target,
+            message(
+                "Start with step 1: describe it in two sentences, then ask what I want to do next.",
+            ),
+        )
+        .await
+        .unwrap();
+    rig.until("the message clears it", |r| {
+        r.state(P55).suggestion.is_none()
+    })
+    .await;
+    rig.until("the second suggestion", |r| {
+        r.state(P55).suggestion.as_deref() == Some("look at the current styles")
+    })
+    .await;
 }
 
 /// 7b.47 (t659, the user's item of 2026-12-05): Restart session ends the process and starts a new
