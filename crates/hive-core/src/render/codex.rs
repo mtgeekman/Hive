@@ -26,8 +26,8 @@ use hive_protocol::codex::{FileChange, ThreadItem};
 use serde_json::json;
 
 use super::{
-    Change, Item, ItemBody, Notice, PATCH_HEAD_LINES, PayloadRef, Prompt, Reply, ReplyBlock,
-    SUBJECT_BYTES, SideJob, ToolCall, ToolDetail, ToolOutcome,
+    Change, Compaction, Item, ItemBody, Notice, PATCH_HEAD_LINES, PayloadRef, Prompt, Reply,
+    ReplyBlock, SUBJECT_BYTES, SideJob, ToolCall, ToolDetail, ToolOutcome,
 };
 
 /// Which of an item's payloads a [`PayloadRef`] names: its input, or its output.
@@ -480,7 +480,8 @@ fn is_tool(item: &ThreadItem) -> bool {
         ThreadItem::Other { kind, .. } => kind.ends_with("ToolCall"),
         ThreadItem::UserMessage { .. }
         | ThreadItem::AgentMessage { .. }
-        | ThreadItem::Reasoning { .. } => false,
+        | ThreadItem::Reasoning { .. }
+        | ThreadItem::ContextCompaction { .. } => false,
     }
 }
 
@@ -748,6 +749,15 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
                 )]),
             )
         }
+        // A compaction (7b.47, t721; c21 on 0.177.3, the user's or Hive's own): its row, as a Claude
+        // session's, which an automatic one's tag names by the item's id.
+        ThreadItem::ContextCompaction { id } => (
+            id,
+            ItemBody::Compaction(Compaction {
+                trigger: None,
+                summary: None,
+            }),
+        ),
         ThreadItem::Other { kind, id, raw } => {
             let id = id.as_ref()?;
             (

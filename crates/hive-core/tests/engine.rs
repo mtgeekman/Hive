@@ -275,6 +275,7 @@ impl Rig {
                 | Update::Renamed { .. }
                 | Update::LocalSession { .. }
                 | Update::AgentStarted { .. }
+                | Update::AutoCompacted { .. }
                 | Update::Tasks { .. }
                 | Update::CodexUsage(_)
                 | Update::CodexModels(_)

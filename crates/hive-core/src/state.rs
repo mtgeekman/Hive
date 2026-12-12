@@ -114,6 +114,7 @@ pub struct ForEngine {
     local_servers: Vec<crate::local::LocalServer>,
     artifacts: bool,
     prompt_suggestions: bool,
+    auto_compact: crate::settings::AutoCompact,
     notes: notes::Shared,
     tasks: crate::tasks::Shared,
     task_lists: bool,
@@ -151,6 +152,9 @@ impl ForEngine {
             problems.push(format!(
                 "the prompt suggestions switch was not given to the engine: {e}"
             ));
+        }
+        if let Err(e) = engine.auto_compact(self.auto_compact).await {
+            problems.push(format!("auto compact was not given to the engine: {e}"));
         }
         if let Err(e) = engine.serve_editors(self.editors).await {
             problems.push(format!("the CLAUDE.md editors: {e}"));
@@ -1330,6 +1334,7 @@ impl State {
             local_servers: settings.local_servers,
             artifacts: settings.artifacts,
             prompt_suggestions: settings.prompt_suggestions,
+            auto_compact: settings.auto_compact,
             notes: self.notes_store(),
             tasks: self.tasks.clone(),
             task_lists: settings.task_lists.is_on(),
@@ -1470,6 +1475,34 @@ impl State {
         let saved = self.settings.change(|s| s.prompt_suggestions = on);
         saved.map_err(|e| format!("the switch holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
+    }
+
+    /// Sets auto compact while idle (7b.47, t721), refused with why outside its ranges. The caller
+    /// gives the engine what this returns. The change holds for this run even when the file cannot
+    /// be written, which the error says.
+    pub fn set_auto_compact(
+        &mut self,
+        auto: crate::settings::AutoCompact,
+    ) -> Result<Settings, String> {
+        if let Some(why) = auto.refused() {
+            return Err(why);
+        }
+        let saved = self.settings.change(|s| s.auto_compact = auto);
+        saved.map_err(|e| format!("the change holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Records a compaction Hive made by itself (7b.47, t721), by its row's id, so the row keeps
+    /// its tag after a restart.
+    pub fn remember_auto_compaction(&mut self, row: &str, minutes: u32) -> Result<(), String> {
+        if self.settings.settings().auto_compactions.get(row) == Some(&minutes) {
+            return Ok(());
+        }
+        self.settings
+            .change(|s| {
+                s.auto_compactions.insert(row.to_owned(), minutes);
+            })
+            .map_err(|e| format!("an automatic compaction's tag was not saved: {e}"))
     }
 
     /// Sets what the Optimize button asks (item 165); blank goes back to the default. Holds for this

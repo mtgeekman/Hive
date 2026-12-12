@@ -77,6 +77,38 @@ pub fn to_stop(slots: &[Slot], limits: &Limits, now: Instant) -> Vec<String> {
     stop.into_iter().map(|s| s.session.clone()).collect()
 }
 
+/// A running session as auto compact while idle sees it (7b.47, t721).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Compactable {
+    pub slot: Slot,
+    /// The context its last reply sent, in tokens.
+    pub context: Option<u64>,
+    /// Its engine's mark.
+    pub mark: u64,
+    /// Hive compacted it by itself since the user last sent it a message.
+    pub done: bool,
+}
+
+/// The sessions to compact at `now`: each unused for `idle`, past its mark, with no turn, card or
+/// background job running, and not compacted by Hive since the user's last message (a compaction
+/// that leaves it past the mark is not run again and again). Remote Control does not hold it, as
+/// it holds the pool's stop: a compaction ends nothing the other device is on.
+pub fn to_compact(sessions: &[Compactable], idle: Duration, now: Instant) -> Vec<String> {
+    sessions
+        .iter()
+        .filter(|c| {
+            let s = &c.slot;
+            !c.done
+                && !s.working
+                && !s.blocked
+                && !s.jobs
+                && c.context.is_some_and(|context| context >= c.mark)
+                && now.saturating_duration_since(s.last_used) >= idle
+        })
+        .map(|c| c.slot.session.clone())
+        .collect()
+}
+
 /// The `count` least recently used idle processes among `slots`, to make room on a local server
 /// at its limit (7b.31, the user's choice of 2026-11-13: an idle process makes no requests, so one
 /// goes before a start is refused); `None` when fewer than `count` are idle, and none should stop.
@@ -120,6 +152,90 @@ mod tests {
         // Two idle of three asked for: none stops, and the start is refused.
         assert_eq!(to_free(&slots, 3), None);
         assert_eq!(to_free(&slots, 0), Some(Vec::new()));
+    }
+
+    /// 7b.47 (t721): one rule per line of `to_compact`'s filter, each failing alone.
+    #[test]
+    fn a_session_idle_past_its_mark_is_compacted_once_and_only_then() {
+        let start = Instant::now();
+        let idle = 10 * MINUTE;
+        let at = |session: &str, context: Option<u64>| Compactable {
+            slot: slot(session, start),
+            context,
+            mark: 200_000,
+            done: false,
+        };
+        let past = at("past", Some(200_000));
+        let one = |c: Compactable, now| to_compact(&[c], idle, now);
+        let later = start + idle;
+        assert_eq!(one(past.clone(), later), vec!["past".to_owned()]);
+        assert!(
+            one(past.clone(), later - Duration::from_secs(1)).is_empty(),
+            "not idle long enough"
+        );
+        assert!(
+            one(at("under", Some(199_999)), later).is_empty(),
+            "under the mark"
+        );
+        assert!(
+            one(at("unknown", None), later).is_empty(),
+            "no reply's context yet"
+        );
+        assert!(
+            one(
+                Compactable {
+                    done: true,
+                    ..past.clone()
+                },
+                later
+            )
+            .is_empty(),
+            "compacted since the last message"
+        );
+        for (why, slot) in [
+            (
+                "a turn runs",
+                Slot {
+                    working: true,
+                    ..past.slot.clone()
+                },
+            ),
+            (
+                "a card waits",
+                Slot {
+                    blocked: true,
+                    ..past.slot.clone()
+                },
+            ),
+            (
+                "a background job runs",
+                Slot {
+                    jobs: true,
+                    ..past.slot.clone()
+                },
+            ),
+        ] {
+            assert!(
+                one(
+                    Compactable {
+                        slot,
+                        ..past.clone()
+                    },
+                    later
+                )
+                .is_empty(),
+                "{why}"
+            );
+        }
+        // Remote Control holds the pool's stop, not a compaction.
+        let remote = Compactable {
+            slot: Slot {
+                remote: true,
+                ..past.slot.clone()
+            },
+            ..past
+        };
+        assert_eq!(one(remote, later), vec!["past".to_owned()]);
     }
 
     const MINUTE: Duration = Duration::from_secs(60);

@@ -1017,3 +1017,100 @@ fn a_request_codex_settled_itself_takes_its_card() {
             .is_ok()
     );
 }
+
+/// 7b.47 (t721), probe c21 on 0.177.3: the context is the last request's total; Hive's own
+/// compaction is `thread/compact/start`, refused while a turn runs or one is asked, and runs as a
+/// turn whose `contextCompaction` item names the row to tag.
+#[test]
+fn t721_a_compaction_runs_as_a_turn_and_names_its_row_when_hives_own() {
+    let file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.177.3/stream/c21-compact.jsonl");
+    let rows: Vec<Value> = std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    let asked = rows
+        .iter()
+        .position(|r| r["msg"]["method"] == "thread/compact/start")
+        .expect("c21 compacts");
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let usage = rows[..asked]
+        .iter()
+        .find(|r| r["msg"]["method"] == "thread/tokenUsage/updated")
+        .unwrap();
+    let _ = codex.on_message(&mut live, parse(&usage["msg"].to_string()), now);
+    assert_eq!(live.context, Some(10_952));
+
+    live.state.turn = Turn::Working { since_ms: 0 };
+    assert!(codex.compact(&mut live, now).is_err(), "a turn runs");
+    live.state.turn = Turn::Idle;
+    let effects = codex.compact(&mut live, now).unwrap();
+    assert_eq!(
+        sent(&effects),
+        vec![
+            json!({"jsonrpc": "2.0", "id": 3, "method": "thread/compact/start", "params": {"threadId": "th-1"}})
+        ]
+    );
+    assert!(live.working());
+    live.state.turn = Turn::Idle;
+    assert!(
+        codex.compact(&mut live, now).is_err(),
+        "one is asked already"
+    );
+    live.state.turn = Turn::Working { since_ms: 0 };
+    live.auto_pending = Some(10);
+    let _ = codex.on_message(&mut live, parse(r#"{"id":3,"result":{}}"#), now);
+    // Codex's lines from the request's answer to the compaction's turn's end.
+    for row in rows[asked + 1..].iter().filter(|r| r["dir"] == "out") {
+        let msg = &row["msg"];
+        if msg.get("method").is_none() {
+            continue;
+        }
+        let _ = codex.on_message(&mut live, parse(&msg.to_string()), now);
+        if msg["method"] == "turn/completed" {
+            break;
+        }
+    }
+    let row = "codex:01a26b4b-41f7-7de3-ad37-44e6e333d99b".to_owned();
+    assert_eq!(
+        live.state.auto_compacted,
+        BTreeMap::from([(row.clone(), 10)])
+    );
+    assert_eq!(live.auto_named, vec![(row, 10)]);
+    assert_eq!((live.auto_pending, live.working()), (None, false));
+
+    // The user's message lets Hive compact again later.
+    live.auto_done = true;
+    let _ = codex.prompt(&mut live, "u2", "hello", now);
+    assert!(!live.auto_done);
+}
+
+/// 7b.47 (t721): a compaction Codex refuses says why, ends the turn Hive showed and tags nothing;
+/// one that ends without its item tags no later compaction.
+#[test]
+fn t721_a_refused_compaction_says_why_and_tags_nothing() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.compact(&mut live, now).unwrap();
+    live.auto_pending = Some(10);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"id":3,"error":{"code":-32600,"message":"no"}}"#),
+        now,
+    );
+    assert_eq!(
+        live.state.notice.as_deref(),
+        Some("Codex did not compact the thread: no")
+    );
+    assert_eq!((live.auto_pending, live.working()), (None, false));
+
+    let _ = codex.compact(&mut live, now).unwrap();
+    live.auto_pending = Some(10);
+    let _ = codex.on_message(&mut live, parse(&turn_ends("t9")), now);
+    assert_eq!(live.auto_pending, None);
+    let compacted = r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"t10","item":{"type":"contextCompaction","id":"c-later"}}}"#;
+    let _ = codex.on_message(&mut live, parse(compacted), now);
+    assert!(live.state.auto_compacted.is_empty());
+}

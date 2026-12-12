@@ -6,6 +6,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
   AgyChoices,
+  AutoCompact,
   HomeInfo,
   AgyUsage,
   CodexModels,
@@ -177,6 +178,7 @@ export interface Ipc {
   setShowThinking(show: boolean): Promise<Settings>;
   setCompactBanner(on: boolean): Promise<Settings>;
   setPromptSuggestions(on: boolean): Promise<Settings>;
+  setAutoCompact(auto: AutoCompact): Promise<Settings>;
   setFeatures(features: Features): Promise<Settings>;
   /** The user's notes on every project, by key. */
   notes(): Promise<Record<string, ProjectNotes>>;
@@ -576,6 +578,7 @@ export const tauriIpc: Ipc = {
   setShowThinking: (show) => invoke("set_show_thinking", { show }),
   setCompactBanner: (on) => invoke("set_compact_banner", { on }),
   setPromptSuggestions: (on) => invoke("set_prompt_suggestions", { on }),
+  setAutoCompact: (auto) => invoke("set_auto_compact", { auto }),
   setFeatures: (features) => invoke("set_features", { features }),
   notes: () => invoke("notes"),
   tasks: (key) => invoke("tasks", { key }),

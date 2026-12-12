@@ -235,6 +235,9 @@ pub enum ThreadItem {
         /// Why no image came, when one did not.
         failure: Option<String>,
     },
+    /// A compaction of the thread (0.177.3, probe c21): the stream's `contextCompaction`, a
+    /// rollout's `ContextCompaction`, the user's or one Hive asked for (`thread/compact/start`).
+    ContextCompaction { id: String },
     Other {
         kind: String,
         id: Option<String>,
@@ -376,7 +379,8 @@ impl ThreadItem {
             | ThreadItem::Reasoning { id, .. }
             | ThreadItem::CollabAgentToolCall { id, .. }
             | ThreadItem::DynamicToolCall { id, .. }
-            | ThreadItem::ImageGeneration { id, .. } => Some(id),
+            | ThreadItem::ImageGeneration { id, .. }
+            | ThreadItem::ContextCompaction { id } => Some(id),
             ThreadItem::Other { id, .. } => id.as_deref(),
         }
     }
@@ -410,6 +414,7 @@ impl ThreadItem {
                 .collect()
         };
         match kind.as_str() {
+            "ContextCompaction" => ThreadItem::ContextCompaction { id: id_text },
             "UserMessage" => ThreadItem::UserMessage {
                 id: id_text,
                 text: texts("content").join("\n"),
@@ -561,6 +566,7 @@ impl ThreadItem {
                 },
                 None => other(),
             },
+            "contextCompaction" => ThreadItem::ContextCompaction { id: id_text },
             "reasoning" => ThreadItem::Reasoning {
                 id: id_text,
                 summary: raw
@@ -1159,6 +1165,16 @@ impl Outbound {
             id,
             method: "turn/interrupt",
             params: json!({"threadId": thread_id, "turnId": turn_id}),
+        }
+    }
+
+    /// `thread/compact/start` (7b.47, t721; probe c21 on 0.177.3): Codex compacts the thread in a
+    /// turn of its own, whose `contextCompaction` item is the compaction.
+    pub fn thread_compact(id: u64, thread_id: &str) -> Self {
+        Outbound::Request {
+            id,
+            method: "thread/compact/start",
+            params: json!({"threadId": thread_id}),
         }
     }
 

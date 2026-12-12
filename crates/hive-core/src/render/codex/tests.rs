@@ -681,3 +681,30 @@ fn a_token_count_appended_after_a_reply_sends_the_reply_again() {
         "{changes:?}"
     );
 }
+
+/// 7b.47 (t721): a compaction is a compaction row, as a Claude session's, under its item's id,
+/// which an automatic one's tag names; its kind is no unknown one (0.177.3, c21).
+#[test]
+fn t721_a_compaction_is_a_compaction_row_under_its_items_id() {
+    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.177.3/rollout/c21-compact");
+    let path = std::fs::read_dir(dir)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let open = open(&path);
+    let items = open.model().items();
+    let rows: Vec<&Item> = items
+        .iter()
+        .filter(|i| matches!(i.body, ItemBody::Compaction(_)))
+        .collect();
+    assert_eq!(rows.len(), 1, "{items:#?}");
+    assert_eq!(rows[0].id, "codex:01a26b4b-41f7-7de3-ad37-44e6e333d99b");
+    assert!(
+        tools(&items)
+            .iter()
+            .all(|t| !t.name.eq_ignore_ascii_case("contextCompaction"))
+    );
+}

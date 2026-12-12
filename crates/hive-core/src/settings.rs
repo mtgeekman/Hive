@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 33;
+pub const SETTINGS_VERSION: u32 = 34;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -82,6 +82,16 @@ pub struct Settings {
     /// (`--prompt-suggestions`), one more model request a turn. Off until the user turns it on.
     #[serde(default)]
     pub prompt_suggestions: bool,
+    /// Since version 34 (7b.47, t721, the user's item of 2026-12-10, choices of 2026-12-10 and
+    /// 2026-12-12): Hive compacts a running session by itself once it has sat idle for a while past
+    /// a token mark of its engine's. Off until the user turns it on.
+    #[serde(default)]
+    pub auto_compact: AutoCompact,
+    /// Since version 34: each compaction Hive made by itself, by its row's id (`compaction:<uuid>`
+    /// for Claude's, `codex:<item>` for Codex's), with the minutes the session sat idle first: the
+    /// row's tag, kept across restarts.
+    #[serde(default)]
+    pub auto_compactions: BTreeMap<String, u32>,
     /// Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
     /// face or one installed on the machine, by family name; `None` is Hive's own default.
     #[serde(default)]
@@ -185,8 +195,8 @@ pub struct Settings {
     #[serde(default)]
     pub chat_width: Option<u32>,
     /// Since version 15 (item 192): the tokens in a session's context past which Hive suggests
-    /// Compact on it ([`COMPACT_ATS`]); `None` is off, the default. A suggestion only: Hive never
-    /// compacts a session itself.
+    /// Compact on it ([`COMPACT_ATS`]); `None` is off, the default. A suggestion only: Hive
+    /// compacts a session itself only through [`AutoCompact`], at its own marks (7b.47).
     #[serde(default)]
     pub compact_at: Option<u32>,
     /// Since version 16 (item 210): the permission mode a new session starts in
@@ -356,6 +366,60 @@ pub const COMPACT_ATS: std::ops::RangeInclusive<u32> = 50_000..=2_000_000;
 /// What the suggestion starts at when the user turns it on: past 400k to 500k tokens is when
 /// people report compacting does better than waiting for a full context (the user, 2026-11-04).
 pub const COMPACT_AT_DEFAULT: u32 = 400_000;
+
+/// The minutes a session may sit idle before Hive compacts it by itself (7b.47, t721): under the
+/// warm pool's 30, which would stop the process first.
+pub const AUTO_COMPACT_IDLES: std::ops::RangeInclusive<u32> = 1..=29;
+
+/// Auto compact while idle (7b.47, t721): a running Claude or Codex session that has sat idle for
+/// `idle_minutes`, its context past its engine's mark, is compacted by Hive, once until the user
+/// sends it another message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AutoCompact {
+    pub on: bool,
+    /// [`AUTO_COMPACT_IDLES`]; 10 until the user sets it.
+    pub idle_minutes: u32,
+    /// A Claude session's mark, in tokens ([`COMPACT_ATS`]): under the CLI's own compaction, near
+    /// 400k on 2.1.346.
+    pub claude_at: u32,
+    /// A Codex session's mark ([`COMPACT_ATS`]): about 70% of the 258k window 0.177.3 reports.
+    pub codex_at: u32,
+}
+
+impl Default for AutoCompact {
+    fn default() -> Self {
+        Self {
+            on: false,
+            idle_minutes: 10,
+            claude_at: 200_000,
+            codex_at: 180_000,
+        }
+    }
+}
+
+impl AutoCompact {
+    /// Why `self` may not be kept, if it may not.
+    pub fn refused(&self) -> Option<String> {
+        if !AUTO_COMPACT_IDLES.contains(&self.idle_minutes) {
+            return Some(format!(
+                "Auto compact waits {} to {} minutes, under the 30 after which an idle session's process stops.",
+                AUTO_COMPACT_IDLES.start(),
+                AUTO_COMPACT_IDLES.end()
+            ));
+        }
+        [self.claude_at, self.codex_at]
+            .iter()
+            .any(|at| !COMPACT_ATS.contains(at))
+            .then(|| {
+                format!(
+                    "Auto compact's marks are {} to {} tokens.",
+                    COMPACT_ATS.start(),
+                    COMPACT_ATS.end()
+                )
+            })
+    }
+}
 
 /// How many minutes an ended subagent may keep its tab in the active agents pane (decided
 /// 2026-11-06: 10 to 30, 15 until the user sets it).
@@ -632,6 +696,111 @@ mod tests {
         assert!(!before.settings().prompt_suggestions);
     }
 
+    /// 7b.47 (t721): auto compact is off at 10 minutes, 200k for Claude and 180k for Codex until
+    /// the user sets it, and kept with its tags; a version 33 file reads as the defaults.
+    #[test]
+    fn auto_compact_is_off_until_turned_on_and_kept_with_its_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = SettingsStore::load(dir.path());
+        let first = store.settings().auto_compact;
+        assert_eq!(
+            (
+                first.on,
+                first.idle_minutes,
+                first.claude_at,
+                first.codex_at
+            ),
+            (false, 10, 200_000, 180_000)
+        );
+        let set = AutoCompact {
+            on: true,
+            idle_minutes: 15,
+            claude_at: 300_000,
+            codex_at: 150_000,
+        };
+        store
+            .change(|s| {
+                s.auto_compact = set;
+                s.auto_compactions.insert("compaction:u1".into(), 15);
+            })
+            .unwrap();
+        let (again, _) = SettingsStore::load(dir.path());
+        assert_eq!(again.settings().auto_compact, set);
+        assert_eq!(
+            again.settings().auto_compactions.get("compaction:u1"),
+            Some(&15)
+        );
+        let old = tempfile::tempdir().unwrap();
+        fs::write(old.path().join(FILE), r#"{"version": 33}"#).unwrap();
+        let (before, notice) = SettingsStore::load(old.path());
+        assert_eq!(notice, None);
+        assert_eq!(before.settings().auto_compact, AutoCompact::default());
+    }
+
+    /// 7b.47 (t721): the idle minutes stay under the warm pool's 30, and each mark in the range
+    /// the compact suggestion takes.
+    #[test]
+    fn auto_compact_refuses_an_idle_past_the_pool_and_a_mark_out_of_range() {
+        let ok = AutoCompact::default();
+        assert_eq!(ok.refused(), None);
+        assert_eq!(
+            AutoCompact {
+                idle_minutes: 29,
+                ..ok
+            }
+            .refused(),
+            None
+        );
+        assert_eq!(
+            AutoCompact {
+                idle_minutes: 1,
+                ..ok
+            }
+            .refused(),
+            None
+        );
+        assert!(
+            AutoCompact {
+                idle_minutes: 30,
+                ..ok
+            }
+            .refused()
+            .is_some()
+        );
+        assert!(
+            AutoCompact {
+                idle_minutes: 0,
+                ..ok
+            }
+            .refused()
+            .is_some()
+        );
+        assert!(
+            AutoCompact {
+                claude_at: 49_999,
+                ..ok
+            }
+            .refused()
+            .is_some()
+        );
+        assert!(
+            AutoCompact {
+                codex_at: 2_000_001,
+                ..ok
+            }
+            .refused()
+            .is_some()
+        );
+        assert_eq!(
+            AutoCompact {
+                codex_at: 50_000,
+                ..ok
+            }
+            .refused(),
+            None
+        );
+    }
+
     /// 7b.45 (t554, the user's request of 2026-12-04): the compact banner is off until the user
     /// turns it on, and kept; a version 30 file reads with it off.
     #[test]
@@ -764,7 +933,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 33);
+        assert_eq!(SETTINGS_VERSION, 34);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

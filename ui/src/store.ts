@@ -81,6 +81,7 @@ import {
   type Features,
   type UserChange,
   type ElicitReply,
+  type AutoCompact,
 } from "./generated/core";
 import { openCount } from "./tasks/lists";
 import { holders, isChat, isChatSession, samePath } from "./chats";
@@ -174,6 +175,8 @@ const NO_SETTINGS: Settings = {
   showThinking: false,
   compactBanner: false,
   promptSuggestions: false,
+  autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },
+  autoCompactions: {},
   features: { notes: true, commands: true, git: true, preview: true },
   chatFont: null,
   chatFontSize: null,
@@ -797,6 +800,8 @@ export type HiveStore = {
   setArtifacts(on: boolean): Promise<void>;
   /** Prompt suggestions on or off (7b.47, t635), for the processes that start from now on. */
   setPromptSuggestions(on: boolean): Promise<void>;
+  /** Auto compact while idle (7b.47, t721): core refuses what is out of range, and the page shows why. */
+  setAutoCompact(auto: AutoCompact): Promise<void>;
   /** Turns the task lists on or off (7b.33): the Tasks button and pane, and sessions' task tools. */
   setTaskLists(on: boolean): Promise<void>;
   setOptimizePrompt(prompt: string | null): Promise<void>;
@@ -3100,6 +3105,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setPromptSuggestions(on) {
       pick({ promptSuggestions: on });
       await kept(["promptSuggestions"], () => ipc().setPromptSuggestions(on));
+    },
+    async setAutoCompact(auto) {
+      pick({ autoCompact: auto });
+      await kept(["autoCompact"], () => ipc().setAutoCompact(auto));
     },
     async setFeature(name, on) {
       const features = { ...(get().settings?.features ?? { notes: true, commands: true, git: true, preview: true }), [name]: on };

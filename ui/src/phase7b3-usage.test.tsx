@@ -40,6 +40,8 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     railOpen: false,
     compactBanner: false,
     promptSuggestions: false,
+    autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },
+    autoCompactions: {},
     features: { notes: true, commands: true, git: true, preview: true },
     showThinking: false,
     chatFont: null,

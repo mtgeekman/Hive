@@ -112,6 +112,8 @@ enum Pending {
     Models,
     /// `windowsSandbox/readiness`, for the picker (7b.31).
     Readiness,
+    /// `thread/compact/start`, Hive's own compaction (7b.47, t721).
+    Compact,
 }
 
 /// A card waiting on the user, by its request id.
@@ -324,6 +326,8 @@ impl CodexSession {
         now: Instant,
     ) -> Vec<CodexEffect> {
         live.last_used = now;
+        // A message of the user's: Hive may compact the thread by itself again (7b.47, t721).
+        live.auto_done = false;
         live.state.sent.push(SentPrompt {
             uuid: uuid.to_owned(),
             text: text.to_owned(),
@@ -334,6 +338,31 @@ impl CodexSession {
         live.changed = true;
         self.queued.push((uuid.to_owned(), text.to_owned()));
         self.flush(live)
+    }
+
+    /// Compacts the thread (7b.47, t721; probe c21 on 0.177.3): Codex runs it as a turn of its own,
+    /// whose `contextCompaction` item is the compaction. Refused while the thread is not ready, a
+    /// turn runs or a message waits for one.
+    pub(super) fn compact(
+        &mut self,
+        live: &mut LiveSession,
+        now: Instant,
+    ) -> Result<Vec<CodexEffect>, String> {
+        let busy = live.working()
+            || !self.queued.is_empty()
+            || self
+                .pending
+                .values()
+                .any(|p| matches!(p, Pending::Turn | Pending::Compact));
+        let (true, false, Some(thread)) = (self.ready, busy, self.thread.clone()) else {
+            return Err("The thread is not ready, or a turn runs.".into());
+        };
+        live.last_used = now;
+        live.state.turn = Turn::Working { since_ms: now_ms() };
+        live.changed = true;
+        Ok(vec![self.request(Pending::Compact, |id| {
+            Outbound::thread_compact(id, &thread)
+        })])
     }
 
     /// The model, effort and preset the next turn runs on (7b.29). A running turn keeps its own.
@@ -650,6 +679,16 @@ impl CodexSession {
                 }
                 Vec::new()
             }
+            Some(Pending::Compact) => {
+                if let Some(why) = error {
+                    live.state.notice = Some(format!("Codex did not compact the thread: {why}"));
+                    live.state.turn = Turn::Idle;
+                    live.auto_pending = None;
+                    live.changed = true;
+                    return self.flush(live);
+                }
+                Vec::new()
+            }
             Some(Pending::Models) => {
                 let Some(refresh) = self.refreshing.as_mut() else {
                     return Vec::new();
@@ -729,8 +768,11 @@ impl CodexSession {
                 self.fresh = false;
                 self.turn = None;
                 self.stop_held = false;
-                // The turn ended, so its turn/start was taken, answered or not yet.
-                self.pending.retain(|_, p| !matches!(p, Pending::Turn));
+                // The turn ended, so its turn/start was taken, answered or not yet; so was a
+                // compaction's, whose item came first or not at all (7b.47, t721).
+                self.pending
+                    .retain(|_, p| !matches!(p, Pending::Turn | Pending::Compact));
+                live.auto_pending = None;
                 self.changes.clear();
                 live.state.turn = Turn::Idle;
                 live.state.turns += 1;
@@ -817,6 +859,16 @@ impl CodexSession {
                     {
                         self.reply = Some(text.clone());
                     }
+                    // Hive's own compaction (7b.47, t721; c21): its row, by the item's id, is
+                    // tagged.
+                    ThreadItem::ContextCompaction { id } => {
+                        if let Some(minutes) = live.auto_pending.take() {
+                            let row = format!("codex:{id}");
+                            live.state.auto_compacted.insert(row.clone(), minutes);
+                            live.auto_named.push((row, minutes));
+                            live.changed = true;
+                        }
+                    }
                     _ => {}
                 }
                 vec![CodexEffect::Grew]
@@ -839,6 +891,12 @@ impl CodexSession {
                     .map(CodexEffect::Usage)
                     .into_iter()
                     .collect()
+            }
+            // The context the last request sent, as the chat's Codex rows count it (`last`'s
+            // total), for auto compact while idle (7b.47, t721).
+            Notification::TokenUsage { usage, .. } => {
+                live.context = Some(usage.last.total_tokens);
+                Vec::new()
             }
             // Codex settled a request of its own: a tool call Hive has not answered is withdrawn.
             Notification::Other { method, params, .. } if method == "serverRequest/resolved" => {

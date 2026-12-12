@@ -376,6 +376,18 @@ pub async fn forward(
                     }
                 });
             }
+            Update::AutoCompacted { row, minutes } => {
+                // Saved off the forward, so the row keeps its tag after a restart (7b.47, t721).
+                let hive = hive.clone();
+                tauri::async_runtime::spawn(async move {
+                    let saved = hive
+                        .with_state(move |state| state.remember_auto_compaction(&row, minutes))
+                        .await;
+                    if let Ok(Err(e)) | Err(e) = saved {
+                        eprintln!("hive: {e}");
+                    }
+                });
+            }
             Update::LocalSession { session, server } => {
                 // An agent on a local server (item 264) is recorded to it, as a session started
                 // from the picker is, so it resumes there; saved off the forward.

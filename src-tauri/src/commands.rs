@@ -1655,6 +1655,25 @@ pub async fn set_prompt_suggestions(hive: Hold<'_>, on: bool) -> Result<Settings
     saved?
 }
 
+/// Sets auto compact while idle (7b.47, t721), kept across restarts and refused with why outside its
+/// ranges; the engine holds it at once. The change holds for this run even when the file cannot be
+/// written, which the error says.
+#[tauri::command]
+pub async fn set_auto_compact(
+    hive: Hold<'_>,
+    auto: hive_core::settings::AutoCompact,
+) -> Result<Settings, String> {
+    if let Some(why) = auto.refused() {
+        return Err(why);
+    }
+    let _both = hive.both_copies().await;
+    let saved = hive
+        .with_state(move |state| state.set_auto_compact(auto))
+        .await;
+    hive.engine().auto_compact(auto).await?;
+    saved?
+}
+
 /// Stops the running turn (Stop, or Esc while the session in view works).
 #[tauri::command]
 pub async fn interrupt(hive: Hold<'_>, session: String) -> Result<(), String> {

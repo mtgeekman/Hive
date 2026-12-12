@@ -1,0 +1,14 @@
+{
+  "description": "Codex 0.177.3 (7b.47, t721): compacting a thread, as Hive's auto compact while idle does. One turn, thread/compact/start, the compaction's own turn to its end, then a turn after it (its tokenUsage shows the smaller context).",
+  "steps": [
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Remember the word heather. Reply with ok."}]}},
+    {"kind": "turn", "timeout": 240},
+    {"method": "thread/compact/start", "params": {"threadId": "$thread"}},
+    {"kind": "turn", "timeout": 300},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Which word did I ask you to remember? Reply with just the word."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}

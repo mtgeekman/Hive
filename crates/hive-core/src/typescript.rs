@@ -175,6 +175,7 @@ pub fn typescript() -> String {
         crate::agents::AgentsHeld::decl(&cfg),
         crate::agents::AgentDraft::decl(&cfg),
         crate::settings::UsageGoal::decl(&cfg),
+        crate::settings::AutoCompact::decl(&cfg),
         crate::transcript::line::ModelSpend::decl(&cfg),
         crate::transcript::line::SessionCost::decl(&cfg),
         crate::spend::ProjectSpend::decl(&cfg),

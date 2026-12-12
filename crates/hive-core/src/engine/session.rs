@@ -173,6 +173,14 @@ pub(super) struct LiveSession {
     pub compacted: Option<(Option<u64>, Option<u64>)>,
     /// The context the last reply's request sent, in tokens.
     pub context: Option<u64>,
+    /// Auto compact while idle (7b.47, t721): the minutes idle of the compaction Hive sent by
+    /// itself, until the compaction names its row or its turn ends without one.
+    pub auto_pending: Option<u32>,
+    /// Hive compacted the session by itself since the user last sent it a message: not again until
+    /// the user does.
+    pub auto_done: bool,
+    /// Automatic compactions named since the owner last took them, for the shell to record.
+    pub auto_named: Vec<(String, u32)>,
     /// The project whose notes the project's tools read and propose, and the store they are kept
     /// in (Phase 7b.7): set by the owner before each start; with none, those tools are not served.
     pub notes_at: Option<(String, notes::Shared)>,
@@ -242,6 +250,9 @@ impl LiveSession {
             last_reply: None,
             compacted: None,
             context: None,
+            auto_pending: None,
+            auto_done: false,
+            auto_named: Vec::new(),
             notes_at: None,
             tasks: None,
             agent_tools: true,
@@ -397,6 +408,9 @@ impl LiveSession {
         }
         // The suggestion was for the message just sent, or one the user chose not to send.
         self.state.suggestion = None;
+        // A message of the user's: Hive may compact the session by itself again (7b.47, t721). The
+        // owner's own `/compact` sets it back once this returns.
+        self.auto_done = false;
         self.state.sent.push(SentPrompt {
             uuid,
             text: input.text.clone(),
@@ -772,6 +786,9 @@ impl LiveSession {
                 self.changed = true;
             }
             Event::Result(result) => {
+                // A compaction of Hive's names its row before its turn's result (p52): one that
+                // has not by now failed, and tags no later one (7b.47, t721).
+                self.auto_pending = None;
                 // The CLI's total is the session's running total, carried into a process that
                 // resumes it (review R1, third round T1): shown as it is, never summed.
                 if let Some(total) = result.total_cost_usd {
@@ -2045,6 +2062,15 @@ impl LiveSession {
             | System::TaskSummary(_) => return,
             // The tokens before and after, which `compact_agent`'s answer gives (7b.31).
             System::CompactBoundary(boundary) => {
+                // Hive's own compaction (7b.47, t721): its row, by the line's uuid, is tagged.
+                if let Some(uuid) = boundary.uuid.as_deref()
+                    && let Some(minutes) = self.auto_pending.take()
+                {
+                    let row = format!("compaction:{uuid}");
+                    self.state.auto_compacted.insert(row.clone(), minutes);
+                    self.auto_named.push((row, minutes));
+                    self.changed = true;
+                }
                 self.compacted = Some(
                     boundary
                         .compact_metadata
@@ -2281,6 +2307,8 @@ impl LiveSession {
         self.state.cards.clear();
         self.state.overlay = None;
         self.state.suggestion = None;
+        // A compaction of Hive's that the process never named is no compaction (7b.47, t721).
+        self.auto_pending = None;
         self.waiting.clear();
         // The preview calls, site cards and proposals were the process's; the hosts allowed were
         // for its run.

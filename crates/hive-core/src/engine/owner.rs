@@ -157,6 +157,8 @@ struct Owner {
     artifacts: bool,
     /// Whether a process started now is asked for prompt suggestions (7b.47, t635).
     suggestions: bool,
+    /// Auto compact while idle, as Hive's settings hold it (7b.47, t721).
+    auto: crate::settings::AutoCompact,
     /// Whether the CLI's sessions run on the claude.ai login (Phase 7b.17, item 164).
     subscription: bool,
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
@@ -263,6 +265,7 @@ impl Owner {
             open_sites: BTreeSet::new(),
             artifacts: false,
             suggestions: false,
+            auto: crate::settings::AutoCompact::default(),
             subscription: false,
             notes: None,
             tasks: None,
@@ -429,6 +432,10 @@ impl Owner {
             }
             Command::PromptSuggestions(on) => {
                 self.suggestions = on;
+                Ok(())
+            }
+            Command::AutoCompact(auto) => {
+                self.auto = auto;
                 Ok(())
             }
             Command::Subscription(yes) => {
@@ -2704,6 +2711,69 @@ impl Owner {
         for session in pool::to_stop(&slots, &self.config.pool, now) {
             self.stop(&session, now);
         }
+        self.compact_idle(now);
+    }
+
+    /// Auto compact while idle (7b.47, t721): each running Claude or Codex session idle past the
+    /// minutes set, its context past its engine's mark, is compacted as the user's `/compact` or
+    /// Codex's compaction would. Not an agent's (`compact_agent` is its session's), not an
+    /// Antigravity session's, not one restarting, and not one the pool keeps out (a Codex thread
+    /// with no rollout yet, or one whose message waits).
+    fn compact_idle(&mut self, now: Instant) {
+        let auto = self.auto;
+        if !auto.on {
+            return;
+        }
+        let sessions: Vec<pool::Compactable> = self
+            .entries
+            .iter()
+            .filter(|(session, e)| {
+                e.child.is_some()
+                    && e.agy.is_none()
+                    && e.target.agent_of.is_none()
+                    && !self.restarting(session)
+            })
+            .filter_map(|(session, e)| {
+                Some(pool::Compactable {
+                    slot: self.poolable(session)?,
+                    context: e.live.context,
+                    mark: u64::from(if e.codex.is_some() {
+                        auto.codex_at
+                    } else {
+                        auto.claude_at
+                    }),
+                    done: e.live.auto_done,
+                })
+            })
+            .collect();
+        let idle = Duration::from_secs(u64::from(auto.idle_minutes) * 60);
+        for session in pool::to_compact(&sessions, idle, now) {
+            let Some(entry) = self.entries.get_mut(&session) else {
+                continue;
+            };
+            // Not again until the user sends a message, whatever comes of this one.
+            entry.live.auto_done = true;
+            if let Some(codex) = entry.codex.as_mut() {
+                match codex.compact(&mut entry.live, now) {
+                    Ok(effects) => {
+                        entry.live.auto_pending = Some(auto.idle_minutes);
+                        self.apply_codex(&session, effects);
+                    }
+                    Err(why) => eprintln!("hive: Codex session {session} was not compacted: {why}"),
+                }
+                continue;
+            }
+            let message = super::Outgoing {
+                uuid: agent_runs::new_session_id(),
+                text: "/compact".into(),
+                attachments: Vec::new(),
+            };
+            let effects = entry.live.prompt(message.input(), now);
+            // After `prompt`, which ends the hold for a message of the user's.
+            entry.live.auto_done = true;
+            entry.live.auto_pending = Some(auto.idle_minutes);
+            self.apply(&session, effects);
+        }
     }
 
     /// Makes room for `target`'s process on its local server, when the server has a limit
@@ -2788,6 +2858,10 @@ impl Owner {
     /// Sends every changed state to the shell and the handle.
     fn publish(&mut self) {
         for entry in self.entries.values_mut() {
+            // Before the state that shows them: the shell records each (7b.47, t721).
+            for (row, minutes) in entry.live.auto_named.drain(..) {
+                let _ = self.updates.send(Update::AutoCompacted { row, minutes });
+            }
             if !entry.live.changed {
                 continue;
             }
@@ -3232,6 +3306,111 @@ mod agent_tests {
         );
         assert!(r.answer("c2").is_some_and(|t| !t.contains("compacted")));
         r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Feeds `r`'s child events until `session` owes no turn.
+    async fn turn_done(r: &mut Rig, session: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[session].live.turn_owed() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+    }
+
+    /// 7b.47 (t721), on p52 (2.1.322): a running session idle past the minutes set, its context
+    /// past the mark, is sent `/compact` once; the compaction's row is tagged, by the boundary's
+    /// uuid, and the shell is told to record it.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn t721_an_idle_session_past_its_mark_is_compacted_once_and_its_row_named() {
+        let mut r = rig_on("p52-local-compact");
+        let auto = crate::settings::AutoCompact {
+            on: true,
+            idle_minutes: 10,
+            claude_at: 10_000,
+            codex_at: 2_000_000,
+        };
+        r.owner.command(Command::AutoCompact(auto)).unwrap();
+        let target = r.owner.entries["parent"].target.clone();
+        r.owner
+            .command(Command::Send(
+                target,
+                super::super::Outgoing {
+                    uuid: "u1".into(),
+                    text: "Name three planets of the solar system, one per line, then stop.".into(),
+                    attachments: Vec::new(),
+                },
+            ))
+            .unwrap();
+        turn_done(&mut r, "parent").await;
+        assert!(
+            r.owner.entries["parent"].live.context >= Some(10_000),
+            "p52's first reply sent past 13k"
+        );
+        let sent = |r: &Rig| r.owner.entries["parent"].live.state.sent.len();
+        let before = sent(&r);
+        let now = Instant::now();
+        r.owner.compact_idle(now + Duration::from_secs(9 * 60));
+        assert_eq!(sent(&r), before, "not idle long enough");
+        r.owner.compact_idle(now + Duration::from_secs(11 * 60));
+        assert_eq!(
+            r.owner.entries["parent"]
+                .live
+                .state
+                .sent
+                .last()
+                .map(|s| s.text.as_str()),
+            Some("/compact")
+        );
+        turn_done(&mut r, "parent").await;
+        // Once: still past the mark (the context read is the last reply's), but done.
+        r.owner.compact_idle(now + Duration::from_secs(30 * 60));
+        assert_eq!(sent(&r), before + 1);
+        let row = "compaction:877eaa61-717d-4c4b-ae7d-a4fb0715bf4f";
+        assert_eq!(
+            r.owner.entries["parent"].live.state.auto_compacted,
+            std::collections::BTreeMap::from([(row.to_owned(), 10)])
+        );
+        r.owner.publish();
+        let mut recorded = Vec::new();
+        while let Ok(update) = r._updates.try_recv() {
+            if let Update::AutoCompacted { row, minutes } = update {
+                recorded.push((row, minutes));
+            }
+        }
+        assert_eq!(recorded, vec![(row.to_owned(), 10)]);
+        r.owner.stop("parent", Instant::now());
+    }
+
+    /// 7b.47 (t721): auto compact off, an agent, or a mark not reached leaves a session alone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn t721_off_an_agent_or_under_the_mark_compacts_nothing() {
+        let mut r = rig();
+        r.owner.spawn("parent", Instant::now()).unwrap();
+        let later = Instant::now() + Duration::from_secs(60 * 60);
+        let on = crate::settings::AutoCompact {
+            on: true,
+            idle_minutes: 1,
+            claude_at: 50_000,
+            codex_at: 50_000,
+        };
+        let entry = r.owner.entries.get_mut("parent").unwrap();
+        entry.live.context = Some(50_000);
+        let sent = |r: &Rig| r.owner.entries["parent"].live.state.sent.len();
+        r.owner.auto = crate::settings::AutoCompact { on: false, ..on };
+        r.owner.compact_idle(later);
+        assert_eq!(sent(&r), 0, "off");
+        r.owner.auto = on;
+        r.owner.entries.get_mut("parent").unwrap().target.agent_of = Some("p".into());
+        r.owner.compact_idle(later);
+        assert_eq!(sent(&r), 0, "an agent's is its session's to compact");
+        r.owner.entries.get_mut("parent").unwrap().target.agent_of = None;
+        r.owner.entries.get_mut("parent").unwrap().live.context = Some(49_999);
+        r.owner.compact_idle(later);
+        assert_eq!(sent(&r), 0, "under the mark");
+        r.owner.stop("parent", Instant::now());
     }
 
     /// 7b.31: a Codex agent is not compacted (the user's choice, 2026-11-12: local agents only).

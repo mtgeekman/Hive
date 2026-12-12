@@ -140,6 +140,7 @@ fn main() -> std::process::ExitCode {
                 commands::set_show_thinking,
                 commands::set_compact_banner,
                 commands::set_prompt_suggestions,
+                commands::set_auto_compact,
                 commands::set_chat_font,
                 commands::set_chat_ground,
                 commands::set_project_folder,

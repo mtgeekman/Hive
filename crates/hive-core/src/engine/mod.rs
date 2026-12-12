@@ -463,6 +463,12 @@ pub struct LiveState {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub suggestion: Option<String>,
+    /// The compactions Hive made by itself this run (7b.47, t721), by their row's id, with the
+    /// minutes the session sat idle first: the row's tag until Settings, which keeps them, is read
+    /// again at the next start.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<String, u32>>", optional)]
+    pub auto_compacted: BTreeMap<String, u32>,
 }
 
 /// A session asked the preview pane to open a page on a host that is not this machine's: the
@@ -657,6 +663,7 @@ impl LiveState {
             agents: Vec::new(),
             agent_of: None,
             suggestion: None,
+            auto_compacted: BTreeMap::new(),
         }
     }
 
@@ -945,6 +952,9 @@ pub enum Update {
     /// A session an agent tool started, with the session that started it (7b.32): the shell
     /// records it, and the session tabs leave it out. A Codex agent's, once Codex named its thread.
     AgentStarted { agent: String, parent: String },
+    /// Hive compacted a session by itself (7b.47, t721): the shell records the compaction's row
+    /// id with the minutes it sat idle, which tag the row across restarts.
+    AutoCompacted { row: String, minutes: u32 },
     /// Text streamed in.
     Text(TextDelta),
     /// The session's transcript has probably grown: read it.
@@ -1389,6 +1399,8 @@ enum Command {
     Artifacts(bool),
     /// Whether a process started from now on is asked for prompt suggestions (7b.47, t635).
     PromptSuggestions(bool),
+    /// Auto compact while idle as Hive's settings hold it (7b.47, t721).
+    AutoCompact(crate::settings::AutoCompact),
     /// Whether the CLI's sessions run on the claude.ai login, as the shell last read it.
     Subscription(bool),
     /// The notes store the window state holds, for the project's tools.
@@ -1653,6 +1665,12 @@ impl Engine {
     /// it started with.
     pub async fn prompt_suggestions(&self, on: bool) -> Result<(), String> {
         self.call(Command::PromptSuggestions(on)).await
+    }
+
+    /// Auto compact while idle (7b.47, t721), as Hive's settings hold it: from the owner's next
+    /// look at the running sessions.
+    pub async fn auto_compact(&self, auto: crate::settings::AutoCompact) -> Result<(), String> {
+        self.call(Command::AutoCompact(auto)).await
     }
 
     /// Whether the CLI's sessions run on the claude.ai login (item 164), which says what a process

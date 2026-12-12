@@ -8,7 +8,7 @@
 // Each choice shows at once and is kept in Hive's settings file; the fonts offered are the bundled
 // faces and those installed on the machine, listed by the shell, never fetched.
 
-import type { Features as FeatureSet, HomeInfo } from "../generated/core";
+import type { AutoCompact, Features as FeatureSet, HomeInfo } from "../generated/core";
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
@@ -37,6 +37,17 @@ const SIZES = Array.from({ length: 14 }, (_, i) => 11 + i);
 const COMPACT_ATS = Array.from({ length: (COMPACT_AT_MAX - COMPACT_AT_MIN) / 50_000 + 1 }, (_, i) => COMPACT_AT_MIN + i * 50_000);
 
 /** The marks to offer: the steps, and a mark kept between them as it is (7b.20 review finding 6). */
+/** The minutes auto compact may wait (7b.47, t721): under the warm pool's 30, which stops the process first. */
+const AUTO_COMPACT_IDLES = [5, 10, 15, 20, 25];
+
+/** The idle minutes offered, with one set some other way kept among them. */
+function autoIdles(kept: number): number[] {
+  return AUTO_COMPACT_IDLES.includes(kept) ? AUTO_COMPACT_IDLES : [...AUTO_COMPACT_IDLES, kept].sort((x, y) => x - y);
+}
+
+/** Auto compact as core starts it (`AutoCompact::default`). */
+const AUTO_COMPACT_DEFAULT: AutoCompact = { on: false, idleMinutes: 10, claudeAt: 200_000, codexAt: 180_000 };
+
 function compactMarks(kept: number | null): number[] {
   return kept === null || COMPACT_ATS.includes(kept) ? COMPACT_ATS : [...COMPACT_ATS, kept].sort((x, y) => x - y);
 }
@@ -210,6 +221,8 @@ function SessionDefaults() {
   const compactAt = useHive((s) => s.settings?.compactAt ?? null);
   const compactBanner = useHive((s) => s.settings?.compactBanner ?? false);
   const setCompactBanner = useHive((s) => s.setCompactBanner);
+  const autoCompact = useHive((s) => s.settings?.autoCompact ?? AUTO_COMPACT_DEFAULT);
+  const setAutoCompact = useHive((s) => s.setAutoCompact);
   const promptSuggestions = useHive((s) => s.settings?.promptSuggestions ?? false);
   const setPromptSuggestions = useHive((s) => s.setPromptSuggestions);
   const setAgentsRecent = useHive((s) => s.setAgentsRecent);
@@ -293,11 +306,51 @@ function SessionDefaults() {
           ))}
         </select>
       </label>
-      <p className="settings-note">A session past it has its Compact stand out and a mark on its tab. Hive only suggests: it never compacts a session itself. People report compacting at 400k to 500k does better than waiting for a full context.</p>
+      <p className="settings-note">A session past it has its Compact stand out and a mark on its tab. On its own this only suggests; to have Hive compact a session itself, turn on Compact an idle session below. People report compacting at 400k to 500k does better than waiting for a full context.</p>
       <label className="settings-row">
         <span>Also a banner over the message box</span>
         <input type="checkbox" checked={compactBanner} disabled={compactAt === null} onChange={(e) => setCompactBanner(e.target.checked)} />
       </label>
+
+      <label className="settings-row">
+        <span>Compact an idle session</span>
+        <input type="checkbox" checked={autoCompact.on} onChange={(e) => void setAutoCompact({ ...autoCompact, on: e.target.checked })} />
+        <select
+          aria-label="After how many minutes idle"
+          value={autoCompact.idleMinutes}
+          disabled={!autoCompact.on}
+          onChange={(e) => void setAutoCompact({ ...autoCompact, idleMinutes: Number(e.target.value) })}
+        >
+          {autoIdles(autoCompact.idleMinutes).map((minutes) => (
+            <option key={minutes} value={minutes}>
+              {`after ${minutes} minutes idle`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="settings-row">
+        <span>A Claude session past</span>
+        <select aria-label="Claude's mark" value={autoCompact.claudeAt} disabled={!autoCompact.on} onChange={(e) => void setAutoCompact({ ...autoCompact, claudeAt: Number(e.target.value) })}>
+          {compactMarks(autoCompact.claudeAt).map((tokens) => (
+            <option key={tokens} value={tokens}>
+              {`${compactMark(tokens)} tokens`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="settings-row">
+        <span>A Codex session past</span>
+        <select aria-label="Codex's mark" value={autoCompact.codexAt} disabled={!autoCompact.on} onChange={(e) => void setAutoCompact({ ...autoCompact, codexAt: Number(e.target.value) })}>
+          {compactMarks(autoCompact.codexAt).map((tokens) => (
+            <option key={tokens} value={tokens}>
+              {`${compactMark(tokens)} tokens`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="settings-note">
+        Hive sends a running session /compact (Codex its own compaction) once it has sat idle that long with its last reply past the mark, then not again until you send it a message. The chat tags the compaction as automatic. Keep Claude's mark under the CLI's own, near 400k, and Codex's under its window, 258k on the models tested. A session whose process has stopped is left alone.
+      </p>
 
       <label className="settings-row">
         <span>Suggest a next prompt</span>
@@ -513,6 +566,7 @@ const ALSO: Record<string, string> = {
   "Ended agents stay": "active agents subagent",
   "Suggest compacting": "context tokens",
   "Suggest a next prompt": "prompt suggestions ghost tab",
+  "Compact an idle session": "auto compact automatic idle minutes tokens mark codex",
   "Background": "colour color theme",
   "Font": "typeface",
   "Width": "column",
@@ -525,7 +579,7 @@ const ALSO: Record<string, string> = {
  */
 export const SECTIONS = [
   { id: "conversation", label: "Conversation", settings: ["Font", "Text size", "Background", "Width"] },
-  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Suggest a next prompt", "Ended agents stay"] },
+  { id: "sessions", label: "Sessions", settings: ["Model", "Effort", "Permission mode", "Suggest compacting", "Compact an idle session", "Suggest a next prompt", "Ended agents stay"] },
   { id: "local", label: "Local models", settings: ["Local model servers"] },
   { id: "preview", label: "Preview and links", settings: ["A link clicked opens in", "Open hive:// links in Hive", "Preview tabs a project may hold", "Sessions may publish artifacts to claude.ai"] },
   {

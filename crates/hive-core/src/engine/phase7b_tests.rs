@@ -818,3 +818,41 @@ fn t635_a_suggestion_is_kept_trimmed_and_dropped_at_each_new_turn() {
     s.exited(None, now);
     assert_eq!(s.state.suggestion, None);
 }
+
+/// Phase 7b.47, t721: Hive's own `/compact` tags the row its boundary names, once; a boundary
+/// with nothing pending (the user's own, the CLI's) tags none, and the turn's result or the
+/// process's end drops what is pending.
+#[test]
+fn t721_only_hives_own_compaction_names_its_row() {
+    let now = Instant::now();
+    let boundary = |uuid: &str| {
+        parse(
+            &json!({"type": "system", "subtype": "compact_boundary", "session_id": "s", "uuid": uuid,
+                    "compact_metadata": {"trigger": "manual", "pre_tokens": 14168, "post_tokens": 3283}})
+            .to_string(),
+        )
+    };
+    let mut s = LiveSession::new("s", now);
+    s.on_event(boundary("users"), now);
+    assert!(s.state.auto_compacted.is_empty(), "the user's own");
+
+    s.auto_pending = Some(10);
+    s.on_event(boundary("hives"), now);
+    let row = "compaction:hives".to_owned();
+    assert_eq!(s.state.auto_compacted, BTreeMap::from([(row.clone(), 10)]));
+    assert_eq!(s.auto_named, vec![(row, 10)]);
+    s.on_event(boundary("next"), now);
+    assert_eq!(s.state.auto_compacted.len(), 1, "once");
+
+    s.auto_pending = Some(10);
+    s.on_event(parse(r#"{"type":"result","subtype":"success"}"#), now);
+    assert_eq!(s.auto_pending, None, "a turn that ended with no boundary");
+    s.auto_pending = Some(10);
+    s.exited(None, now);
+    assert_eq!(s.auto_pending, None, "the process ended");
+
+    // The user's message lets Hive compact again later.
+    s.auto_done = true;
+    s.prompt(hive_protocol::UserInput::text("hello"), now);
+    assert!(!s.auto_done);
+}

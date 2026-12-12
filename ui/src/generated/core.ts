@@ -497,6 +497,18 @@ features: Features,
  */
 promptSuggestions: boolean, 
 /**
+ * Since version 34 (7b.47, t721, the user's item of 2026-12-10, choices of 2026-12-10 and
+ * 2026-12-12): Hive compacts a running session by itself once it has sat idle for a while past
+ * a token mark of its engine's. Off until the user turns it on.
+ */
+autoCompact: AutoCompact, 
+/**
+ * Since version 34: each compaction Hive made by itself, by its row's id (`compaction:<uuid>`
+ * for Claude's, `codex:<item>` for Codex's), with the minutes the session sat idle first: the
+ * row's tag, kept across restarts.
+ */
+autoCompactions: { [key in string]: number }, 
+/**
  * Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
  * face or one installed on the machine, by family name; `None` is Hive's own default.
  */
@@ -623,8 +635,8 @@ subTabs: Array<string>,
 chatWidth: number | null, 
 /**
  * Since version 15 (item 192): the tokens in a session's context past which Hive suggests
- * Compact on it ([`COMPACT_ATS`]); `None` is off, the default. A suggestion only: Hive never
- * compacts a session itself.
+ * Compact on it ([`COMPACT_ATS`]); `None` is off, the default. A suggestion only: Hive
+ * compacts a session itself only through [`AutoCompact`], at its own marks (7b.47).
  */
 compactAt: number | null, 
 /**
@@ -1452,7 +1464,13 @@ agentOf: string | null,
  * The CLI's suggested next prompt after the last turn (7b.47, t635; probe p55), for the
  * composer's ghost text: until a message is sent, a turn starts or the process ends.
  */
-suggestion?: string, };
+suggestion?: string, 
+/**
+ * The compactions Hive made by itself this run (7b.47, t721), by their row's id, with the
+ * minutes the session sat idle first: the row's tag until Settings, which keeps them, is read
+ * again at the next start.
+ */
+autoCompacted?: { [key in string]: number }, };
 
 export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
 
@@ -1717,6 +1735,21 @@ notify: boolean,
  * How close counts, in percentage points ([`GOAL_WITHIN`]).
  */
 within: number, };
+
+export type AutoCompact = { on: boolean, 
+/**
+ * [`AUTO_COMPACT_IDLES`]; 10 until the user sets it.
+ */
+idleMinutes: number, 
+/**
+ * A Claude session's mark, in tokens ([`COMPACT_ATS`]): under the CLI's own compaction, near
+ * 400k on 2.1.346.
+ */
+claudeAt: number, 
+/**
+ * A Codex session's mark ([`COMPACT_ATS`]): about 70% of the 258k window 0.177.3 reports.
+ */
+codexAt: number, };
 
 export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
 

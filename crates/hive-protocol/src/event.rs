@@ -97,6 +97,9 @@ pub enum System {
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct CompactBoundary {
+    /// The transcript's boundary line's own `uuid` (p52): the compaction row's id (7b.47, t721).
+    #[serde(default, deserialize_with = "crate::json::or_none")]
+    pub uuid: Option<String>,
     #[serde(default, deserialize_with = "crate::json::or_none")]
     pub compact_metadata: Option<CompactMetadata>,
 }
