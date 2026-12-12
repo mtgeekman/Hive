@@ -103,7 +103,8 @@ async fn an_untested_version_and_a_logged_out_cli_each_show() {
                 "2.1.321".into(),
                 "2.1.322".into(),
                 "2.1.325".into(),
-                "2.1.332".into()
+                "2.1.332".into(),
+                "2.1.346".into()
             ]
         }
     );

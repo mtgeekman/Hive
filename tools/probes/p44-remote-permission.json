@@ -55,7 +55,7 @@
       "timeout_ms": 60000
     },
     {
-      "note": "the user, from the session's link, asks for a Bash command: which side is asked"
+      "note": "the user, from the session's link, asks for a Bash command that asks permission (a write, such as: Please use echo hello into a text file called testing.txt; a plain echo asks none): which side is asked"
     },
     {
       "wait": {

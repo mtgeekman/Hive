@@ -27,9 +27,12 @@ use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 /// data, 2026-10-27). 2.1.332 adds `data-flow-records` (the API response ids each request listed,
 /// in every probe) and `derived-from` (a fork's parent session, p21), recorded 2026-11-26, and
 /// `data-flow-incomplete` (`{v, sessionId, codes}`, in ten sessions of the user's data that day).
+/// 2.1.346 adds `api-request-route` (`{provider, credential, sessionId}`, each request's route:
+/// `anthropic` and `login` in every probe), recorded 2026-12-11.
 const IGNORED: &[&str] = &[
     "api-request",
     "api-request-blob",
+    "api-request-route",
     "api-request-shape",
     "artifact-autoreact-ledger",
     "artifact-comment-monitor",
