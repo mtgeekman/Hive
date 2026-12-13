@@ -166,10 +166,14 @@
       }
       if (!root) return { error: "nothing matches " + selector };
     }
-    // A section from an outline of a part outside the main content, read with a selector: the
-    // whole page holds it (7b.47 review).
+    // A section from an outline of a part outside the main content, read with a selector: read
+    // within that part, which the outline kept, so it ends where the outline's did (7b.47 review).
+    const parts = (window.__hiveHeadParts = window.__hiveHeadParts || new Map());
     const head = how.section != null && window.__hiveHeads ? window.__hiveHeads.get(how.section) : null;
-    if (selector == null && head && head.isConnected && !root.contains(head)) root = document.body;
+    if (selector == null && head && head.isConnected && !root.contains(head)) {
+      const kept = parts.get(how.section);
+      root = kept && kept.isConnected && kept.contains(head) ? kept : document.body;
+    }
     // A ref's element by its number, and its number by its element, held weakly: one that left
     // the page is let go, and its number never comes back (7b.35 review finding 3, re-review RR4:
     // only what is on the page is held).
@@ -191,6 +195,8 @@
       // Known before this read, its heading since gone: the converter lets go of such ids.
       const known = how.section != null && !!window.__hiveHeads && window.__hiveHeads.has(how.section);
       md = this.markdown(root);
+      for (const [id] of parts) if (!window.__hiveHeads.has(id)) parts.delete(id);
+      for (const h of md.heads) parts.set(h.id, root);
       if (how.section != null) {
         part = md.heads.find((h) => h.id === how.section);
         if (!part) {

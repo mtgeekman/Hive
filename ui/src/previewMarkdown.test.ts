@@ -27,7 +27,7 @@ beforeEach(() => {
       return this.textContent ?? "";
     },
   });
-  for (const key of ["__hiveRefs", "__hiveRefOf", "__hiveNextRef", "__hiveHeads", "__hiveHeadOf", "__hiveNextHead"]) {
+  for (const key of ["__hiveRefs", "__hiveRefOf", "__hiveNextRef", "__hiveHeads", "__hiveHeadOf", "__hiveNextHead", "__hiveHeadParts"]) {
     delete (window as unknown as Record<string, unknown>)[key];
   }
   document.body.innerHTML = `
@@ -168,6 +168,18 @@ describe("7b.47 t679: read_page as markdown", () => {
     expect(read.error).toBeUndefined();
     expect(read.text).toContain("Aside text");
     expect(page.read(1_000_000, null, { outline: true }).text).toBe("# Main  [s2, 12 characters]");
+  });
+
+  // 7b.47 re-review: read from the whole page, such a section ran past its part, into what came
+  // after it, and took that part's links too.
+  test("such a section ends where its part does, as its outline said", () => {
+    document.body.innerHTML = '<header><h1>Site</h1></header><main><h2>Article</h2><p>Long text</p><a href="/in">In</a></main>';
+    const page = script();
+    expect(page.read(1_000_000, "header", { outline: true }).text).toBe("# Site  [s1, 6 characters]");
+    const read = page.read(1_000_000, null, { section: "s1" });
+    expect(read.text).toContain("# Site");
+    expect(read.text).not.toContain("Long text");
+    expect(read.items).toEqual([]);
   });
 
   // 7b.47 review: the converter marks where each heading starts with U+0001 and U+0002, so the
