@@ -197,6 +197,16 @@ describe("7b.47 t679: read_page as markdown", () => {
     expect(page.read(1_000_000, null, { section: "s1" }).text).toContain("Beta");
   });
 
+  // 7b.47 close (deferred row 3): page text that reads as a heading in markdown ("# of users", a
+  // line of === or --- under text) drew a heading the outline does not list, so the Markdown
+  // view's outline went to the wrong one, and a session took it for a heading too.
+  test("page text that would read as a heading is escaped", () => {
+    document.body.innerHTML = "<main><p># of users</p><ul><li>## not a heading</li></ul><p>Title<br>===</p><p>Under<br> ---</p><h2>Real</h2><p>a # b</p></main>";
+    const view = script().markdownView(1_000_000);
+    expect(view.markdown).toBe("\\# of users\n\n- \\## not a heading\n\nTitle\n\\===\n\nUnder\n\\---\n\n## Real\n\na # b");
+    expect(view.heads.map((h) => h.text)).toEqual(["Real"]);
+  });
+
   // 7b.47 review: the converter marks where each heading starts with U+0001 and U+0002, so the
   // same characters in the page's own text paired with a heading's mark, lost text and the
   // heading's start, and one with no U+0002 after it looped for ever.

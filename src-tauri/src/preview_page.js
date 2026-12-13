@@ -340,10 +340,13 @@
     // The page's own U+0001 and U+0002 go, since those mark where a heading starts (below).
     const bare = (t) => t.replace(/[\x01\x02]/g, "");
     const tidy = (t) => bare(t).replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
+    // A line of the page's text that markdown would read as a heading ("# of users", a line of ===
+    // or --- under text) is escaped: only the page's headings are headings (7b.47 close).
+    const plain = (t) => t.replace(/^( {0,3})(#{1,6}(?:[ \t]|$)|=+[ \t]*$|-+[ \t]*$)/gm, "$1\\$2");
     const blocks = (el, out) => {
       let run = "";
       const flush = () => {
-        const t = tidy(run);
+        const t = plain(tidy(run));
         if (t) out.push(t);
         run = "";
       };
