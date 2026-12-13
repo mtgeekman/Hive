@@ -1962,8 +1962,9 @@ fn spawn_options(
             "--strict-mcp-config".to_owned(),
         ]);
     }
-    // Asked for a suggested next prompt after each turn (7b.47, t635; probe p55's flags).
-    if suggestions {
+    // Asked for a suggested next prompt after each turn (7b.47, t635; probe p55's flags); not an
+    // agent's, whose composer no one sees, and whose server a request more would hold.
+    if suggestions && target.agent_of.is_none() {
         options
             .extra_args
             .extend(["--prompt-suggestions".to_owned(), "true".to_owned()]);
@@ -2074,6 +2075,17 @@ mod tests {
         assert!(
             !tail(&target(Start::New)).contains("--prompt-suggestions"),
             "off, no flag"
+        );
+        // An agent's process is asked for none: no one sees its composer (7b.47 review).
+        let agent = Target {
+            agent_of: Some("parent".into()),
+            ..target(Start::New)
+        };
+        assert!(
+            !spawn_options(&config, &agent, false, false, true)
+                .args()
+                .contains(&"--prompt-suggestions".to_owned()),
+            "an agent"
         );
         // An effort chosen while the session slept goes with its start (probe p30's order).
         let mut chosen = target(Start::Resume);
