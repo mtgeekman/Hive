@@ -283,8 +283,10 @@
     const SKIP = new Set(["SCRIPT", "STYLE", "NOSCRIPT", "TEMPLATE", "SVG", "CANVAS", "IFRAME", "OBJECT", "HEAD", "INPUT", "SELECT", "TEXTAREA", "BUTTON"]);
     const BLOCK = /^(ADDRESS|ARTICLE|ASIDE|BLOCKQUOTE|DETAILS|DIALOG|DD|DIV|DL|DT|FIELDSET|FIGCAPTION|FIGURE|FOOTER|FORM|H[1-6]|HEADER|HR|LI|MAIN|NAV|OL|P|PRE|SECTION|SUMMARY|TABLE|UL)$/;
     const shown = (el) => {
-      if (!el.getClientRects().length) return false;
       const style = getComputedStyle(el);
+      // An element of display: contents has no box, but what it holds does (7b.47 review).
+      if (style.display === "contents") return true;
+      if (!el.getClientRects().length) return false;
       return style.visibility !== "hidden" && style.display !== "none";
     };
     const skipped = (node) => node.nodeType === 1 && (SKIP.has(node.tagName.toUpperCase()) || !shown(node));
