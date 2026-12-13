@@ -2753,10 +2753,13 @@ impl Owner {
             };
             // Not again until the user sends a message, whatever comes of this one.
             entry.live.auto_done = true;
+            // The user's last use, given back when the compaction's turn ends (7b.47 close).
+            let kept = entry.live.last_used;
             if let Some(codex) = entry.codex.as_mut() {
                 match codex.compact(&mut entry.live, now) {
                     Ok(effects) => {
                         entry.live.auto_pending = Some(auto.idle_minutes);
+                        entry.live.auto_kept = Some(kept);
                         self.apply_codex(&session, effects);
                     }
                     Err(why) => eprintln!("hive: Codex session {session} was not compacted: {why}"),
@@ -2772,6 +2775,7 @@ impl Owner {
             // After `prompt`, which ends the hold for a message of the user's.
             entry.live.auto_done = true;
             entry.live.auto_pending = Some(auto.idle_minutes);
+            entry.live.auto_kept = Some(kept);
             self.apply(&session, effects);
         }
     }
@@ -3359,6 +3363,7 @@ mod agent_tests {
         let now = Instant::now();
         r.owner.compact_idle(now + Duration::from_secs(9 * 60));
         assert_eq!(sent(&r), before, "not idle long enough");
+        let used = r.owner.entries["parent"].live.last_used;
         r.owner.compact_idle(now + Duration::from_secs(11 * 60));
         assert_eq!(
             r.owner.entries["parent"]
@@ -3370,6 +3375,9 @@ mod agent_tests {
             Some("/compact")
         );
         turn_done(&mut r, "parent").await;
+        // Not the user's use: the pool goes by their last, as before it (7b.47 close).
+        let live = &r.owner.entries["parent"].live;
+        assert_eq!((live.last_used, live.auto_kept), (used, None));
         // Once: still past the mark (the context read is the last reply's), but done.
         r.owner.compact_idle(now + Duration::from_secs(30 * 60));
         assert_eq!(sent(&r), before + 1);

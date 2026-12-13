@@ -1095,9 +1095,12 @@ fn t721_a_compaction_runs_as_a_turn_and_names_its_row_when_hives_own() {
 #[test]
 fn t721_a_refused_compaction_says_why_and_tags_nothing() {
     let (mut codex, mut live) = ready();
-    let now = Instant::now();
+    // The user's last use stands, refused or run (7b.47 close): the owner keeps it as it asks.
+    let used = live.last_used;
+    let now = used + std::time::Duration::from_secs(600);
     let _ = codex.compact(&mut live, now).unwrap();
     live.auto_pending = Some(10);
+    live.auto_kept = Some(used);
     let _ = codex.on_message(
         &mut live,
         parse(r#"{"id":3,"error":{"code":-32600,"message":"no"}}"#),
@@ -1108,11 +1111,14 @@ fn t721_a_refused_compaction_says_why_and_tags_nothing() {
         Some("Codex did not compact the thread: no")
     );
     assert_eq!((live.auto_pending, live.working()), (None, false));
+    assert_eq!((live.last_used, live.auto_kept), (used, None));
 
     let _ = codex.compact(&mut live, now).unwrap();
     live.auto_pending = Some(10);
+    live.auto_kept = Some(used);
     let _ = codex.on_message(&mut live, parse(&turn_ends("t9")), now);
     assert_eq!(live.auto_pending, None);
+    assert_eq!((live.last_used, live.auto_kept), (used, None));
     let compacted = r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"t10","item":{"type":"contextCompaction","id":"c-later"}}}"#;
     let _ = codex.on_message(&mut live, parse(compacted), now);
     assert!(live.state.auto_compacted.is_empty());

@@ -328,6 +328,7 @@ impl CodexSession {
         live.last_used = now;
         // A message of the user's: Hive may compact the thread by itself again (7b.47, t721).
         live.auto_done = false;
+        live.auto_kept = None;
         live.state.sent.push(SentPrompt {
             uuid: uuid.to_owned(),
             text: text.to_owned(),
@@ -702,6 +703,9 @@ impl CodexSession {
             Some(Pending::Compact) => {
                 if let Some(why) = error {
                     live.state.notice = Some(format!("Codex did not compact the thread: {why}"));
+                    if let Some(kept) = live.auto_kept.take() {
+                        live.last_used = kept;
+                    }
                     live.state.turn = Turn::Idle;
                     live.auto_pending = None;
                     live.changed = true;
@@ -793,6 +797,10 @@ impl CodexSession {
                 self.pending
                     .retain(|_, p| !matches!(p, Pending::Turn | Pending::Compact));
                 live.auto_pending = None;
+                // Hive's own compaction's turn: the user's last use stands (7b.47 close).
+                if let Some(kept) = live.auto_kept.take() {
+                    live.last_used = kept;
+                }
                 self.changes.clear();
                 live.state.turn = Turn::Idle;
                 live.state.turns += 1;

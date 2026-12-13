@@ -176,6 +176,10 @@ pub(super) struct LiveSession {
     /// Auto compact while idle (7b.47, t721): the minutes idle of the compaction Hive sent by
     /// itself, until the compaction names its row or its turn ends without one.
     pub auto_pending: Option<u32>,
+    /// When the user last used the session, kept while Hive's own compaction runs and given back
+    /// when its turn ends: a compaction is not the user's use, which the pool goes by (7b.47
+    /// close). A message of the user's meanwhile drops it.
+    pub auto_kept: Option<Instant>,
     /// Hive compacted the session by itself since the user last sent it a message: not again until
     /// the user does.
     pub auto_done: bool,
@@ -251,6 +255,7 @@ impl LiveSession {
             compacted: None,
             context: None,
             auto_pending: None,
+            auto_kept: None,
             auto_done: false,
             auto_named: Vec::new(),
             notes_at: None,
@@ -411,6 +416,7 @@ impl LiveSession {
         // A message of the user's: Hive may compact the session by itself again (7b.47, t721). The
         // owner's own `/compact` sets it back once this returns.
         self.auto_done = false;
+        self.auto_kept = None;
         self.state.sent.push(SentPrompt {
             uuid,
             text: input.text.clone(),
@@ -863,6 +869,10 @@ impl LiveSession {
                 .or_insert(now + SENT_KEPT);
         }
         self.last_used = now;
+        // Hive's own compaction's turn: the user's last use stands (7b.47 close).
+        if let Some(kept) = self.auto_kept.take() {
+            self.last_used = kept;
+        }
         self.follow(now);
         self.changed = true;
     }
@@ -2309,6 +2319,7 @@ impl LiveSession {
         self.state.suggestion = None;
         // A compaction of Hive's that the process never named is no compaction (7b.47, t721).
         self.auto_pending = None;
+        self.auto_kept = None;
         self.waiting.clear();
         // The preview calls, site cards and proposals were the process's; the hosts allowed were
         // for its run.
