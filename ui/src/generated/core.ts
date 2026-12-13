@@ -509,11 +509,12 @@ promptSuggestions: boolean,
  */
 autoCompact: AutoCompact, 
 /**
- * Since version 34: each compaction Hive made by itself, by its row's id (`compaction:<uuid>`
- * for Claude's, `codex:<item>` for Codex's), with the minutes the session sat idle first: the
- * row's tag, kept across restarts.
+ * Since version 34: each compaction Hive made by itself, by its session and then its row's id
+ * (`compaction:<uuid>` for Claude's, `codex:<item>` for Codex's), with the minutes the session
+ * sat idle first: the row's tag, kept across restarts, and let go with its session (7b.47
+ * close).
  */
-autoCompactions: { [key in string]: number }, 
+autoCompactions: { [key in string]: { [key in string]: number } }, 
 /**
  * Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
  * face or one installed on the machine, by family name; `None` is Hive's own default.

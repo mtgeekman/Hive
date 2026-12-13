@@ -42,7 +42,7 @@ describe("7b.47 t721: an automatic compaction's row", () => {
   });
 
   test("keeps its tag after a restart, from Settings", () => {
-    act(() => useHive.setState({ settings: { ...fake.settingsState, autoCompactions: { "codex:c1": 15 } } }));
+    act(() => useHive.setState({ settings: { ...fake.settingsState, autoCompactions: { t: { "codex:c1": 15 } } } }));
     render(<ItemRow session="t" root={null} item={compaction("codex:c1", null)} />);
     expect(head()).toBe("Conversation compacted (automatic, after 15 minutes idle)");
   });

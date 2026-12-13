@@ -2857,10 +2857,15 @@ impl Owner {
 
     /// Sends every changed state to the shell and the handle.
     fn publish(&mut self) {
-        for entry in self.entries.values_mut() {
+        for (session, entry) in self.entries.iter_mut() {
             // Before the state that shows them: the shell records each (7b.47, t721).
             for (row, minutes) in entry.live.auto_named.drain(..) {
-                let _ = self.updates.send(Update::AutoCompacted { row, minutes });
+                let session = session.clone();
+                let _ = self.updates.send(Update::AutoCompacted {
+                    session,
+                    row,
+                    minutes,
+                });
             }
             if !entry.live.changed {
                 continue;
@@ -3376,11 +3381,16 @@ mod agent_tests {
         r.owner.publish();
         let mut recorded = Vec::new();
         while let Ok(update) = r._updates.try_recv() {
-            if let Update::AutoCompacted { row, minutes } = update {
-                recorded.push((row, minutes));
+            if let Update::AutoCompacted {
+                session,
+                row,
+                minutes,
+            } = update
+            {
+                recorded.push((session, row, minutes));
             }
         }
-        assert_eq!(recorded, vec![(row.to_owned(), 10)]);
+        assert_eq!(recorded, vec![("parent".to_owned(), row.to_owned(), 10)]);
         r.owner.stop("parent", Instant::now());
     }
 

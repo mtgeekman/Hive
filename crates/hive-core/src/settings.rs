@@ -91,11 +91,12 @@ pub struct Settings {
     /// a token mark of its engine's. Off until the user turns it on.
     #[serde(default)]
     pub auto_compact: AutoCompact,
-    /// Since version 34: each compaction Hive made by itself, by its row's id (`compaction:<uuid>`
-    /// for Claude's, `codex:<item>` for Codex's), with the minutes the session sat idle first: the
-    /// row's tag, kept across restarts.
+    /// Since version 34: each compaction Hive made by itself, by its session and then its row's id
+    /// (`compaction:<uuid>` for Claude's, `codex:<item>` for Codex's), with the minutes the session
+    /// sat idle first: the row's tag, kept across restarts, and let go with its session (7b.47
+    /// close).
     #[serde(default)]
-    pub auto_compactions: BTreeMap<String, u32>,
+    pub auto_compactions: BTreeMap<String, BTreeMap<String, u32>>,
     /// Since version 3 (the settings page, Phase 7b.5): the conversation's typeface, a bundled
     /// face or one installed on the machine, by family name; `None` is Hive's own default.
     #[serde(default)]
@@ -744,13 +745,14 @@ mod tests {
         store
             .change(|s| {
                 s.auto_compact = set;
-                s.auto_compactions.insert("compaction:u1".into(), 15);
+                s.auto_compactions
+                    .insert("s1".into(), BTreeMap::from([("compaction:u1".into(), 15)]));
             })
             .unwrap();
         let (again, _) = SettingsStore::load(dir.path());
         assert_eq!(again.settings().auto_compact, set);
         assert_eq!(
-            again.settings().auto_compactions.get("compaction:u1"),
+            again.settings().auto_compactions["s1"].get("compaction:u1"),
             Some(&15)
         );
         let old = tempfile::tempdir().unwrap();

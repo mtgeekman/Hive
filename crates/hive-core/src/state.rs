@@ -56,13 +56,13 @@ pub struct Aimed {
 /// models.
 pub const AUTO_MODE: &str = "auto";
 
-/// The records of sessions the startup scan did not list, agents' then local sessions': none
-/// when it read no session at all (a Claude directory not there or not readable), or hit a problem
-/// (a folder or transcript it could not read may hold a session still on disk; 7b.33 review
-/// finding 2).
-fn records_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<String>) {
+/// The records of sessions the startup scan did not list, agents', local sessions' and the
+/// sessions' automatic compactions' (7b.47 close): none when it read no session at all (a Claude
+/// directory not there or not readable), or hit a problem (a folder or transcript it could not
+/// read may hold a session still on disk; 7b.33 review finding 2).
+fn records_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<String>, Vec<String>) {
     if index.projects.is_empty() || !index.problems.is_empty() {
-        return (Vec::new(), Vec::new());
+        return (Vec::new(), Vec::new(), Vec::new());
     }
     let here = |id: &str| overview::session_of(index, id).is_some();
     let gone = |ids: &mut dyn Iterator<Item = &String>| -> Vec<String> {
@@ -71,6 +71,7 @@ fn records_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<Stri
     (
         gone(&mut settings.agent_parents.keys()),
         gone(&mut settings.local_sessions.keys()),
+        gone(&mut settings.auto_compactions.keys()),
     )
 }
 
@@ -388,10 +389,10 @@ impl State {
                 self.index.problems.len()
             );
         }
-        let (agents, local) = records_to_drop(&self.index, self.settings.settings());
+        let (agents, local, compacted) = records_to_drop(&self.index, self.settings.settings());
         // A gone project's keys go too (7b.36), from every setting kept by project.
         let projects = project_keys_to_drop(&self.index, self.settings.settings());
-        if agents.is_empty() && local.is_empty() && projects.is_empty() {
+        if agents.is_empty() && local.is_empty() && compacted.is_empty() && projects.is_empty() {
             return;
         }
         let saved = self.settings.change(|s| {
@@ -400,6 +401,9 @@ impl State {
             }
             for id in &local {
                 s.local_sessions.remove(id);
+            }
+            for id in &compacted {
+                s.auto_compactions.remove(id);
             }
             for key in &projects {
                 forget_project(s, key);
@@ -410,7 +414,7 @@ impl State {
             eprintln!(
                 "hive: the records of {} sessions and {} projects no longer on disk were not \
                  removed: {e}",
-                agents.len() + local.len(),
+                agents.len() + local.len() + compacted.len(),
                 projects.len()
             );
         }
@@ -1190,6 +1194,10 @@ impl State {
                     s.pinned_sessions.remove(key);
                 }
             }
+            // Their automatic compactions' tags (7b.47 close).
+            for id in &sessions {
+                s.auto_compactions.remove(*id);
+            }
         });
         // Only pins and hidden tabs of sessions now gone, right for this run and harmless if read
         // again: the move has happened, so this does not fail it.
@@ -1512,13 +1520,22 @@ impl State {
 
     /// Records a compaction Hive made by itself (7b.47, t721), by its row's id, so the row keeps
     /// its tag after a restart.
-    pub fn remember_auto_compaction(&mut self, row: &str, minutes: u32) -> Result<(), String> {
-        if self.settings.settings().auto_compactions.get(row) == Some(&minutes) {
+    pub fn remember_auto_compaction(
+        &mut self,
+        session: &str,
+        row: &str,
+        minutes: u32,
+    ) -> Result<(), String> {
+        let kept = self.settings.settings().auto_compactions.get(session);
+        if kept.and_then(|rows| rows.get(row)) == Some(&minutes) {
             return Ok(());
         }
         self.settings
             .change(|s| {
-                s.auto_compactions.insert(row.to_owned(), minutes);
+                s.auto_compactions
+                    .entry(session.to_owned())
+                    .or_default()
+                    .insert(row.to_owned(), minutes);
             })
             .map_err(|e| format!("an automatic compaction's tag was not saved: {e}"))
     }
@@ -3424,6 +3441,9 @@ mod review_7b33 {
         settings
             .local_sessions
             .insert("local-gone".into(), "qwen".into());
+        settings
+            .auto_compactions
+            .insert("compacted-gone".into(), Default::default());
         let mut index = Index::default();
         index.projects.push(crate::index::Project {
             folder: "E--rig".into(),
@@ -3433,16 +3453,23 @@ mod review_7b33 {
         index
             .problems
             .push("cannot list project E--rig: denied".into());
-        assert_eq!(records_to_drop(&index, &settings), (Vec::new(), Vec::new()));
+        assert_eq!(
+            records_to_drop(&index, &settings),
+            (Vec::new(), Vec::new(), Vec::new())
+        );
         index.problems.clear();
         assert_eq!(
             records_to_drop(&index, &settings),
-            (vec!["agent-gone".to_owned()], vec!["local-gone".to_owned()])
+            (
+                vec!["agent-gone".to_owned()],
+                vec!["local-gone".to_owned()],
+                vec!["compacted-gone".to_owned()]
+            )
         );
         // And no project read at all drops nothing, as before.
         assert_eq!(
             records_to_drop(&Index::default(), &settings),
-            (Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new())
         );
     }
 }

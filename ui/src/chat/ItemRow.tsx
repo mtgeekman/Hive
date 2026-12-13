@@ -234,7 +234,7 @@ function Compaction({ session, item }: { session: string; item: Item }) {
   const setExpanded = useHive((s) => s.setExpanded);
   // One Hive made by itself (7b.47, t721): this run's from the live state, earlier ones as Settings
   // keeps them. Its tag stands for the CLI's "manual", which a /compact of Hive's also reads as.
-  const idle = useHive((s) => s.live[session]?.autoCompacted?.[item.id] ?? s.settings?.autoCompactions[item.id] ?? null);
+  const idle = useHive((s) => s.live[session]?.autoCompacted?.[item.id] ?? s.settings?.autoCompactions[session]?.[item.id] ?? null);
   if (item.body.kind !== "compaction") return null;
   const { trigger, summary } = item.body;
   const tag = idle !== null ? `automatic, after ${idle} minutes idle` : trigger;

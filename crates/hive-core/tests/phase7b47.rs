@@ -74,12 +74,48 @@ fn t721_auto_compact_is_refused_out_of_range_and_its_tags_are_kept() {
         set,
         "a refusal changes nothing"
     );
-    state.remember_auto_compaction("compaction:u1", 10).unwrap();
+    state
+        .remember_auto_compaction("s1", "compaction:u1", 10)
+        .unwrap();
     drop(state);
     let again = open(&tmp);
     assert_eq!(again.settings().auto_compact, set);
     assert_eq!(
-        again.settings().auto_compactions.get("compaction:u1"),
+        again.settings().auto_compactions["s1"].get("compaction:u1"),
         Some(&10)
     );
+}
+
+fn transcript(tmp: &tempfile::TempDir, session: &str) -> std::path::PathBuf {
+    let line = serde_json::json!({"type": "user", "uuid": format!("p-{session}"), "parentUuid": null,
+        "isSidechain": false, "cwd": "E:\\rig", "timestamp": "2026-12-13T10:00:00.000Z",
+        "message": {"role": "user", "content": format!("hi from {session}")}});
+    let dir = tmp.path().join("claude").join("projects").join("E--rig");
+    fs::create_dir_all(&dir).unwrap();
+    let file = dir.join(format!("{session}.jsonl"));
+    fs::write(&file, format!("{line}\n")).unwrap();
+    file
+}
+
+/// 7b.47 close (deferred row 2): an automatic compaction's tag goes with its session, when the
+/// user deletes it and, at the next start, when it is no longer on disk; another's stays.
+#[test]
+fn an_automatic_compactions_tag_goes_with_its_session() {
+    let tmp = root();
+    transcript(&tmp, "kept");
+    let moved = transcript(&tmp, "moved");
+    let mut state = open(&tmp);
+    for session in ["kept", "moved", "gone"] {
+        state
+            .remember_auto_compaction(session, &format!("compaction:{session}"), 10)
+            .unwrap();
+    }
+    fs::remove_file(moved).unwrap();
+    state.sessions_moved("E:\\rig", &["moved".to_owned()]);
+    let held = |state: &State| -> Vec<String> {
+        state.settings().auto_compactions.keys().cloned().collect()
+    };
+    assert_eq!(held(&state), ["gone", "kept"]);
+    drop(state);
+    assert_eq!(held(&open(&tmp)), ["kept"]);
 }

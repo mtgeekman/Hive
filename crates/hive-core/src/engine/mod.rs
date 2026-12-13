@@ -954,7 +954,11 @@ pub enum Update {
     AgentStarted { agent: String, parent: String },
     /// Hive compacted a session by itself (7b.47, t721): the shell records the compaction's row
     /// id with the minutes it sat idle, which tag the row across restarts.
-    AutoCompacted { row: String, minutes: u32 },
+    AutoCompacted {
+        session: String,
+        row: String,
+        minutes: u32,
+    },
     /// Text streamed in.
     Text(TextDelta),
     /// The session's transcript has probably grown: read it.
