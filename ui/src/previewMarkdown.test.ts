@@ -205,6 +205,9 @@ describe("7b.47 t679: read_page as markdown", () => {
     const view = script().markdownView(1_000_000);
     expect(view.markdown).toBe("\\# of users\n\n- \\## not a heading\n\nTitle\n\\===\n\nUnder\n\\---\n\n## Real\n\na # b");
     expect(view.heads.map((h) => h.text)).toEqual(["Real"]);
+    // A rule under a list item's text, the item's blocks joined line to line, is no underline.
+    document.body.innerHTML = "<main><ul><li><p>Title</p><hr></li></ul><h2>Real</h2></main>";
+    expect(script().markdownView(1_000_000).markdown).toBe("- Title\n  ***\n\n## Real");
   });
 
   // 7b.47 review: the converter marks where each heading starts with U+0001 and U+0002, so the

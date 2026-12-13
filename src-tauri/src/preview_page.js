@@ -367,6 +367,9 @@
         if (li.tagName.toUpperCase() !== "LI" || skipped(li)) continue;
         const inner = [];
         blocks(li, inner);
+        // The item's blocks join line to line, where a rule of --- under its text would make that
+        // text a heading: *** is a rule only (7b.47 close re-review).
+        for (let i = 0; i < inner.length; i++) if (inner[i] === "---") inner[i] = "***";
         const mark = ordered ? n++ + ". " : "- ";
         const pad = " ".repeat(mark.length);
         lines.push(
