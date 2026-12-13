@@ -37,7 +37,6 @@ const SIZES = Array.from({ length: 14 }, (_, i) => 11 + i);
 /** The marks the compact suggestion offers (item 192): every 50k across what core keeps. */
 const COMPACT_ATS = Array.from({ length: (COMPACT_AT_MAX - COMPACT_AT_MIN) / 50_000 + 1 }, (_, i) => COMPACT_AT_MIN + i * 50_000);
 
-/** The marks to offer: the steps, and a mark kept between them as it is (7b.20 review finding 6). */
 /** The minutes auto compact may wait (7b.47, t721): under the warm pool's 30, which stops the process first. */
 const AUTO_COMPACT_IDLES = [5, 10, 15, 20, 25];
 
@@ -49,6 +48,7 @@ function autoIdles(kept: number): number[] {
 /** Auto compact as core starts it (`AutoCompact::default`). */
 const AUTO_COMPACT_DEFAULT: AutoCompact = { on: false, idleMinutes: 10, claudeAt: 200_000, codexAt: 180_000 };
 
+/** The marks to offer: the steps, and a mark kept between them as it is (7b.20 review finding 6). */
 function compactMarks(kept: number | null): number[] {
   return kept === null || COMPACT_ATS.includes(kept) ? COMPACT_ATS : [...COMPACT_ATS, kept].sort((x, y) => x - y);
 }
