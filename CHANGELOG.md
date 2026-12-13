@@ -3,6 +3,30 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.22.0 (2026-12-13)
+
+Hive 0.22.0 can suggest your next message and compact an idle session by itself, narrows the rail to the projects you are working on, and lets a session read a page as markdown, by its headings.
+
+- **Suggested next message**: turn it on in Settings and, after a turn, the empty message box shows what you might send next in grey; Tab takes it
+- **Compact an idle session**: in Settings, Hive can compact a Claude or Codex session that has sat idle for the minutes you set (10 by default) with its context past that engine's mark; the compaction's row says it was automatic
+- **The rail's clock** narrows it to the projects active in the last 1, 3, 7, 14 or 30 days, and back to all; right-click it, or use Settings › Projects, to pick the days. Pinned projects, those running or waiting on you, and the one showing always stay
+- **Pages as markdown**: a session's page read can come as markdown, as an outline of the page's headings, or as one section of it, and a Markdown view in the preview shows the page as a session reads it
+- **Restart session** on a session tab's right-click menu starts its process again, so it reads its MCP servers and environment anew
+- **Active agents**: Show all is one table of every agent the session ran: how it stands, its kind, model, start and run time
+- **The Repo button**'s arrow opens a GitLab repository's pipelines, jobs and artifacts, or a GitHub one's actions and releases
+- **Codex**: a subagent's work no longer shows as its parent's, which could end the parent's turn early in Hive and point Stop at the subagent
+- Tested on Claude Code 2.1.346, Codex 0.177.3 and Antigravity 1.5.30
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332 and 2.1.346, and shows a banner on any other version. It is tested on Codex 0.167.2, 0.169.0 and 0.177.3, and on Antigravity 1.5.18, 1.5.21, 1.5.23, 1.5.24 and 1.5.30.
+
 ## 0.21.0 (2026-12-05)
 
 Hive 0.21.0 is portable: its settings and the preview's browser profile live in a folder beside the program, so you can move or copy it whole. It also lets a project's sessions make a phase active without asking, and fixes two things on cards and banners that moved when they shouldn't.
