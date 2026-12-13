@@ -166,13 +166,15 @@
       }
       if (!root) return { error: "nothing matches " + selector };
     }
-    // A section from an outline of a part outside the main content, read with a selector: read
-    // within that part, which the outline kept, so it ends where the outline's did (7b.47 review).
+    // A section is read within the part its outline was read from, which the outline kept, so it
+    // ends where the outline's did; one outside the main content whose part has gone, within the
+    // whole page (7b.47 review).
     const parts = (window.__hiveHeadParts = window.__hiveHeadParts || new Map());
     const head = how.section != null && window.__hiveHeads ? window.__hiveHeads.get(how.section) : null;
-    if (selector == null && head && head.isConnected && !root.contains(head)) {
+    if (selector == null && head && head.isConnected) {
       const kept = parts.get(how.section);
-      root = kept && kept.isConnected && kept.contains(head) ? kept : document.body;
+      if (kept && kept.isConnected && kept.contains(head)) root = kept;
+      else if (!root.contains(head)) root = document.body;
     }
     // A ref's element by its number, and its number by its element, held weakly: one that left
     // the page is let go, and its number never comes back (7b.35 review finding 3, re-review RR4:

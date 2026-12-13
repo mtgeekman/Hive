@@ -182,6 +182,21 @@ describe("7b.47 t679: read_page as markdown", () => {
     expect(read.items).toEqual([]);
   });
 
+  // 7b.47 close (deferred row 5): the same for an outline of a part inside the main content, which
+  // a section read took from the whole of the main content.
+  test("a section from an outline of a part inside the main content ends where that part does", () => {
+    document.body.innerHTML = '<main><section><h2>A</h2><p>Alpha</p></section><section><p>Beta</p><a href="/b">B link</a><h2>B</h2></section></main>';
+    const page = script();
+    expect(page.read(1_000_000, "main > section", { outline: true }).text).toBe("  ## A  [s1, 11 characters]");
+    const read = page.read(1_000_000, null, { section: "s1" });
+    expect(read.text).toContain("Alpha");
+    expect(read.text).not.toContain("Beta");
+    expect(read.items).toEqual([]);
+    // An outline of the whole main content gives its sizes, and its section reads keep to them.
+    expect(page.read(1_000_000, null, { outline: true }).text).toBe("  ## A  [s1, 54 characters]\n  ## B  [s2, 4 characters]");
+    expect(page.read(1_000_000, null, { section: "s1" }).text).toContain("Beta");
+  });
+
   // 7b.47 review: the converter marks where each heading starts with U+0001 and U+0002, so the
   // same characters in the page's own text paired with a heading's mark, lost text and the
   // heading's start, and one with no U+0002 after it looped for ever.
