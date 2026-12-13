@@ -716,6 +716,24 @@ impl State {
         Ok(self.settings())
     }
 
+    /// Sets the rail's recent filter (7b.47): refused for a day count the rail does not offer. The
+    /// change holds for this run even when the file cannot be written, which the error says.
+    pub fn set_rail_recent(
+        &mut self,
+        recent: crate::settings::RailRecent,
+    ) -> Result<Settings, String> {
+        if !crate::settings::RAIL_RECENT_DAYS.contains(&recent.days) {
+            return Err(format!(
+                "The rail shows projects active within {:?} days.",
+                crate::settings::RAIL_RECENT_DAYS
+            ));
+        }
+        let saved = self.settings.change(|s| s.rail_recent = recent);
+        saved
+            .map_err(|e| format!("the rail stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
     /// Sets the conversation's typeface and text size (Phase 7b.5's settings page); `None` puts
     /// either back to Hive's default. Refused for a name that cannot be a font family's or a size
     /// outside [`CHAT_FONT_SIZES`]. The change holds for this run even when the file cannot be

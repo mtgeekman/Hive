@@ -38,6 +38,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
   fake.settingsState = {
     ...settings,
     railOpen: false,
+    railRecent: { on: false, days: 7 },
     compactBanner: false,
     promptSuggestions: false,
     autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },

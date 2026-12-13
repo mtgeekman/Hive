@@ -14,18 +14,18 @@ import { RailChat } from "./ChatHex";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
-import type { Tile } from "../generated/core";
+import { RAIL_RECENT_DAYS, type RailRecent, type Tile } from "../generated/core";
 import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { DRAG_THRESHOLD } from "../hive/geometry";
 import { useHive } from "../store";
-import { filterSections, keepPlaces, movedPins, pinDrop, type RailBlock, railCodes, railGroups, railSections, type Sections, subProjects } from "./railRules";
+import { daysWords, filterSections, keepPlaces, keepSections, recentKeeper, movedPins, pinDrop, type RailBlock, railCodes, railGroups, railSections, type Sections, subProjects } from "./railRules";
 import "./chat.css";
 
 /**
  * The menu open on a project or a group's heading (item 197), where it opened, and the hex that
  * opened it (focus goes back there).
  */
-type Menu = { key: string; kind: "project" | "group"; x: number; y: number; opener: HTMLElement };
+type Menu = { key: string; kind: "project" | "group" | "recent"; x: number; y: number; opener: HTMLElement };
 /**
  * A hex being dragged: where the press started, whether it has moved past the threshold, where a
  * pin would land (before that pin, at the end with `null`, nowhere yet with undefined), and the
@@ -34,6 +34,9 @@ type Menu = { key: string; kind: "project" | "group"; x: number; y: number; open
 type PinDrag = { key: string; pinned: boolean; pointerId: number; startY: number; moved: boolean; before: string | null | undefined; into: string | undefined };
 
 const NO_KEYS: string[] = [];
+
+/** The rail's recent filter as core starts it: all projects, 7 days when switched. */
+const ALL_PROJECTS: RailRecent = { on: false, days: 7 };
 
 /** The sections of the projects no group shows (item 197). */
 function ungrouped(tiles: Tile[], grouped: Set<string>): Tile[] {
@@ -65,6 +68,8 @@ export function Rail({ current = null, home = false, hidden = false }: { current
   const hiddenSubs = useHive((s) => s.settings?.hiddenSubprojects ?? NO_KEYS);
   const setSubprojectsHidden = useHive((s) => s.setSubprojectsHidden);
   const setRailOpen = useHive((s) => s.setRailOpen);
+  const recent = useHive((s) => s.settings?.railRecent ?? ALL_PROJECTS);
+  const setRailRecent = useHive((s) => s.setRailRecent);
   const setPinned = useHive((s) => s.setPinned);
   const movePin = useHive((s) => s.movePin);
   const openProject = useHive((s) => s.openProject);
@@ -95,7 +100,10 @@ export function Rail({ current = null, home = false, hidden = false }: { current
     setFilterView(`${home} ${hidden}`);
     setFilter("");
   }
-  const shown = filterSections(keepPlaces(sections, holding ? held : null), filter, subs);
+  // The recent filter (7b.47): the pinned, the waiting and the current project always show.
+  const always = useMemo(() => new Set([...(pinned ?? []), ...waiting, ...(current !== null ? [current] : [])]), [pinned, waiting, current]);
+  const keeps = recentKeeper(recent, now, always, subs);
+  const shown = filterSections(keepSections(keepPlaces(sections, holding ? held : null), keeps), filter, subs);
   const toggle = () => {
     if (open) setFilter("");
     setRailOpen(!open);
@@ -284,8 +292,10 @@ export function Rail({ current = null, home = false, hidden = false }: { current
   // A group's heading (item 197): a click folds it; its menu renames, pins or deletes it.
   const matches = (t: Tile) => filterSections({ pinned: [t], live: [], rest: [] }, filter, subs).pinned.length > 0;
   const block = (b: RailBlock) => {
-    const tiles = b.tiles.filter(matches);
-    if (filter.trim() !== "" && tiles.length === 0) return null;
+    // A pinned group shows whole, as a pinned project does (7b.47).
+    const pinnedGroup = (pinned ?? []).includes(b.id);
+    const tiles = b.tiles.filter((t) => matches(t) && (pinnedGroup || keeps(t)));
+    if ((filter.trim() !== "" || recent.on) && tiles.length === 0) return null;
     const count = `${b.tiles.length} project${b.tiles.length === 1 ? "" : "s"}`;
     // What its projects are doing shows on its heading, so a folded group hides no project that
     // needs the user or runs (7b.21 review finding 1).
@@ -382,6 +392,22 @@ export function Rail({ current = null, home = false, hidden = false }: { current
           </svg>
         </button>
       </Tip>
+      <Tip text={recent.on ? `Projects active in the last ${daysWords(recent.days)}: click for all. Right-click to change the days.` : `All projects: click for those active in the last ${daysWords(recent.days)}. Right-click to change the days.`}>
+        <button
+          type="button"
+          className={`rail-toggle rail-recent${recent.on ? " on" : ""}`}
+          aria-pressed={recent.on}
+          aria-label={`Only projects active in the last ${daysWords(recent.days)}`}
+          onClick={() => void setRailRecent({ ...recent, on: !recent.on })}
+          onContextMenu={(e) => onContextMenu("recent", "recent", e)}
+          onKeyDown={(e) => onKeyDown("recent", "recent", e)}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="8" />
+            <path d="M12 8v4l3 2" />
+          </svg>
+        </button>
+      </Tip>
       {open && (
         <input
           className="rail-filter"
@@ -395,6 +421,7 @@ export function Rail({ current = null, home = false, hidden = false }: { current
         />
       )}
       {open && filter.trim() !== "" && groups.length === 0 && <p className="rail-none">No project matches</p>}
+      {open && filter.trim() === "" && recent.on && groups.length === 0 && <p className="rail-none">{`No project active in the last ${daysWords(recent.days)}`}</p>}
       {/* Chat (7b.40) is no project, so a filter of the projects hides it. */}
       {filter.trim() === "" && <RailChat current={current} open={open} />}
       {groups.map((g, i) => (
@@ -405,6 +432,23 @@ export function Rail({ current = null, home = false, hidden = false }: { current
           {g.name === "Pinned" && drag?.moved && drag.before === null && <span className="rail-drop-end" aria-hidden="true" />}
         </div>
       ))}
+      {menu && menu.kind === "recent" && (
+        <RecentMenu
+          menu={menu}
+          days={recent.days}
+          onPick={(days) => {
+            closeMenu(menu);
+            // Picking the days shows them (7b.47).
+            void setRailRecent({ on: true, days });
+          }}
+          onAll={() => {
+            closeMenu(menu);
+            void setRailRecent({ ...recent, on: false });
+          }}
+          all={!recent.on}
+          onClose={() => closeMenu(menu)}
+        />
+      )}
       {menu && menu.kind === "group" && menuGroup && (
         <GroupMenu
           menu={menu}
@@ -709,6 +753,37 @@ function GroupMenu({
             </button>
           </>
         )}
+      </div>
+    </>
+  );
+}
+
+/** The recent filter's menu (7b.47): the days it may show, and all projects. */
+function RecentMenu({ menu, days, all, onPick, onAll, onClose }: { menu: Menu; days: number; all: boolean; onPick: (days: number) => void; onAll: () => void; onClose: () => void }) {
+  return (
+    <>
+      <div className="rail-menu-catch" onPointerDown={onClose} onContextMenu={(e) => e.preventDefault()} />
+      <div
+        className="menu"
+        role="menu"
+        aria-label="Show projects active in"
+        style={{ position: "fixed", left: menu.x, top: menu.y }}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            // Before the window's Esc, which would leave the session.
+            e.preventDefault();
+            onClose();
+          }
+        }}
+      >
+        <button type="button" role="menuitemradio" aria-checked={all} autoFocus={all} onClick={onAll}>
+          All projects
+        </button>
+        {RAIL_RECENT_DAYS.map((d) => (
+          <button key={d} type="button" role="menuitemradio" aria-checked={!all && d === days} autoFocus={!all && d === days} onClick={() => onPick(d)}>
+            {`Active in the last ${daysWords(d)}`}
+          </button>
+        ))}
       </div>
     </>
   );

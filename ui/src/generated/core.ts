@@ -8,6 +8,7 @@ export const DEFAULT_HANDOFF_PROMPT = "Another model will continue this work in 
 export const OPTIMIZE_PROMPT_MAX = 8000;
 export const HANDOFF_PROMPT_MAX = 8000;
 export const RECENT_CALLS = 10;
+export const RAIL_RECENT_DAYS = [1, 3, 7, 14, 30];
 export const FOCUS_NEWEST = 12;
 export const IMAGE_MAX_BYTES = 5242880;
 export const PDF_MAX_BYTES = 33554432;
@@ -473,6 +474,11 @@ codexUsage?: CodexUsage | null,
  * Since version 2: whether the chat's rail is open, showing each project's name.
  */
 railOpen: boolean, 
+/**
+ * Since version 35 (7b.47, the user's request of 2026-12-13): whether the rail shows only the
+ * projects active within a number of days, and how many. All until the user switches it.
+ */
+railRecent: RailRecent, 
 /**
  * Since version 25 (7b.31, the user's request of 2026-11-12): whether a session or agent on a
  * local server shows its model's reasoning as it streams, in place of the Thinking row.
@@ -1750,6 +1756,12 @@ claudeAt: number,
  * A Codex session's mark ([`COMPACT_ATS`]): about 70% of the 258k window 0.177.3 reports.
  */
 codexAt: number, };
+
+export type RailRecent = { on: boolean, 
+/**
+ * One of [`RAIL_RECENT_DAYS`]; 7 until the user picks another.
+ */
+days: number, };
 
 export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
 

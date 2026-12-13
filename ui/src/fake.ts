@@ -814,6 +814,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       timelineZoom: null,
       planUsage: null,
       railOpen: false,
+      railRecent: { on: false, days: 7 },
       showThinking: false,
       compactBanner: false,
       promptSuggestions: false,
@@ -1481,6 +1482,12 @@ export function createFake(options: FakeOptions = {}): Fake {
     async setTasksFinishedShown(shown) {
       fake.calls.push(`setTasksFinishedShown ${shown}`);
       fake.settingsState = { ...fake.settingsState, tasksFinishedShown: shown };
+      return structuredClone(fake.settingsState);
+    },
+    async setRailRecent(recent) {
+      fake.calls.push(`setRailRecent ${JSON.stringify(recent)}`);
+      if (![1, 3, 7, 14, 30].includes(recent.days)) throw new Error("The rail shows projects active within [1, 3, 7, 14, 30] days.");
+      fake.settingsState = { ...fake.settingsState, railRecent: recent };
       return structuredClone(fake.settingsState);
     },
     async setRailOpen(open) {

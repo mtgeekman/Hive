@@ -82,6 +82,7 @@ import {
   type UserChange,
   type ElicitReply,
   type AutoCompact,
+  type RailRecent,
 } from "./generated/core";
 import { openCount } from "./tasks/lists";
 import { holders, isChat, isChatSession, samePath } from "./chats";
@@ -172,6 +173,7 @@ const NO_SETTINGS: Settings = {
   timelineZoom: null,
   planUsage: null,
   railOpen: false,
+  railRecent: { on: false, days: 7 },
   showThinking: false,
   compactBanner: false,
   promptSuggestions: false,
@@ -741,6 +743,8 @@ export type HiveStore = {
   setTimelineZoom(px: number): void;
   /** Opens the chat's rail to show each project's name, or closes it; remembered across restarts. */
   setRailOpen(open: boolean): void;
+  /** The rail's recent filter (7b.47): core refuses a day count it does not offer. */
+  setRailRecent(recent: RailRecent): Promise<void>;
   /** Hides or shows a project's sub-projects in the rail (7b.34), kept. */
   setSubprojectsHidden(key: string, hidden: boolean): void;
   /** Whether the Tasks pane shows finished phases (7b.34), kept. */
@@ -2891,6 +2895,10 @@ export const useHive = create<HiveStore>()((set, get) => {
       ipc()
         .setTasksFinishedShown(shown)
         .catch(() => undefined);
+    },
+    async setRailRecent(recent) {
+      pick({ railRecent: recent });
+      await kept(["railRecent"], () => ipc().setRailRecent(recent));
     },
     setRailOpen(open) {
       pick({ railOpen: open });

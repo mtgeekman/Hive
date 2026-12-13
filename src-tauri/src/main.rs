@@ -135,6 +135,7 @@ fn main() -> std::process::ExitCode {
                 commands::settings,
                 commands::set_timeline_zoom,
                 commands::set_rail_open,
+                commands::set_rail_recent,
                 commands::set_subprojects_hidden,
                 commands::set_tasks_finished_shown,
                 commands::set_show_thinking,

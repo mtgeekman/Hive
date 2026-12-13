@@ -2,7 +2,7 @@
 // then the live ones, then the rest, each by activity), the places it keeps while the user points
 // at it, and each project's code on the closed rail, unique among the projects shown.
 
-import type { RailGroup, Region, Tile } from "../generated/core";
+import type { RailGroup, RailRecent, Region, Tile } from "../generated/core";
 import { score } from "../palette/match";
 
 /** The most letters a code on the closed rail has: what a rail hex holds. */
@@ -192,4 +192,29 @@ export function railGroups(
     if (tiles.length > 0 || pins.has(r.id)) blocks.push({ id: r.id, name: r.name, region: true, folded: folds.has(r.id), tiles: recent(tiles) });
   }
   return { blocks, grouped };
+}
+
+const DAY_MS = 86_400_000;
+
+/**
+ * The rail's recent filter (7b.47, the user's request of 2026-12-13): with it on, whether a project
+ * shows. It shows when it, or one of its sub-projects, was active within the days set, runs a
+ * session, or is in `always` (the pinned, the waiting and the current project, the user's choice);
+ * off, every project shows.
+ */
+export function recentKeeper(recent: RailRecent | null | undefined, now: number, always: Set<string>, subs: Map<string, Tile[]> = new Map()): (t: Tile) => boolean {
+  if (!recent?.on) return () => true;
+  const since = now - recent.days * DAY_MS;
+  const own = (t: Tile) => always.has(t.key) || t.live > 0 || t.lastActiveMs >= since;
+  return (t) => own(t) || (subs.get(t.key) ?? []).some(own);
+}
+
+/** `sections` with only the projects `keeps` takes. */
+export function keepSections(sections: Sections, keeps: (t: Tile) => boolean): Sections {
+  return { pinned: sections.pinned.filter(keeps), live: sections.live.filter(keeps), rest: sections.rest.filter(keeps) };
+}
+
+/** A day count in words: "1 day", "7 days". */
+export function daysWords(days: number): string {
+  return `${days} day${days === 1 ? "" : "s"}`;
 }

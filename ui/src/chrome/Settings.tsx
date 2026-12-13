@@ -14,7 +14,8 @@ import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
 import { codexChoice, codexOf, effortLabel, effortLevels, MODES } from "../chat/live";
-import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_HANDOFF_PROMPT, DEFAULT_OPTIMIZE_PROMPT, HANDOFF_PROMPT_MAX, type ModelChoice, OPTIMIZE_PROMPT_MAX } from "../generated/core";
+import { AGENTS_RECENT_DEFAULT, AGENTS_RECENT_MAX, AGENTS_RECENT_MIN, CHAT_WIDTH_MAX, CHAT_WIDTH_MIN, COMPACT_AT_DEFAULT, COMPACT_AT_MAX, COMPACT_AT_MIN, DEFAULT_HANDOFF_PROMPT, DEFAULT_OPTIMIZE_PROMPT, HANDOFF_PROMPT_MAX, type ModelChoice, OPTIMIZE_PROMPT_MAX, RAIL_RECENT_DAYS } from "../generated/core";
+import { daysWords } from "../chat/railRules";
 import { errorText, ipc } from "../ipc";
 import { defaultShell, type SettingsSection, useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
@@ -595,7 +596,7 @@ export const SECTIONS = [
     ],
   },
   { id: "terminal", label: "Terminal", settings: ["Open and close the terminal", "New terminals run"] },
-  { id: "projects", label: "Projects", settings: ["Add project opens in", "New chats start in"] },
+  { id: "projects", label: "Projects", settings: ["Add project opens in", "New chats start in", "The rail shows"] },
   { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session", "What a handoff asks the session"] },
   { id: "features", label: "Features", settings: ["Task lists", "Notes", "Commands", "Git", "Preview"] },
   { id: "about", label: "About", settings: ["Version", "Hive's files", "Licences"] },
@@ -1047,6 +1048,33 @@ function ProjectsSettings() {
       </div>
       {folder !== null && <p className="settings-note">A folder that is gone by then is passed over: the picker opens where Windows would.</p>}
       <ChatFolderSetting />
+      <RailRecentSetting />
+    </>
+  );
+}
+
+/** The rail's recent filter (7b.47), as its clock button and that button's menu set it. */
+function RailRecentSetting() {
+  const recent = useHive((s) => s.settings?.railRecent ?? { on: false, days: 7 });
+  const setRailRecent = useHive((s) => s.setRailRecent);
+  return (
+    <>
+      <label className="settings-row">
+        <span>The rail shows</span>
+        <select
+          aria-label="The rail shows"
+          value={recent.on ? String(recent.days) : "all"}
+          onChange={(e) => void setRailRecent(e.target.value === "all" ? { ...recent, on: false } : { on: true, days: Number(e.target.value) })}
+        >
+          <option value="all">All projects</option>
+          {RAIL_RECENT_DAYS.map((d) => (
+            <option key={d} value={d}>
+              {`Projects active in the last ${daysWords(d)}`}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="settings-note">The clock button under the rail's arrow switches between all projects and the recent ones; right-click it to change the days. Pinned projects, a project running a session or waiting on you, and the one showing always stay.</p>
     </>
   );
 }

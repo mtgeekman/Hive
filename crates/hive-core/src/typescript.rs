@@ -176,6 +176,7 @@ pub fn typescript() -> String {
         crate::agents::AgentDraft::decl(&cfg),
         crate::settings::UsageGoal::decl(&cfg),
         crate::settings::AutoCompact::decl(&cfg),
+        crate::settings::RailRecent::decl(&cfg),
         crate::transcript::line::ModelSpend::decl(&cfg),
         crate::transcript::line::SessionCost::decl(&cfg),
         crate::spend::ProjectSpend::decl(&cfg),
@@ -246,6 +247,10 @@ pub fn typescript() -> String {
         crate::settings::HANDOFF_PROMPT_MAX
     );
     out += &format!("export const RECENT_CALLS = {RECENT_CALLS};\n");
+    out += &format!(
+        "export const RAIL_RECENT_DAYS = {:?};\n",
+        crate::settings::RAIL_RECENT_DAYS
+    );
     out += &format!("export const FOCUS_NEWEST = {NEWEST};\n");
     // The attachment limits the engine checks, so the composer checks the same (review R11).
     out += &format!("export const IMAGE_MAX_BYTES = {IMAGE_MAX_BYTES};\n");

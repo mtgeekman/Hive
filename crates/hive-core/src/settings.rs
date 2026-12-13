@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 34;
+pub const SETTINGS_VERSION: u32 = 35;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -63,6 +63,10 @@ pub struct Settings {
     /// Since version 2: whether the chat's rail is open, showing each project's name.
     #[serde(default)]
     pub rail_open: bool,
+    /// Since version 35 (7b.47, the user's request of 2026-12-13): whether the rail shows only the
+    /// projects active within a number of days, and how many. All until the user switches it.
+    #[serde(default)]
+    pub rail_recent: RailRecent,
     /// Since version 25 (7b.31, the user's request of 2026-11-12): whether a session or agent on a
     /// local server shows its model's reasoning as it streams, in place of the Thinking row.
     #[serde(default)]
@@ -366,6 +370,25 @@ pub const COMPACT_ATS: std::ops::RangeInclusive<u32> = 50_000..=2_000_000;
 /// What the suggestion starts at when the user turns it on: past 400k to 500k tokens is when
 /// people report compacting does better than waiting for a full context (the user, 2026-11-04).
 pub const COMPACT_AT_DEFAULT: u32 = 400_000;
+
+/// The day counts the rail's recent filter offers (7b.47, the user's choice of 2026-12-13).
+pub const RAIL_RECENT_DAYS: [u32; 5] = [1, 3, 7, 14, 30];
+
+/// The rail's recent filter (7b.47): on, the rail shows only the projects active within `days`,
+/// besides the pinned, the running or waiting and the current one, which always show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RailRecent {
+    pub on: bool,
+    /// One of [`RAIL_RECENT_DAYS`]; 7 until the user picks another.
+    pub days: u32,
+}
+
+impl Default for RailRecent {
+    fn default() -> Self {
+        Self { on: false, days: 7 }
+    }
+}
 
 /// The minutes a session may sit idle before Hive compacts it by itself (7b.47, t721): under the
 /// warm pool's 30, which would stop the process first.
@@ -737,6 +760,27 @@ mod tests {
         assert_eq!(before.settings().auto_compact, AutoCompact::default());
     }
 
+    /// 7b.47 (the user's request of 2026-12-13): the rail's recent filter is off at 7 days until
+    /// the user switches it, and kept; a version 34 file reads as the default.
+    #[test]
+    fn the_rails_recent_filter_is_all_at_seven_days_until_switched_and_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut store, _) = SettingsStore::load(dir.path());
+        assert_eq!(
+            store.settings().rail_recent,
+            RailRecent { on: false, days: 7 }
+        );
+        let set = RailRecent { on: true, days: 14 };
+        store.change(|s| s.rail_recent = set).unwrap();
+        let (again, _) = SettingsStore::load(dir.path());
+        assert_eq!(again.settings().rail_recent, set);
+        let old = tempfile::tempdir().unwrap();
+        fs::write(old.path().join(FILE), r#"{"version": 34}"#).unwrap();
+        let (before, notice) = SettingsStore::load(old.path());
+        assert_eq!(notice, None);
+        assert_eq!(before.settings().rail_recent, RailRecent::default());
+    }
+
     /// 7b.47 (t721): the idle minutes stay under the warm pool's 30, and each mark in the range
     /// the compact suggestion takes.
     #[test]
@@ -933,7 +977,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 34);
+        assert_eq!(SETTINGS_VERSION, 35);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

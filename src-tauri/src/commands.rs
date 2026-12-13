@@ -1067,6 +1067,16 @@ pub async fn set_rail_open(hive: Hold<'_>, open: bool) -> Result<Settings, Strin
         .await?
 }
 
+/// Sets the rail's recent filter (7b.47), refused for a day count it does not offer.
+#[tauri::command]
+pub async fn set_rail_recent(
+    hive: Hold<'_>,
+    recent: hive_core::settings::RailRecent,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_rail_recent(recent))
+        .await?
+}
+
 /// The messages the user typed and sent in an open session (Phase 7b.7): what the composer's Up,
 /// List and Down step through.
 #[tauri::command]

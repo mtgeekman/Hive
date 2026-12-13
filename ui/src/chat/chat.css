@@ -69,6 +69,11 @@
   outline: none;
 }
 
+.rail-toggle.rail-recent.on {
+  background: var(--honey-ground);
+  color: var(--honey-text);
+}
+
 .rail-group {
   width: 100%;
   display: flex;
