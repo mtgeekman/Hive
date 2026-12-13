@@ -323,7 +323,9 @@
       }
       return kids();
     };
-    const tidy = (t) => t.replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
+    // The page's own U+0001 and U+0002 go, since those mark where a heading starts (below).
+    const bare = (t) => t.replace(/[\x01\x02]/g, "");
+    const tidy = (t) => bare(t).replace(/[ \t]+\n/g, "\n").replace(/\n[ \t]+/g, "\n").replace(/[ \t]{2,}/g, " ").trim();
     const blocks = (el, out) => {
       let run = "";
       const flush = () => {
@@ -382,7 +384,7 @@
       }
       if (tag === "HR") return void out.push("---");
       if (tag === "PRE") {
-        const code = el.textContent.replace(/\n$/, "");
+        const code = bare(el.textContent).replace(/\n$/, "");
         const inner = el.querySelector("code");
         const lang = ((inner && inner.className) || "").match(/language-(\S+)/);
         const fence = code.includes("```") ? "````" : "```";

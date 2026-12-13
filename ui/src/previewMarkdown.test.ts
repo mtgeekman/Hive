@@ -147,4 +147,13 @@ describe("7b.47 t679: read_page as markdown", () => {
     expect(cut.markdown).toBe("# Hive guide");
     expect(cut.cut).toBe(true);
   });
+
+  // 7b.47 review: the converter marks where each heading starts with U+0001 and U+0002, so the
+  // same characters in the page's own text paired with a heading's mark, lost text and the
+  // heading's start, and one with no U+0002 after it looped for ever.
+  test("the page's own U+0001 and U+0002 are left out, in text and in a code block", () => {
+    document.body.innerHTML = "<main><p>a\x01b\x02</p><pre>x\x01y</pre><h2>Next</h2><p>c</p></main>";
+    expect(script().markdownView(1_000_000).markdown).toBe("ab\n\n```\nxy\n```\n\n## Next\n\nc");
+    expect(script().read(1_000_000, null, { outline: true }).text).toBe("  ## Next  [s1, 10 characters]");
+  });
 });
