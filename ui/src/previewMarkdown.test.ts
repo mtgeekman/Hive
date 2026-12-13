@@ -148,6 +148,18 @@ describe("7b.47 t679: read_page as markdown", () => {
     expect(cut.cut).toBe(true);
   });
 
+  // 7b.47 review: an outline read with a selector gives ids outside the main content, and a
+  // section read, which takes no selector, found none of them.
+  test("a section from an outline of a part outside the main content reads", () => {
+    document.body.innerHTML = "<aside><h2>Side</h2><p>Aside text</p></aside><main><h1>Main</h1><p>Body</p></main>";
+    const page = script();
+    expect(page.read(1_000_000, "aside", { outline: true }).text).toBe("  ## Side  [s1, 19 characters]");
+    const read = page.read(1_000_000, null, { section: "s1" });
+    expect(read.error).toBeUndefined();
+    expect(read.text).toContain("Aside text");
+    expect(page.read(1_000_000, null, { outline: true }).text).toBe("# Main  [s2, 12 characters]");
+  });
+
   // 7b.47 review: the converter marks where each heading starts with U+0001 and U+0002, so the
   // same characters in the page's own text paired with a heading's mark, lost text and the
   // heading's start, and one with no U+0002 after it looped for ever.
