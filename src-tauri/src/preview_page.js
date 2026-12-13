@@ -285,7 +285,7 @@
     const shown = (el) => {
       const style = getComputedStyle(el);
       // An element of display: contents has no box, but what it holds does (7b.47 review).
-      if (style.display === "contents") return true;
+      if (style.display === "contents") return style.visibility !== "hidden";
       if (!el.getClientRects().length) return false;
       return style.visibility !== "hidden" && style.display !== "none";
     };

@@ -154,7 +154,7 @@ describe("7b.47 t679: read_page as markdown", () => {
     Element.prototype.getClientRects = function (this: Element) {
       return (getComputedStyle(this).display === "contents" ? [] : [{}]) as unknown as DOMRectList;
     };
-    document.body.innerHTML = '<main><h1>Title</h1><div style="display:contents"><p>Inside</p></div><p style="display:none">Hidden</p></main>';
+    document.body.innerHTML = '<main><h1>Title</h1><div style="display:contents"><p>Inside</p></div><span style="display:contents;visibility:hidden">Unseen</span><p style="display:none">Hidden</p></main>';
     expect(script().markdownView(1_000_000).markdown).toBe("# Title\n\nInside");
   });
 
