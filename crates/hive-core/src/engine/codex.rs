@@ -543,6 +543,23 @@ impl CodexSession {
         Ok(vec![CodexEffect::Send(Outbound::Answer { id, result })])
     }
 
+    /// Whether `n` is about another thread than the session's, once it has one.
+    fn foreign(&self, n: &Notification) -> bool {
+        let thread_id = match n {
+            Notification::TurnStarted { thread_id, .. }
+            | Notification::TurnCompleted { thread_id, .. }
+            | Notification::ItemStarted { thread_id, .. }
+            | Notification::ItemCompleted { thread_id, .. }
+            | Notification::AgentMessageDelta { thread_id, .. }
+            | Notification::CommandOutputDelta { thread_id, .. }
+            | Notification::TokenUsage { thread_id, .. } => thread_id,
+            Notification::ThreadStarted { .. }
+            | Notification::RateLimits { .. }
+            | Notification::Other { .. } => return false,
+        };
+        self.thread.as_deref().is_some_and(|own| own != thread_id)
+    }
+
     /// One line from the process.
     pub(super) fn on_message(
         &mut self,
@@ -555,6 +572,9 @@ impl CodexSession {
                 let pending = id.as_u64().and_then(|n| self.pending.remove(&n));
                 self.answered(live, pending, result, error.map(|e| e.message), now)
             }
+            // A subagent's thread runs on its parent's process (c07): its turns, items and usage
+            // are not the session's (7b.47 review). Its requests still reach the session's cards.
+            Message::Notification(n) if self.foreign(&n) => Vec::new(),
             Message::Notification(n) => self.notified(live, n, now),
             Message::Request { id, request } => self.asked_of(live, id, request, now),
             Message::Unreadable { why, .. } => {

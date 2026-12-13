@@ -15,8 +15,13 @@ fn session() -> (CodexSession, LiveSession) {
 /// The thread made ready: initialize answered, then thread/resume (a new thread would wait for a
 /// message, 7b.29).
 fn ready() -> (CodexSession, LiveSession) {
+    ready_on("th-1")
+}
+
+/// `ready` on the thread a recording's lines name.
+fn ready_on(thread: &str) -> (CodexSession, LiveSession) {
     let mut codex = CodexSession::new(
-        Begin::Resume("th-1".into()),
+        Begin::Resume(thread.into()),
         "E:/p",
         TurnSettings::default(),
     );
@@ -24,12 +29,9 @@ fn ready() -> (CodexSession, LiveSession) {
     let _ = codex.spawned(&mut live, 7);
     let now = Instant::now();
     let _ = codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now);
-    let effects = codex.on_message(
-        &mut live,
-        parse(r#"{"id":2,"result":{"thread":{"id":"th-1"},"model":"gpt-5.6-luna"}}"#),
-        now,
-    );
-    assert!(effects.contains(&CodexEffect::Thread("th-1".into())));
+    let answer = json!({"id": 2, "result": {"thread": {"id": thread}, "model": "gpt-5.6-luna"}});
+    let effects = codex.on_message(&mut live, parse(&answer.to_string()), now);
+    assert!(effects.contains(&CodexEffect::Thread(thread.into())));
     (codex, live)
 }
 
@@ -1034,7 +1036,8 @@ fn t721_a_compaction_runs_as_a_turn_and_names_its_row_when_hives_own() {
         .iter()
         .position(|r| r["msg"]["method"] == "thread/compact/start")
         .expect("c21 compacts");
-    let (mut codex, mut live) = ready();
+    let thread = "01a26b4b-3770-7523-987d-54943af431fc";
+    let (mut codex, mut live) = ready_on(thread);
     let now = Instant::now();
     let usage = rows[..asked]
         .iter()
@@ -1050,7 +1053,7 @@ fn t721_a_compaction_runs_as_a_turn_and_names_its_row_when_hives_own() {
     assert_eq!(
         sent(&effects),
         vec![
-            json!({"jsonrpc": "2.0", "id": 3, "method": "thread/compact/start", "params": {"threadId": "th-1"}})
+            json!({"jsonrpc": "2.0", "id": 3, "method": "thread/compact/start", "params": {"threadId": thread}})
         ]
     );
     assert!(live.working());
@@ -1113,4 +1116,48 @@ fn t721_a_refused_compaction_says_why_and_tags_nothing() {
     let compacted = r#"{"method":"item/completed","params":{"threadId":"th-1","turnId":"t10","item":{"type":"contextCompaction","id":"c-later"}}}"#;
     let _ = codex.on_message(&mut live, parse(compacted), now);
     assert!(live.state.auto_compacted.is_empty());
+}
+
+/// 7b.47 review: a subagent's thread runs on its parent's process (c07), and its notifications
+/// went to the parent as its own: its turn's end set the parent idle mid-turn, its turn became the
+/// one Stop interrupts, and its token usage became the parent's context, which auto compact reads.
+#[test]
+fn a_subagents_notifications_are_not_its_parents() {
+    let file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.177.3/stream/c07-subagent.jsonl");
+    let parent = "01a26b03-77d8-7b52-9fbf-04fc3b7184a9";
+    let (mut codex, mut live) = ready_on(parent);
+    let now = Instant::now();
+    let mut parents = 0;
+    for line in std::fs::read_to_string(file).unwrap().lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        let msg = &row["msg"];
+        if row["dir"] != "out" || msg.get("method").is_none() {
+            continue;
+        }
+        let _ = codex.on_message(&mut live, parse(&msg.to_string()), now);
+        let own = msg["params"]["threadId"] == parent;
+        match msg["method"].as_str().unwrap() {
+            "thread/tokenUsage/updated" if own => {
+                parents += 1;
+                assert_eq!(
+                    live.context,
+                    msg["params"]["tokenUsage"]["last"]["totalTokens"].as_u64()
+                );
+            }
+            "thread/tokenUsage/updated" => assert_eq!(live.context, Some(13_308), "the parent's"),
+            "turn/completed" if !own => assert!(live.working(), "the parent's turn runs on"),
+            "turn/started" if !own => {
+                assert_eq!(
+                    codex.turn.as_deref(),
+                    Some("01a26b03-7814-7a92-ba5c-c1bc8574b771")
+                )
+            }
+            _ => {}
+        }
+    }
+    assert_eq!(
+        (parents, live.context, live.working()),
+        (4, Some(13_560), false)
+    );
 }
