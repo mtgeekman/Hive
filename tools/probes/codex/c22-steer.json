@@ -1,0 +1,13 @@
+{
+  "description": "Codex 0.177.3: a message slipped into the running turn (turn/steer), as Hive sends one typed or sent to an agent while a turn runs. A turn asked for a long answer is steered once its reply streams; the turn takes it and ends. A steer after the turn ended is refused, which Hive answers by sending the message as the next turn.",
+  "steps": [
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "untrusted", "sandbox": "read-only"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Write the numbers from 1 to 400, one per line, with nothing else."}]}, "keep": {"turn": "result.turn.id"}},
+    {"kind": "wait", "method": "item/agentMessage/delta", "timeout": 120},
+    {"method": "turn/steer", "params": {"threadId": "$thread", "expectedTurnId": "$turn", "input": [{"type": "text", "text": "Stop counting now. Reply with just the word heather."}]}},
+    {"kind": "turn", "timeout": 180},
+    {"method": "turn/steer", "params": {"threadId": "$thread", "expectedTurnId": "$turn", "input": [{"type": "text", "text": "Too late."}]}}
+  ]
+}
