@@ -14,7 +14,7 @@ const initial = useHive.getState();
 const A = "E:/a";
 const B = "E:/b";
 
-const notes = (name: string) => ({ text: "", link: `https://wiki.example/${name}`, commands: [], pressEnter: true, repo: `https://git.example/${name}` });
+const notes = (name: string) => ({ text: "", link: `http://localhost:8080/w/${name}`, commands: [], pressEnter: true, repo: `https://git.localhost/g/${name}` });
 
 beforeEach(() => {
   useHive.setState(initial, true);
