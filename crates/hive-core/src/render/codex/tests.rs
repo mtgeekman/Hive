@@ -708,3 +708,19 @@ fn t721_a_compaction_is_a_compaction_row_under_its_items_id() {
             .all(|t| !t.name.eq_ignore_ascii_case("contextCompaction"))
     );
 }
+
+/// An item of a kind Hive does not know comes from Codex's `item_completed`, so its row is done,
+/// never left running (the user's report, 2026-12-14: ImageView rows stuck on "running").
+#[test]
+fn an_unknown_items_row_is_done() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    let text = lines(&[item(json!({"type": "FuturePeek", "id": "p1", "what": "x"}))]);
+    std::fs::write(&path, &text).unwrap();
+    let items = open(&path).model().items();
+    let calls = tools(&items);
+    assert_eq!(calls.len(), 1, "{items:#?}");
+    assert_eq!(calls[0].name, "FuturePeek");
+    let result = calls[0].result.as_ref().expect("done, not running");
+    assert!(!result.is_error);
+}

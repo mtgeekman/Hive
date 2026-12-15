@@ -760,6 +760,9 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
         ),
         ThreadItem::Other { kind, id, raw } => {
             let id = id.as_ref()?;
+            // Read from Codex's `item_completed`: done, with nothing more to say, never running
+            // (the user's report, 2026-12-14).
+            let done = outcome("", false, source(OUTPUT), None, &time);
             (
                 id,
                 reply(vec![tool(
@@ -768,7 +771,7 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
                     None,
                     &raw.to_string(),
                     source(INPUT),
-                    None,
+                    Some(done),
                     &time,
                 )]),
             )
