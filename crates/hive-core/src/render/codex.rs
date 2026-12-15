@@ -74,7 +74,10 @@ pub(super) struct Codex {
     /// and picture count. A view's picture is in the output of the call it ran inside.
     views: BTreeSet<u64>,
     calls: BTreeMap<u64, String>,
-    outputs: BTreeMap<u64, (String, u64, u32)>,
+    /// Each call id's first call line, and its first output line with that line's length and
+    /// picture count (every output, so a call's span is known though it gave no picture).
+    call_at: HashMap<String, u64>,
+    outputs: HashMap<String, (u64, u64, u32)>,
 }
 
 /// A subagent, as the calls that reached it say.
@@ -165,55 +168,53 @@ impl Codex {
         self.items.get(&pos).or_else(|| self.notices.get(&pos))
     }
 
-    /// Where the picture an `ImageView` at `pos` showed the model is: the output of the call it
-    /// ran inside (the first output after it whose call came before it), and its place among
-    /// that output's pictures. Only when the views inside that call are as many as its pictures:
-    /// a script that viewed an image and gave none back would pair the rest wrongly.
+    /// Where the picture an `ImageView` at `pos` showed the model is: the output of the one call
+    /// that holds it (started before it, its output after it or not read yet), and its place
+    /// among that output's pictures. None when two calls hold it, as calls running side by side
+    /// do, since either output could have its picture (7b.48 review finding 5), nor when the
+    /// views inside the call are not as many as its pictures: a script that viewed an image and
+    /// gave none back would pair the rest wrongly.
     fn view_picture(&self, pos: u64) -> Option<PayloadRef> {
-        let (&out, (call, len, images)) = self
-            .outputs
-            .range(pos..)
-            .find(|(_, (call, _, _))| self.calls.range(..pos).any(|(_, id)| id == call))?;
-        let (&start, _) = self.calls.range(..pos).rev().find(|(_, id)| *id == call)?;
+        let mut holder: Option<(u64, &String)> = None;
+        for (&at, id) in self.calls.range(..pos) {
+            if self.outputs.get(id).is_some_and(|(out, _, _)| *out < pos) {
+                continue;
+            }
+            match holder {
+                Some((_, held)) if held != id => return None,
+                Some(_) => {}
+                None => holder = Some((at, id)),
+            }
+        }
+        let (_, id) = holder?;
+        let start = *self.call_at.get(id)?;
+        let &(out, len, images) = self.outputs.get(id)?;
         let inside: Vec<u64> = self.views.range(start..out).copied().collect();
-        if u32::try_from(inside.len()).ok()? != *images {
+        if u32::try_from(inside.len()).ok()? != images {
             return None;
         }
         let part = inside.iter().position(|&v| v == pos)?;
         Some(PayloadRef {
             offset: out,
-            len: *len,
+            len,
             block: IMAGE,
             part: Some(u32::try_from(part).ok()?),
         })
     }
 
-    /// A call or an output read at `pos`: the views between a call and its output show their
-    /// pictures now.
-    fn touch_views(&mut self, pos: u64) {
-        let Some(call) = self
-            .calls
-            .get(&pos)
-            .or_else(|| self.outputs.get(&pos).map(|(call, _, _)| call))
+    /// The call `id`'s line or its output was read: the views between them show their pictures
+    /// now. Nothing to do in a session that viewed no image (7b.48 review finding 6: each call
+    /// line scanned every earlier one).
+    fn touch_views(&mut self, id: &str) {
+        if self.views.is_empty() {
+            return;
+        }
+        let (Some(&start), Some(&(end, _, _))) = (self.call_at.get(id), self.outputs.get(id))
         else {
             return;
         };
-        let start = self
-            .calls
-            .iter()
-            .filter(|(_, id)| *id == call)
-            .map(|(&at, _)| at)
-            .min();
-        let end = self
-            .outputs
-            .iter()
-            .filter(|(_, (id, _, _))| id == call)
-            .map(|(&at, _)| at)
-            .max();
-        if let (Some(start), Some(end)) = (start, end) {
-            let inside: Vec<u64> = self.views.range(start..end).copied().collect();
-            self.touched.extend(inside);
-        }
+        let inside: Vec<u64> = self.views.range(start..end).copied().collect();
+        self.touched.extend(inside);
     }
 
     /// The item at `pos` as it stands now: a spawn's row with its agent's state, a viewed
@@ -411,20 +412,28 @@ impl Codex {
             Line::ModelToolCall { call_id, .. } => {
                 self.raw_tools.insert(pos);
                 if let Some(call) = call_id {
-                    self.calls.insert(pos, call);
-                    self.touch_views(pos);
+                    let first = self.call_at.entry(call.clone()).or_insert(pos);
+                    *first = (*first).min(pos);
+                    self.calls.insert(pos, call.clone());
+                    self.touch_views(&call);
                 }
                 Added::Nothing
             }
             Line::ModelToolOutput {
                 call_id: Some(call),
                 images,
-            } if images > 0 => {
-                self.outputs.insert(pos, (call, len, images));
-                self.touch_views(pos);
+            } => {
+                let first = self
+                    .outputs
+                    .entry(call.clone())
+                    .or_insert((pos, len, images));
+                if pos < first.0 {
+                    *first = (pos, len, images);
+                }
+                self.touch_views(&call);
                 Added::Nothing
             }
-            Line::ModelToolOutput { .. } => Added::Nothing,
+            Line::ModelToolOutput { call_id: None, .. } => Added::Nothing,
             Line::Item { item, .. } => {
                 let Some(id) = item.id().map(str::to_owned) else {
                     return Added::Nothing;
@@ -435,6 +444,8 @@ impl Codex {
                     Some(&at) => {
                         self.items.remove(&at);
                         self.typed_tools.remove(&at);
+                        // Nor a view there (7b.48 review finding 8).
+                        self.views.remove(&at);
                         Some(at)
                     }
                     None => None,

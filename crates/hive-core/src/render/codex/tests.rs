@@ -908,3 +908,57 @@ fn a_viewed_image_gets_its_picture_when_its_output_is_written() {
         "{changes:?}"
     );
 }
+
+/// 7b.48 review finding 5: a view inside two calls running side by side shows no picture, since
+/// either output could hold it; a call that ended before the view's does not count.
+#[test]
+fn r5_a_view_inside_two_calls_shows_no_picture_and_an_ended_call_does_not_count() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    let text = lines(&[
+        turn("u"),
+        tool_call("call_x"),
+        tool_call("call_a"),
+        view("exec-1", "one.png"),
+        tool_output("call_x", &["data:image/png;base64,WFhY"]),
+        tool_output("call_a", &["data:image/png;base64,QUFB"]),
+        tool_call("call_y"),
+        tool_output("call_y", &["data:image/png;base64,WVlZ"]),
+        tool_call("call_b"),
+        view("exec-2", "two.png"),
+        tool_output("call_b", &["data:image/png;base64,QkJC"]),
+    ]);
+    std::fs::write(&path, &text).unwrap();
+    assert_eq!(
+        pictures(&open(&path)),
+        vec![
+            vec![],
+            vec![("QkJC".to_owned(), Some("image/png".to_owned()))]
+        ]
+    );
+}
+
+/// 7b.48 review finding 8: a view's copy read before its earlier one, as reading newest first
+/// does, leaves no stale view behind to break the count.
+#[test]
+fn r8_a_views_later_copy_read_first_leaves_no_stale_view() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    let text = lines(&[
+        turn("u"),
+        tool_call("call_a"),
+        view("exec-1", "one.png"),
+        view("exec-1", "one.png"),
+        tool_output("call_a", &["data:image/png;base64,QUFB"]),
+    ]);
+    std::fs::write(&path, &text).unwrap();
+    let want = vec![vec![("QUFB".to_owned(), Some("image/png".to_owned()))]];
+    assert_eq!(pictures(&open(&path)), want);
+    for chunk in (40..600).step_by(20) {
+        assert_eq!(
+            pictures(&open_in(&path, chunk)),
+            want,
+            "read newest first, {chunk}"
+        );
+    }
+}
