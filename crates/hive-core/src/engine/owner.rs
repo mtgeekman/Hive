@@ -1980,21 +1980,44 @@ impl Owner {
         // Each told once: a Codex steer's answer comes once, a Claude message's join is counted
         // once however often the transcript says so.
         let codex = entry.codex.is_some();
-        let mut fresh = 0u32;
+        // Where each message sits among those sent, `None` once its copy has gone.
+        let sent_at =
+            |sent: &[super::SentPrompt], uuid: &str| sent.iter().position(|s| s.uuid == uuid);
+        let mut fresh = Vec::new();
         for message in messages {
+            let at = sent_at(&entry.live.state.sent, message);
             if entry.live.joined(message) || codex {
-                fresh += 1;
+                fresh.push(at);
             }
         }
+        let behind: Vec<Option<usize>> = self.runs.get(session).map_or_else(Vec::new, |run| {
+            run.waiting
+                .iter()
+                .map(|w| {
+                    w.message
+                        .as_deref()
+                        .and_then(|m| sent_at(&entry.live.state.sent, m))
+                })
+                .collect()
+        });
         let turn = entry.live.state.turns + u32::from(entry.live.working() && !ended);
         if let Some(run) = self.runs.get_mut(session) {
-            for wait in &mut run.waiting {
+            for (wait, at) in run.waiting.iter_mut().zip(behind) {
                 if wait.message.as_ref().is_some_and(|m| messages.contains(m)) {
                     wait.reply_turn = wait.reply_turn.min(turn);
                 } else if wait.message.is_some() && wait.reply_turn > turn {
                     // Sent behind it, its wait counted the joined message as a turn of its own
-                    // (7b.48 review finding 7).
-                    wait.reply_turn = wait.reply_turn.saturating_sub(fresh).max(turn);
+                    // (7b.48 review finding 7); one sent ahead did not (re-review finding 2).
+                    // Where either is no longer known, it counts as behind.
+                    let ahead = fresh
+                        .iter()
+                        .filter(|joined| match (joined, at) {
+                            (Some(joined), Some(at)) => *joined < at,
+                            _ => true,
+                        })
+                        .count();
+                    let ahead = u32::try_from(ahead).unwrap_or(u32::MAX);
+                    wait.reply_turn = wait.reply_turn.saturating_sub(ahead).max(turn);
                 }
             }
         }
@@ -3893,6 +3916,73 @@ mod agent_tests {
                 .unwrap();
         }
         assert_eq!(turns(&r), vec![1, 2]);
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.48 re-review finding 2: only a message sent behind the one that joined counted it as a
+    /// turn of its own. One sent ahead that did not join (a slash command waits for the turn's
+    /// end, p40) keeps its wait.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rr2_a_wait_ahead_of_a_message_that_joins_keeps_its_turn() {
+        let mut r = rig_on("p23-queued");
+        let task = AgentRunCall::Start {
+            model: server().id,
+            task: "Use the Bash tool to run exactly: sleep 8 && echo first  Then reply with its output.".into(),
+            mode: AgentMode::Everything,
+            cwd: None,
+            wait: None,
+        };
+        r.call_start("s1", task).await;
+        let agent = r.agent();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[&agent].live.state.jobs.is_empty()
+            && r.owner.entries[&agent].live.state.foreground.is_empty()
+        {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before the tool ran")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        for (request, text) in [
+            ("m1", "Reply with exactly: second"),
+            ("m2", "And then: third"),
+            ("m3", "And last: fourth"),
+        ] {
+            r.call(
+                request,
+                AgentRunCall::Message {
+                    id: agent.clone(),
+                    text: text.into(),
+                    wait: Some(agent_runs::REPLY_CHARS),
+                },
+            );
+        }
+        let second = r.owner.entries[&agent]
+            .live
+            .state
+            .sent
+            .iter()
+            .find(|s| s.text == "And then: third")
+            .unwrap()
+            .uuid
+            .clone();
+        let turns = |r: &Rig| -> Vec<u32> {
+            r.owner.runs[&agent]
+                .waiting
+                .iter()
+                .map(|w| w.reply_turn)
+                .collect()
+        };
+        assert_eq!(turns(&r), vec![2, 3, 4]);
+        r.owner
+            .command(Command::Joined(agent.clone(), vec![second]))
+            .unwrap();
+        assert_eq!(
+            turns(&r),
+            vec![2, 1, 3],
+            "m1 still owes its turn; m3 is one sooner"
+        );
         r.owner.stop(&agent, Instant::now());
     }
 
