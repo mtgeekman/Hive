@@ -402,6 +402,13 @@ forked?: boolean,
  */
 resumes?: number, 
 /**
+ * A subagent's own id, as its call's result names it (`agentId`), which is also its task's:
+ * a resume a SendMessage started reports it under the SendMessage's call, so the task lines
+ * are matched to the job by it too (the user's report, 2026-12-15). `None` until the result
+ * is read, and for the other kinds.
+ */
+agent?: string, 
+/**
  * A subagent's: the model its call asked for, when it named one (7b.45, t555); the model it
  * ran on is its own transcript's.
  */

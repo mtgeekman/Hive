@@ -1994,6 +1994,13 @@ impl Transcript {
                         };
                         let mut job = side_job(call, kind, state, time, ended);
                         job.resumes = resumed.map(|(_, n)| n);
+                        if kind == "agent" {
+                            job.agent = self
+                                .names
+                                .get(&call.id)
+                                .and_then(|t| self.call_agents.get(&t))
+                                .map(|&a| self.names.name(a).to_owned());
+                        }
                         if kind == "shell" {
                             job.task = result.and_then(|o| o.task.clone());
                         }
@@ -2867,6 +2874,7 @@ fn side_job(
         task: None,
         forked: None,
         resumes: None,
+        agent: None,
         model: call.asked_model.clone(),
     }
 }

@@ -10,7 +10,7 @@ import { type ReactNode, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { FilePane } from "./FilePane";
 import { useNow } from "../clock";
-import type { LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
+import type { LiveJob, LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
 import { ago } from "../hive/fade";
 import { processRuns, useHive } from "../store";
 import { relativePath, samePath } from "./format";
@@ -59,8 +59,13 @@ export function sideJobs(history: SideJob[], live: LiveState | undefined, up = t
 function withTaskLines(history: SideJob[], live: LiveState | undefined): SideJob[] {
   if (!live || live.jobs.length === 0) return history;
   const byCall = new Map(live.jobs.filter((j) => j.toolUseId).map((j) => [j.toolUseId!, j]));
+  // A subagent's task lines are its own id's; a resume reports them under the SendMessage call,
+  // which a process started after the launch never saw (the user's report, 2026-12-15).
+  const byAgent = new Map(live.jobs.filter((j) => j.kind === "agent").map((j) => [j.taskId, j]));
+  const matched = new Set<LiveJob>();
   const merged = history.map((job) => {
-    const now = byCall.get(job.id);
+    const now = byCall.get(job.id) ?? (job.agent ? byAgent.get(job.agent) : undefined);
+    if (now) matched.add(now);
     if (!now) return job;
     const task = job.task ?? (job.kind === "shell" ? now.taskId : null);
     if (job.state === "started") return { ...job, state: now.state, ended: job.ended ?? at(now.endedMs), task };
@@ -69,9 +74,8 @@ function withTaskLines(history: SideJob[], live: LiveState | undefined): SideJob
     const again = now.state === "started" && job.ended !== null && now.startedMs > Date.parse(job.ended);
     return again ? { ...job, state: "started", ended: null, task } : { ...job, task };
   });
-  const known = new Set(history.map((job) => job.id));
   const fresh: SideJob[] = live.jobs
-    .filter((job) => !job.toolUseId || !known.has(job.toolUseId))
+    .filter((job) => !matched.has(job))
     .map((job) => ({
       id: job.toolUseId ?? job.taskId,
       kind: job.kind,

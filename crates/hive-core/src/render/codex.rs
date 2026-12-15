@@ -272,6 +272,7 @@ impl Codex {
                     task: None,
                     forked: None,
                     resumes: None,
+                    agent: None,
                     model: None,
                 })
             })

@@ -45,6 +45,20 @@ describe("a resumed agent (item 245)", () => {
     expect(job?.state).toBe("done");
   });
 
+  // The user's report (2026-12-15): a process started after the launch sees only the resume's task
+  // lines, which name the SendMessage call. Matched by the agent's own id, the resume runs in the
+  // launch's job, with no second job whose transcript cannot be found.
+  test("a resume under a SendMessage's call runs in the job of the agent it names", () => {
+    const jobs = sideJobs([{ ...done, agent: "a1" }], live({ toolUseId: "t9" }));
+    expect(jobs).toHaveLength(1);
+    expect(jobs[0]).toMatchObject({ id: "t1", state: "started", ended: null });
+  });
+
+  test("a task line of another agent is a job of its own", () => {
+    const jobs = sideJobs([{ ...done, agent: "a2" }], live({ toolUseId: "t9" }));
+    expect(jobs.map((job) => job.id)).toEqual(["t9", "t1"]);
+  });
+
   test("the row says how many times", () => {
     expect(resumedText(undefined)).toBe("");
     expect(resumedText(1)).toBe(" · resumed once");

@@ -408,6 +408,7 @@ fn facts_come_from_the_active_branch() {
                 task: None,
                 forked: None,
                 resumes: None,
+                agent: None,
                 model: None
             },
             SideJob {
@@ -421,6 +422,7 @@ fn facts_come_from_the_active_branch() {
                 task: None,
                 forked: None,
                 resumes: None,
+                agent: Some("x".into()),
                 model: None
             },
         ]

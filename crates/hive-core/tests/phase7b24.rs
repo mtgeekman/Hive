@@ -101,6 +101,16 @@ fn a_resumed_agent_ends_at_the_notice_naming_its_resume() {
     assert_eq!(job.ended.as_deref(), at["timestamp"].as_str());
 }
 
+/// The user's report (2026-12-15): a resume's task lines name the SendMessage call, not the
+/// launch's (p48's stream: the same `task_id`, `toolu_01HW...`), so the job carries the agent's
+/// own id, its task's, for them to be matched by when the launch's were never seen live.
+#[test]
+fn an_agent_job_carries_its_own_id_from_its_launch() {
+    let (_dir, _path, open) = open(&until(first_end));
+    let jobs = open.model().facts().jobs;
+    assert_eq!(jobs[0].agent.as_deref(), Some("afd21181f22384486"));
+}
+
 /// Before any resume the job is the launch's, ended by its notice: an old valid input.
 #[test]
 fn an_agent_never_resumed_ends_at_its_own_notice() {
