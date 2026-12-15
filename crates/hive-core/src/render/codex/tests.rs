@@ -724,3 +724,26 @@ fn an_unknown_items_row_is_done() {
     let result = calls[0].result.as_ref().expect("done, not running");
     assert!(!result.is_error);
 }
+
+/// An image the model looked at (`view_image`) is a View image row naming the image, done (the
+/// user's 0.177.3 rollouts, 2026-12-14).
+#[test]
+fn an_image_view_is_a_done_row_naming_its_image() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    let text = lines(&[item(
+        json!({"type": "ImageView", "id": "exec-1", "path": "file:///F:/Game/.tools/test%20shot.png"}),
+    )]);
+    std::fs::write(&path, &text).unwrap();
+    let open = open(&path);
+    let items = open.model().items();
+    let calls = tools(&items);
+    assert_eq!(calls.len(), 1, "{items:#?}");
+    assert_eq!(calls[0].name, "View image");
+    assert_eq!(
+        calls[0].subject.as_deref(),
+        Some("F:/Game/.tools/test shot.png")
+    );
+    assert!(!calls[0].result.as_ref().expect("done").is_error);
+    assert_eq!(items[0].id, "codex:exec-1");
+}

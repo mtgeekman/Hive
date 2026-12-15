@@ -476,7 +476,8 @@ fn is_tool(item: &ThreadItem) -> bool {
         | ThreadItem::FileChange { .. }
         | ThreadItem::CollabAgentToolCall { .. }
         | ThreadItem::DynamicToolCall { .. }
-        | ThreadItem::ImageGeneration { .. } => true,
+        | ThreadItem::ImageGeneration { .. }
+        | ThreadItem::ImageView { .. } => true,
         ThreadItem::Other { kind, .. } => kind.ends_with("ToolCall"),
         ThreadItem::UserMessage { .. }
         | ThreadItem::AgentMessage { .. }
@@ -758,6 +759,19 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
                 summary: None,
             }),
         ),
+        // An image the model looked at: done once its item is (the user's report, 2026-12-14).
+        ThreadItem::ImageView { id, path } => (
+            id,
+            reply(vec![tool(
+                id.clone(),
+                "View image",
+                Some(subject(path)),
+                path,
+                source(INPUT),
+                Some(outcome(path, false, source(OUTPUT), None, &time)),
+                &time,
+            )]),
+        ),
         ThreadItem::Other { kind, id, raw } => {
             let id = id.as_ref()?;
             // Read from Codex's `item_completed`: done, with nothing more to say, never running
@@ -927,6 +941,7 @@ pub(crate) fn payload_text(line: &[u8], block: u32, part: Option<u32>) -> Option
             None => image_text(saved_path.as_deref(), revised_prompt.as_deref()),
         }),
         (ThreadItem::ImageGeneration { revised_prompt, .. }, INPUT) => revised_prompt,
+        (ThreadItem::ImageView { path, .. }, INPUT | OUTPUT) => Some(path),
         (ThreadItem::Other { raw, .. }, INPUT) => Some(raw.to_string()),
         _ => None,
     }

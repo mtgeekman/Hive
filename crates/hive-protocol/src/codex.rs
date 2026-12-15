@@ -238,6 +238,10 @@ pub enum ThreadItem {
     /// A compaction of the thread (0.177.3, probe c21): the stream's `contextCompaction`, a
     /// rollout's `ContextCompaction`, the user's or one Hive asked for (`thread/compact/start`).
     ContextCompaction { id: String },
+    /// An image the model looked at through Codex's `view_image` tool: a rollout's `ImageView`,
+    /// its `file://` address read as a path (seen in the user's 0.177.3 rollouts, 2026-12-14; no
+    /// probe records one, so the stream's name for it is not known and a live one stays `Other`).
+    ImageView { id: String, path: String },
     Other {
         kind: String,
         id: Option<String>,
@@ -380,7 +384,8 @@ impl ThreadItem {
             | ThreadItem::CollabAgentToolCall { id, .. }
             | ThreadItem::DynamicToolCall { id, .. }
             | ThreadItem::ImageGeneration { id, .. }
-            | ThreadItem::ContextCompaction { id } => Some(id),
+            | ThreadItem::ContextCompaction { id }
+            | ThreadItem::ImageView { id, .. } => Some(id),
             ThreadItem::Other { id, .. } => id.as_deref(),
         }
     }
@@ -415,6 +420,13 @@ impl ThreadItem {
         };
         match kind.as_str() {
             "ContextCompaction" => ThreadItem::ContextCompaction { id: id_text },
+            "ImageView" => match s("path") {
+                Some(path) => ThreadItem::ImageView {
+                    id: id_text,
+                    path: folder_of(&path),
+                },
+                None => other(),
+            },
             "UserMessage" => ThreadItem::UserMessage {
                 id: id_text,
                 text: texts("content").join("\n"),
