@@ -78,7 +78,7 @@ export function NotesButtons({ project, compact = false }: { project: string; co
           </button>
         </Tip>
       )}
-      {notes && repo && !compact && <RepoButton key={project} project={project} repo={repo} />}
+      {notes && repo && !compact && <RepoButton key={`repo ${project}`} project={project} repo={repo} />}
       {notes && (
         <Tip text="This project's notes, wiki link and repository link">
           <button type="button" className="button" aria-expanded={open} onClick={() => (open ? closeNotes() : openNotes(project))}>
