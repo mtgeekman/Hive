@@ -239,6 +239,10 @@ export function Composer({ session }: { session: string }) {
   const now = useNow();
   // Full access picked, waiting on the user's word (7b.29): Codex would never ask first.
   const [askFull, setAskFull] = useState(false);
+  // A Codex turn keeps the model, effort and preset it started with: a change made while it runs
+  // reaches Codex with the next message (`turn/start`), and the box says so until the turn ends.
+  // Held as the start of the turn it was made in, so the note goes with that turn.
+  const [takesNext, setTakesNext] = useState<number | null>(null);
   const [text, setTextOnly] = useState(() => typed.get(session) ?? "");
   const [attached, setAttached] = useState<Attached[]>(() => kept.get(session) ?? []);
   const [refused, setRefused] = useState<string | null>(null);
@@ -273,6 +277,11 @@ export function Composer({ session }: { session: string }) {
   }, []);
 
   const busy = working(live);
+  const turnStart = live?.turn.kind === "working" ? live.turn.sinceMs : null;
+  /** A pick made while a Codex turn runs, which that turn does not take. */
+  const later = () => {
+    if (codex && turnStart !== null) setTakesNext(turnStart);
+  };
   // A Code Mode session resumes only in a terminal (7b.33): its banner offers that.
   const codeMode = useHive((s) => s.facts[session]?.codeMode ?? false);
   const allowed = canSend(where) && !(codeMode && (live === undefined || live.process.kind === "asleep"));
@@ -714,6 +723,7 @@ export function Composer({ session }: { session: string }) {
             onClick={() => {
               setAskFull(false);
               setMode(session, FULL_ACCESS);
+              later();
             }}
           >
             Use Full access
@@ -721,6 +731,11 @@ export function Composer({ session }: { session: string }) {
           <button type="button" className="button" onClick={() => setAskFull(false)}>
             Keep {modes.find((m) => m.value === mode)?.label ?? "the current"}
           </button>
+        </div>
+      )}
+      {codex && turnStart !== null && takesNext === turnStart && (
+        <div className="composer-notice" role="status">
+          Codex takes the change from your next message: the turn running keeps the settings it started with.
         </div>
       )}
       {pastLimit && (
@@ -845,7 +860,13 @@ export function Composer({ session }: { session: string }) {
                 value={model}
                 disabled={!allowed}
                 onFocus={wantCodex}
-                onChange={(e) => (e.target.value === HANDOFF_CHOICE ? void askHandoff(session) : setModel(session, e.target.value))}
+                onChange={(e) => {
+                  if (e.target.value === HANDOFF_CHOICE) void askHandoff(session);
+                  else {
+                    setModel(session, e.target.value);
+                    later();
+                  }
+                }}
               >
                 {agy && !fresh ? (
                   // An Antigravity session lists agy's models only: its engine is its own (7b.38).
@@ -904,7 +925,10 @@ export function Composer({ session }: { session: string }) {
                 className="composer-select"
                 value={effort}
                 disabled={!allowed || efforts.length === 0}
-                onChange={(e) => setEffort(session, e.target.value)}
+                onChange={(e) => {
+                  setEffort(session, e.target.value);
+                  later();
+                }}
               >
                 <option value="">{efforts.length === 0 ? (agy ? "Default thinking" : "No effort levels") : agy ? "Default thinking" : "Default effort"}</option>
                 {efforts.map((level) => (
@@ -932,7 +956,10 @@ export function Composer({ session }: { session: string }) {
                 disabled={!allowed}
                 onChange={(e) => {
                   if (codex && e.target.value === FULL_ACCESS && mode !== FULL_ACCESS) setAskFull(true);
-                  else setMode(session, e.target.value);
+                  else {
+                    setMode(session, e.target.value);
+                    later();
+                  }
                 }}
               >
                 {shownModes.map((m) => (
