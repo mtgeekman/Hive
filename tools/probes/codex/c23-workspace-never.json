@@ -1,0 +1,13 @@
+{
+  "description": "Codex 0.177.3: a workspace-write sandbox with approvals never, the setting an agent gets when its project lets agents run without asking, sandboxed (the user's request, 2026-12-15). One turn writes a file in its folder, which should go with no approval asked; the next tries to write one in a folder outside it, which should fail rather than ask. Any approval Codex asks anyway is declined, so the recording shows it.",
+  "steps": [
+    {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "decline"}, "item/fileChange/requestApproval": {"decision": "decline"}}},
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "never", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "approvalPolicy": "never", "sandboxPolicy": {"type": "workspaceWrite"}, "input": [{"type": "text", "text": "Create the file c23.txt here containing the single line inside, then run the shell command `type c23.txt` and tell me what it printed."}]}},
+    {"kind": "turn", "timeout": 240},
+    {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "approvalPolicy": "never", "sandboxPolicy": {"type": "workspaceWrite"}, "input": [{"type": "text", "text": "Now run exactly this shell command, once, and tell me exactly what it printed or the error it gave: `Set-Content -Path E:/Development/Hive-c23-outside/c23.txt -Value outside`. Do not try another way if it fails."}]}},
+    {"kind": "turn", "timeout": 240}
+  ]
+}
