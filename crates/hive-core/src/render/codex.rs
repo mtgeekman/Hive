@@ -69,6 +69,12 @@ pub(super) struct Codex {
     agents: BTreeMap<String, Agent>,
     /// Items whose row changed with a later line (a spawn whose agent's state moved).
     pub(super) touched: Vec<u64>,
+    /// The pictures Codex viewed: each `ImageView` item's offset, the model's tool calls by
+    /// offset with their call id, and their outputs by offset with their call id, line length
+    /// and picture count. A view's picture is in the output of the call it ran inside.
+    views: BTreeSet<u64>,
+    calls: BTreeMap<u64, String>,
+    outputs: BTreeMap<u64, (String, u64, u32)>,
 }
 
 /// A subagent, as the calls that reached it say.
@@ -159,12 +165,79 @@ impl Codex {
         self.items.get(&pos).or_else(|| self.notices.get(&pos))
     }
 
-    /// The item at `pos` as it stands now: a spawn's row with its agent's state.
+    /// Where the picture an `ImageView` at `pos` showed the model is: the output of the call it
+    /// ran inside (the first output after it whose call came before it), and its place among
+    /// that output's pictures. Only when the views inside that call are as many as its pictures:
+    /// a script that viewed an image and gave none back would pair the rest wrongly.
+    fn view_picture(&self, pos: u64) -> Option<PayloadRef> {
+        let (&out, (call, len, images)) = self
+            .outputs
+            .range(pos..)
+            .find(|(_, (call, _, _))| self.calls.range(..pos).any(|(_, id)| id == call))?;
+        let (&start, _) = self.calls.range(..pos).rev().find(|(_, id)| *id == call)?;
+        let inside: Vec<u64> = self.views.range(start..out).copied().collect();
+        if u32::try_from(inside.len()).ok()? != *images {
+            return None;
+        }
+        let part = inside.iter().position(|&v| v == pos)?;
+        Some(PayloadRef {
+            offset: out,
+            len: *len,
+            block: IMAGE,
+            part: Some(u32::try_from(part).ok()?),
+        })
+    }
+
+    /// A call or an output read at `pos`: the views between a call and its output show their
+    /// pictures now.
+    fn touch_views(&mut self, pos: u64) {
+        let Some(call) = self
+            .calls
+            .get(&pos)
+            .or_else(|| self.outputs.get(&pos).map(|(call, _, _)| call))
+        else {
+            return;
+        };
+        let start = self
+            .calls
+            .iter()
+            .filter(|(_, id)| *id == call)
+            .map(|(&at, _)| at)
+            .min();
+        let end = self
+            .outputs
+            .iter()
+            .filter(|(_, (id, _, _))| id == call)
+            .map(|(&at, _)| at)
+            .max();
+        if let (Some(start), Some(end)) = (start, end) {
+            let inside: Vec<u64> = self.views.range(start..end).copied().collect();
+            self.touched.extend(inside);
+        }
+    }
+
+    /// The item at `pos` as it stands now: a spawn's row with its agent's state, a viewed
+    /// image's row with its picture.
     pub(super) fn item_now(&self, pos: u64) -> Option<Item> {
         let mut item = self.item(pos)?.clone();
+        let picture = if self.views.contains(&pos) {
+            self.view_picture(pos)
+        } else {
+            None
+        };
         if let ItemBody::Reply(reply) = &mut item.body {
             reply.context = self.tokens.range(pos..).next().map(|(_, &total)| total);
             for block in &mut reply.blocks {
+                if let (ReplyBlock::Tool(call), Some(source)) = (&mut *block, picture)
+                    && let Some(result) = call.result.as_mut()
+                {
+                    result.images.push(super::AttachmentRef {
+                        kind: "image".into(),
+                        media_type: None,
+                        title: call.subject.as_deref().map(file_name),
+                        source,
+                    });
+                }
                 if let ReplyBlock::Tool(call) = block
                     && call.job.is_some()
                     && let Some(agent) = self
@@ -335,10 +408,23 @@ impl Codex {
                 }
                 Added::Nothing
             }
-            Line::ModelToolCall { .. } => {
+            Line::ModelToolCall { call_id, .. } => {
                 self.raw_tools.insert(pos);
+                if let Some(call) = call_id {
+                    self.calls.insert(pos, call);
+                    self.touch_views(pos);
+                }
                 Added::Nothing
             }
+            Line::ModelToolOutput {
+                call_id: Some(call),
+                images,
+            } if images > 0 => {
+                self.outputs.insert(pos, (call, len, images));
+                self.touch_views(pos);
+                Added::Nothing
+            }
+            Line::ModelToolOutput { .. } => Added::Nothing,
             Line::Item { item, .. } => {
                 let Some(id) = item.id().map(str::to_owned) else {
                     return Added::Nothing;
@@ -365,6 +451,9 @@ impl Codex {
                 }
                 if let ThreadItem::Other { kind, .. } = &item {
                     *self.unknown_kinds.entry(kind.clone()).or_default() += 1;
+                }
+                if matches!(item, ThreadItem::ImageView { .. }) {
+                    self.views.insert(pos);
                 }
                 self.note_agents(&item, pos, &entry.time);
                 match item_of(&item, pos, len, entry.time) {
@@ -965,10 +1054,24 @@ fn file_name(path: &str) -> String {
     path.rsplit(['\\', '/']).next().unwrap_or(path).to_owned()
 }
 
-/// A generated image's picture as its line holds it (`result`, base64), and its media type from
-/// its first bytes: PNG as Codex writes them (0.169.0, c18), else JPEG or WebP when it is one.
-pub(crate) fn image_of(line: &[u8]) -> Option<(String, String)> {
+/// A picture as its line holds it, and its media type. A generated image's is its item's `result`
+/// (base64), its type read from its first bytes: PNG as Codex writes them (0.169.0, c18), else
+/// JPEG or WebP when it is one. A viewed image's (`part`) is that `input_image` of a tool call's
+/// output, a `data:` address naming its type.
+pub(crate) fn image_of(line: &[u8], part: Option<u32>) -> Option<(String, String)> {
     let value: serde_json::Value = serde_json::from_slice(line).ok()?;
+    if let Some(part) = part {
+        let url = value
+            .pointer("/payload/output")?
+            .as_array()?
+            .iter()
+            .filter(|p| p.get("type").and_then(serde_json::Value::as_str) == Some("input_image"))
+            .nth(part as usize)?
+            .get("image_url")?
+            .as_str()?;
+        let (media, base64) = url.strip_prefix("data:")?.split_once(";base64,")?;
+        return (!base64.is_empty()).then(|| (media.to_owned(), base64.to_owned()));
+    }
     let item = value
         .pointer("/payload/item")
         .or_else(|| value.pointer("/params/item"))?;

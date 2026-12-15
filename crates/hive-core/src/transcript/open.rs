@@ -322,7 +322,7 @@ impl OpenTranscript {
             let line = self.bytes_at(source)?;
             // A generated image's picture, from its line (7b.32).
             if source.block == crate::render::codex::IMAGE {
-                return crate::render::codex::image_of(&line)
+                return crate::render::codex::image_of(&line, source.part)
                     .map(|(media_type, base64)| Payload::Data {
                         media_type: Some(media_type),
                         base64,

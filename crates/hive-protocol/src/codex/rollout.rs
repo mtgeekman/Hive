@@ -55,6 +55,15 @@ pub enum Line {
     /// how an older Codex keeps the calls it wrote no typed item for (0.104 writes none).
     ModelToolCall {
         name: Option<String>,
+        /// What its output names it by.
+        call_id: Option<String>,
+    },
+    /// A tool call's output as the model was given it (`function_call_output` or
+    /// `custom_tool_call_output`): its call, and how many pictures it holds (`input_image`), which
+    /// is how an image Codex viewed reaches the model (0.177.3, the user's rollouts of 2026-11-25).
+    ModelToolOutput {
+        call_id: Option<String>,
+        images: u32,
     },
     /// A line Hive does not read: its `type` (and an `event_msg`'s payload type, `event_msg:x`).
     Other {
@@ -208,7 +217,25 @@ fn line_of(value: &Value) -> Line {
                 .and_then(|(approval, sandbox)| super::Preset::recorded(&approval, sandbox)),
         },
         "response_item" => match s("type").as_deref() {
-            Some("function_call" | "custom_tool_call") => Line::ModelToolCall { name: s("name") },
+            Some("function_call" | "custom_tool_call") => Line::ModelToolCall {
+                name: s("name"),
+                call_id: s("call_id"),
+            },
+            Some("function_call_output" | "custom_tool_call_output") => Line::ModelToolOutput {
+                call_id: s("call_id"),
+                images: payload
+                    .get("output")
+                    .and_then(Value::as_array)
+                    .map_or(0, |parts| {
+                        let n = parts
+                            .iter()
+                            .filter(|p| {
+                                p.get("type").and_then(Value::as_str) == Some("input_image")
+                            })
+                            .count();
+                        u32::try_from(n).unwrap_or(u32::MAX)
+                    }),
+            },
             Some(kind) => Line::Other {
                 kind: format!("response_item:{kind}"),
             },
@@ -498,11 +525,14 @@ mod tests {
         assert!(
             lines
                 .iter()
-                .any(|l| matches!(l, Line::ModelToolCall { name: Some(_) }))
+                .any(|l| matches!(l, Line::ModelToolCall { name: Some(_), .. }))
         );
         assert_eq!(
             read(r#"{"type":"response_item","payload":{"type":"function_call","name":"shell","call_id":"c"}}"#).line,
-            Line::ModelToolCall { name: Some("shell".into()) }
+            Line::ModelToolCall {
+                name: Some("shell".into()),
+                call_id: Some("c".into())
+            }
         );
         assert_eq!(
             read(r#"{"type":"response_item","payload":{"type":"message","role":"user"}}"#).line,

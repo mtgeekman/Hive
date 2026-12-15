@@ -547,11 +547,14 @@ fn an_images_media_type_is_read_from_its_first_bytes() {
             .to_string()
             .into_bytes()
     };
-    assert_eq!(image_of(&line("iVBORw0KGgo")).unwrap().0, "image/png");
-    assert_eq!(image_of(&line("/9j/4AAQ")).unwrap().0, "image/jpeg");
-    assert_eq!(image_of(&line("UklGRlYAAABXRUJQ")).unwrap().0, "image/webp");
-    assert_eq!(image_of(&line("")), None);
-    assert_eq!(image_of(b"not json"), None);
+    assert_eq!(image_of(&line("iVBORw0KGgo"), None).unwrap().0, "image/png");
+    assert_eq!(image_of(&line("/9j/4AAQ"), None).unwrap().0, "image/jpeg");
+    assert_eq!(
+        image_of(&line("UklGRlYAAABXRUJQ"), None).unwrap().0,
+        "image/webp"
+    );
+    assert_eq!(image_of(&line(""), None), None);
+    assert_eq!(image_of(b"not json", None), None);
 }
 
 /// 7b.32 review finding 2: a failed image's whole result, read again, is why it failed, as its
@@ -746,4 +749,162 @@ fn an_image_view_is_a_done_row_naming_its_image() {
     );
     assert!(!calls[0].result.as_ref().expect("done").is_error);
     assert_eq!(items[0].id, "codex:exec-1");
+}
+
+fn tool_call(call: &str) -> serde_json::Value {
+    json!({"timestamp": "t", "type": "response_item", "payload": {"type": "custom_tool_call", "name": "exec", "call_id": call, "input": "image((await tools.view_image({path})).image_url)"}})
+}
+
+fn tool_output(call: &str, pictures: &[&str]) -> serde_json::Value {
+    let mut output = vec![json!({"type": "input_text", "text": "Script completed"})];
+    output.extend(
+        pictures
+            .iter()
+            .map(|url| json!({"type": "input_image", "image_url": url, "detail": "original"})),
+    );
+    json!({"timestamp": "t", "type": "response_item", "payload": {"type": "custom_tool_call_output", "call_id": call, "output": output}})
+}
+
+fn view(id: &str, name: &str) -> serde_json::Value {
+    item(json!({"type": "ImageView", "id": id, "path": format!("file:///E:/p/{name}")}))
+}
+
+/// The pictures on each View image row, by row.
+fn pictures(open: &OpenTranscript) -> Vec<Vec<(String, Option<String>)>> {
+    let items = open.model().items();
+    tools(&items)
+        .iter()
+        .filter(|c| c.name == "View image")
+        .map(|c| {
+            c.result
+                .as_ref()
+                .unwrap()
+                .images
+                .iter()
+                .map(|p| match open.payload(p.source).unwrap() {
+                    Payload::Data { media_type, base64 } => (base64, media_type),
+                    other => panic!("{other:?}"),
+                })
+                .collect()
+        })
+        .collect()
+}
+
+/// The user's request (2026-12-14): a View image row shows the picture the model was given, read
+/// from the output of the call it ran inside (the user's 0.177.3 rollouts: `ImageView` items,
+/// then the call's output holding each as an `input_image` `data:` address), in their order,
+/// whichever way the file is read.
+#[test]
+fn a_viewed_image_shows_the_picture_its_calls_output_gave_the_model() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    let text = lines(&[
+        turn("u"),
+        tool_call("call_a"),
+        view("exec-1", "one.png"),
+        view("exec-2", "two.jpg"),
+        tool_output(
+            "call_a",
+            &[
+                "data:image/png;base64,iVBORw0KGgo",
+                "data:image/jpeg;base64,/9j/4AAQ",
+            ],
+        ),
+    ]);
+    std::fs::write(&path, &text).unwrap();
+    let want = vec![
+        vec![("iVBORw0KGgo".to_owned(), Some("image/png".to_owned()))],
+        vec![("/9j/4AAQ".to_owned(), Some("image/jpeg".to_owned()))],
+    ];
+    assert_eq!(pictures(&open(&path)), want);
+    assert_eq!(pictures(&open_in(&path, 300)), want, "read newest first");
+    let items = open(&path).model().items();
+    let title = tools(&items)[0].result.as_ref().unwrap().images[0]
+        .title
+        .clone();
+    assert_eq!(title.as_deref(), Some("one.png"));
+}
+
+/// A View image row shows no picture rather than maybe another's: when its call's output holds
+/// none, or fewer than the views inside the call (a script that gave back only some), or when
+/// no call holds it.
+#[test]
+fn a_viewed_image_shows_no_picture_it_cannot_pair() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    let text = lines(&[
+        turn("u"),
+        view("exec-0", "alone.png"),
+        tool_call("call_a"),
+        view("exec-1", "one.png"),
+        tool_output("call_a", &[]),
+        tool_call("call_b"),
+        view("exec-2", "two.png"),
+        view("exec-3", "three.png"),
+        tool_output("call_b", &["data:image/png;base64,iVBORw0KGgo"]),
+    ]);
+    std::fs::write(&path, &text).unwrap();
+    let none: Vec<Vec<(String, Option<String>)>> = vec![vec![]; 4];
+    assert_eq!(pictures(&open(&path)), none);
+}
+
+/// A tool call's output line reads as its call and the pictures it holds.
+#[test]
+fn a_tool_outputs_line_names_its_call_and_counts_its_pictures() {
+    let read = |v: serde_json::Value| hive_protocol::codex::rollout::read(&v.to_string()).line;
+    assert_eq!(
+        read(tool_output(
+            "c",
+            &["data:image/png;base64,AA", "data:image/png;base64,BB"]
+        )),
+        hive_protocol::codex::rollout::Line::ModelToolOutput {
+            call_id: Some("c".into()),
+            images: 2
+        }
+    );
+    assert_eq!(
+        read(
+            json!({"type": "response_item", "payload": {"type": "function_call_output", "call_id": "d", "output": "plain text"}})
+        ),
+        hive_protocol::codex::rollout::Line::ModelToolOutput {
+            call_id: Some("d".into()),
+            images: 0
+        }
+    );
+}
+
+/// As the session runs, a View image row is read before its call's output is written: the
+/// output's growth sends the row again, with its picture.
+#[test]
+fn a_viewed_image_gets_its_picture_when_its_output_is_written() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("rollout-x.jsonl");
+    std::fs::write(
+        &path,
+        lines(&[turn("u"), tool_call("call_a"), view("exec-1", "one.png")]),
+    )
+    .unwrap();
+    let mut open = open(&path);
+    assert_eq!(pictures(&open), vec![vec![]]);
+    use std::io::Write;
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(
+            lines(&[tool_output(
+                "call_a",
+                &["data:image/png;base64,iVBORw0KGgo"],
+            )])
+            .as_bytes(),
+        )
+        .unwrap();
+    let changes = open.read_growth().unwrap();
+    assert!(
+        changes.iter().any(|c| matches!(c, Change::Upsert { item }
+            if item.id == "codex:exec-1"
+                && matches!(&item.body, ItemBody::Reply(r) if matches!(&r.blocks[0],
+                    ReplyBlock::Tool(t) if t.result.as_ref().is_some_and(|o| o.images.len() == 1))))),
+        "{changes:?}"
+    );
 }
