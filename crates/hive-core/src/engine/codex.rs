@@ -370,7 +370,8 @@ impl CodexSession {
 
     /// Compacts the thread (7b.47, t721; probe c21 on 0.177.3): Codex runs it as a turn of its own,
     /// whose `contextCompaction` item is the compaction. Refused while the thread is not ready, a
-    /// turn runs or a message waits for one.
+    /// turn runs or a message waits for one, a steer not yet answered included (7b.48 re-review
+    /// finding 4).
     pub(super) fn compact(
         &mut self,
         live: &mut LiveSession,
@@ -381,7 +382,7 @@ impl CodexSession {
             || self
                 .pending
                 .values()
-                .any(|p| matches!(p, Pending::Turn | Pending::Compact));
+                .any(|p| matches!(p, Pending::Turn | Pending::Compact | Pending::Steer { .. }));
         let (true, false, Some(thread)) = (self.ready, busy, self.thread.clone()) else {
             return Err("The thread is not ready, or a turn runs.".into());
         };

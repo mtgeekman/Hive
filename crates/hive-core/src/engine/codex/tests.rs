@@ -1461,6 +1461,20 @@ fn rr1_a_steer_answered_after_the_turns_end_says_its_turn_ended() {
     assert!(live.working(), "u3 went as the next turn");
 }
 
+/// 7b.48 re-review finding 4: between a turn's end and the answer to a steer sent in it, the
+/// message may yet want a turn of its own, so no compaction starts ahead of it.
+#[test]
+fn rr4_no_compaction_starts_while_a_steer_waits_for_its_answer() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let _ = codex.on_message(&mut live, parse(T1_ENDS), now);
+    assert!(!live.working());
+    assert!(codex.compact(&mut live, now).is_err());
+}
+
 /// 7b.48 review finding 4: a steer Codex took whose turn ended with no item for it (a Stop before
 /// the model's next step) names no later message's item.
 #[test]
