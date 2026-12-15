@@ -3,6 +3,29 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.23.0 (2026-12-15)
+
+Hive 0.23.0 lets a message you send while Codex works join the turn it is running, as Claude Code's do, and shows the picture behind a Codex View image row.
+
+- **Codex takes a message mid-turn**: a message you send, or an agent's message to a Codex agent, while Codex is working now joins the turn it is running, so Codex reads it at its next step instead of after it finishes. A wait on that message hears the reply of the turn it joined
+- **Codex's View image** rows name the image and show the picture the model was given, as Claude Code's image reads do
+- **A Codex pick made mid-turn**: changing the model, effort or mode while a Codex turn runs says it applies from your next message, since the running turn keeps the settings it started with
+- **Coming back to a project** opens the session last open there, so a Codex agent's tab no longer comes back to an empty Active agents pane
+- **The header** shows one Spend chip again; switching projects could leave a copy of it behind each time
+- **Codex**: an item of a kind Hive does not know no longer shows as running forever
+- serde_json and minimatch updated for four advisories
+- Tested on Claude Code 2.1.346, Codex 0.177.3 and Antigravity 1.5.30
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332 and 2.1.346, and shows a banner on any other version. It is tested on Codex 0.167.2, 0.169.0 and 0.177.3, and on Antigravity 1.5.18, 1.5.21, 1.5.23, 1.5.24 and 1.5.30.
+
 ## 0.22.0 (2026-12-13)
 
 Hive 0.22.0 can suggest your next message and compact an idle session by itself, narrows the rail to the projects you are working on, and lets a session read a page as markdown, by its headings.

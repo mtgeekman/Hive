@@ -58,7 +58,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 ### Your own models, Codex and Antigravity
 
 - **Your own model servers**, added in Settings' Local models: an address, a model id and a context window, with the key kept in the Windows Credential Manager and never in Hive's files, and a Test button. A new session's model picker lists them beside Claude's models. A session on one runs your own `claude` against the server, counts tokens rather than dollars, and offers no Auto mode. Sessions at once caps how many run on a server: an idle one stops to make room, and a start is refused when every one is busy. Show thinking on the Thinking row streams the model's reasoning as it writes.
-- **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions, questions and running an MCP server's tool (Always remembers it for the session), stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. An image Codex generates shows in the chat as a row with its picture. Codex sessions take text only for now, and count tokens rather than dollars.
+- **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions, questions and running an MCP server's tool (Always remembers it for the session), stops and resumes, with its model, effort and one of Read only, Default and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. An image Codex generates shows in the chat as a row with its picture, and so does one it views. A message you send while Codex works joins the turn it is running, which Codex reads at its next step; a model, effort or mode you pick mid-turn applies from your next message. Codex sessions take text only for now, and count tokens rather than dollars.
 - **Antigravity sessions**, with Google's Antigravity CLI (`agy`) installed and logged in. The model picker lists agy's models, thinking levels and modes, and Hive talks to `agy acp` as an ACP client, with all of Hive's tools in the session. Hive keeps its own copy of each session's rows, so a past one opens with nothing started; Load conversation (or Load again) replays agy's own record, Fork starts a new session from one, and Remove from Hive takes one off Hive's list, its copies to the Recycle Bin, while agy keeps the conversation. Images agy makes show under the reply. Antigravity's limits show in the top bar, read after a turn from `agy usage`. A helper agy starts of its own shows in Active agents while it runs.
 - **Continue on another model:** a session writes a handoff you can edit, and a new session starts with it on any Claude model, server or Codex model. The prompt it asks with is yours to change in Settings.
 - **Agents on other models:** a session can start an agent on one of your servers, a Codex model or an Antigravity model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents, whose bar shows how much context the agent is using (against the server's window for a local one), and an agent's session stays off the project's session tabs; a folder holding only agents' sessions doesn't show as a project of its own.
@@ -112,10 +112,12 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 772 ms | 800 ms |
-| Switching view | 45 ms | 50 ms |
-| Opening a session, to its newest row | 182 ms | 300 ms |
-| Memory with 10 sessions open | 255 MB | 400 MB |
+| Launch to interactive | 883 ms | 800 ms |
+| Switching view | 48 ms | 50 ms |
+| Opening a session, to its newest row | 273 ms | 300 ms |
+| Memory with 10 sessions open | 280 MB | 400 MB |
+
+Launch is over its budget for now: the previous release, timed in the same run, was over by as much, and the next round of work looks into why.
 
 ## Getting started
 
