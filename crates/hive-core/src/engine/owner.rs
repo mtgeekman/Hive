@@ -1975,14 +1975,24 @@ impl Owner {
         let Some(entry) = self.entries.get_mut(session) else {
             return;
         };
+        // Each told once: a Codex steer's answer comes once, a Claude message's join is counted
+        // once however often the transcript says so.
+        let codex = entry.codex.is_some();
+        let mut fresh = 0u32;
         for message in messages {
-            entry.live.joined(message);
+            if entry.live.joined(message) || codex {
+                fresh += 1;
+            }
         }
         let turn = entry.live.state.turns + u32::from(entry.live.working());
         if let Some(run) = self.runs.get_mut(session) {
             for wait in &mut run.waiting {
                 if wait.message.as_ref().is_some_and(|m| messages.contains(m)) {
                     wait.reply_turn = wait.reply_turn.min(turn);
+                } else if wait.message.is_some() && wait.reply_turn > turn {
+                    // Sent behind it, its wait counted the joined message as a turn of its own
+                    // (7b.48 review finding 7).
+                    wait.reply_turn = wait.reply_turn.saturating_sub(fresh).max(turn);
                 }
             }
         }
@@ -3724,6 +3734,116 @@ mod agent_tests {
         );
         let text = r.until_answered("m1").await;
         assert!(text.contains("ended before it replied"), "{text}");
+    }
+
+    /// 7b.48 review finding 7: a wait on a message sent behind another counts the other's turn;
+    /// when the other joins the running turn instead, the wait is one turn sooner. Here two
+    /// messages reach a Codex agent within the first's steer: once it is taken, the second's wait
+    /// is for the turn after the running one, not the one after that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn r7_a_wait_behind_a_message_that_joins_comes_a_turn_sooner_on_codex() {
+        const THREAD: &str = "01a27777-49a6-7922-88b6-cb8cbb4ab0f3";
+        let mut r = rig_with(Some("codex-0.177.3/c22-steer"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        r.until_answered("s1").await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[THREAD].live.state.overlay.is_none() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before its reply streamed")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        for (request, text) in [("m1", "Stop counting now."), ("m2", "Then say done.")] {
+            r.call(
+                request,
+                AgentRunCall::Message {
+                    id: THREAD.into(),
+                    text: text.into(),
+                    wait: Some(agent_runs::REPLY_CHARS),
+                },
+            );
+        }
+        let turns = |r: &Rig| -> Vec<u32> {
+            r.owner.runs[THREAD]
+                .waiting
+                .iter()
+                .map(|w| w.reply_turn)
+                .collect()
+        };
+        assert_eq!(turns(&r), vec![2, 3], "each counts what is owed before it");
+        while r.owner.runs[THREAD].waiting[0].reply_turn != 1 {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before the first joined")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        assert_eq!(turns(&r), vec![1, 2]);
+        r.owner.stop(THREAD, Instant::now());
+    }
+
+    /// 7b.48 review finding 7 on Claude Code: as on Codex, and counted once however often the
+    /// transcript says the first joined.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn r7_a_wait_behind_a_message_that_joins_comes_a_turn_sooner_on_claude() {
+        let mut r = rig_on("p23-queued");
+        let task = AgentRunCall::Start {
+            model: server().id,
+            task: "Use the Bash tool to run exactly: sleep 8 && echo first  Then reply with its output.".into(),
+            mode: AgentMode::Everything,
+            cwd: None,
+            wait: None,
+        };
+        r.call_start("s1", task).await;
+        let agent = r.agent();
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[&agent].live.state.jobs.is_empty()
+            && r.owner.entries[&agent].live.state.foreground.is_empty()
+        {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before the tool ran")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        for (request, text) in [
+            ("m1", "Reply with exactly: second"),
+            ("m2", "And then: third"),
+        ] {
+            r.call(
+                request,
+                AgentRunCall::Message {
+                    id: agent.clone(),
+                    text: text.into(),
+                    wait: Some(agent_runs::REPLY_CHARS),
+                },
+            );
+        }
+        let first = r.owner.entries[&agent]
+            .live
+            .state
+            .sent
+            .iter()
+            .find(|s| s.text == "Reply with exactly: second")
+            .unwrap()
+            .uuid
+            .clone();
+        let turns = |r: &Rig| -> Vec<u32> {
+            r.owner.runs[&agent]
+                .waiting
+                .iter()
+                .map(|w| w.reply_turn)
+                .collect()
+        };
+        assert_eq!(turns(&r), vec![2, 3]);
+        for _ in 0..2 {
+            r.owner
+                .command(Command::Joined(agent.clone(), vec![first.clone()]))
+                .unwrap();
+        }
+        assert_eq!(turns(&r), vec![1, 2]);
+        r.owner.stop(&agent, Instant::now());
     }
 
     /// The user's request (2026-12-14), probe c22 on 0.177.3: a message to a Codex agent whose

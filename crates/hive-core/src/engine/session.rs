@@ -290,12 +290,15 @@ impl LiveSession {
     }
 
     /// The message `uuid` was taken into the turn that ran when it came (7b.30, p23): it owes no
-    /// turn of its own. Counted once, and only for a message sent while a turn ran.
-    pub fn joined(&mut self, uuid: &str) {
+    /// turn of its own. Counted once, and only for a message sent while a turn ran: whether this
+    /// was that once.
+    pub fn joined(&mut self, uuid: &str) -> bool {
         if self.may_join.remove(uuid) {
             self.results_owed = self.results_owed.saturating_sub(1);
             self.changed = true;
+            return true;
         }
+        false
     }
 
     /// The results still owed for messages sent.
