@@ -167,6 +167,14 @@ pub(super) struct CodexSession {
     stop_held: bool,
     /// A turn that refused a steer: the messages after wait for the next turn.
     unsteerable: Option<String>,
+    /// The settings the running turn started on: a message after a change waits for the next
+    /// turn, which takes the change (7b.48 review finding 1). Hive's own compaction's turn has
+    /// none, so it takes no steer though Codex answers its request before it starts (c21; review
+    /// finding 2).
+    running: Option<TurnSettings>,
+    /// The steers Codex took this turn: one whose item never came names no later message's
+    /// (7b.48 review finding 4).
+    taken: Vec<String>,
     /// The sent messages whose item Codex has not named yet, oldest first.
     unnamed: Vec<String>,
     /// File changes started this turn, by item id: their approval names only the item.
@@ -212,6 +220,8 @@ impl CodexSession {
             stop_held: false,
             unnamed: Vec::new(),
             unsteerable: None,
+            running: None,
+            taken: Vec::new(),
             changes: HashMap::new(),
             asked: HashMap::new(),
             elicits: HashMap::new(),
@@ -417,16 +427,18 @@ impl CodexSession {
         live.state.turn = Turn::Working { since_ms: now_ms() };
         live.changed = true;
         let settings = self.settings.clone();
+        self.running = Some(settings.clone());
         vec![self.request(Pending::Turn, |id| {
             Outbound::turn_start(id, &thread, &text, &settings)
         })]
     }
 
     /// The next waiting message slipped into the turn that runs (c22): only one Codex has named,
-    /// that is no compaction (which takes none), that no Stop is ending and that has not refused
-    /// a steer. Otherwise it waits for the next turn.
+    /// that is no compaction (which takes none), that no Stop is ending, that has not refused a
+    /// steer and that runs on the settings as they are. Otherwise it waits for the next turn.
     fn steer(&mut self, live: &mut LiveSession, thread: &str) -> Vec<CodexEffect> {
         let held = self.stop_held
+            || self.running.as_ref() != Some(&self.settings)
             || self
                 .pending
                 .values()
@@ -728,6 +740,7 @@ impl CodexSession {
             }
             Some(Pending::Turn) => {
                 if let Some(why) = error {
+                    self.running = None;
                     live.state.notice = Some(format!("Codex refused the message: {why}"));
                     live.state.turn = Turn::Idle;
                     live.changed = true;
@@ -753,6 +766,14 @@ impl CodexSession {
                 }
                 if let Some(sent) = live.state.sent.iter_mut().find(|s| s.uuid == uuid) {
                     sent.joined_turn = true;
+                }
+                // Answered after the turn's end, which took it: its copy goes once its row is
+                // read, as the turn's others did (7b.48 review finding 3).
+                if self.turn.is_none() {
+                    self.unnamed.retain(|u| *u != uuid);
+                    live.keep_sent_until_landed(&uuid, now);
+                } else {
+                    self.taken.push(uuid.clone());
                 }
                 live.changed = true;
                 let mut effects = vec![CodexEffect::Joined(uuid)];
@@ -859,6 +880,10 @@ impl CodexSession {
                 self.fresh = false;
                 self.turn = None;
                 self.stop_held = false;
+                self.running = None;
+                // A steer taken whose item never came (a Stop first) names no later message's.
+                let taken = std::mem::take(&mut self.taken);
+                self.unnamed.retain(|u| !taken.contains(u));
                 // The turn ended, so its turn/start was taken, answered or not yet; so was a
                 // compaction's, whose item came first or not at all (7b.47, t721).
                 self.pending
@@ -1364,6 +1389,8 @@ impl CodexSession {
         self.turn = None;
         self.stop_held = false;
         self.unsteerable = None;
+        self.running = None;
+        self.taken.clear();
         self.pending.clear();
         self.queued.clear();
         self.unnamed.clear();

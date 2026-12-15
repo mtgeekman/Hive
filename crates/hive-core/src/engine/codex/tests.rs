@@ -1362,11 +1362,104 @@ fn c22_a_steer_waits_for_the_turns_name_and_never_meets_a_stop_or_a_compaction()
         "a Stop ends it"
     );
 
+    // After a turn of the user's, as auto compact while idle runs.
     let (mut codex, mut live) = ready();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t0")), now);
+    let _ = codex.on_message(&mut live, parse(&turn_ends("t0")), now);
     let _ = codex.compact(&mut live, now).unwrap();
+    // c21's order: the request is answered before the compaction's turn starts (7b.48 review).
+    let _ = codex.on_message(&mut live, parse(r#"{"id":4,"result":{}}"#), now);
     let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
     assert!(
         sent(&codex.prompt(&mut live, "u2", "after", now)).is_empty(),
         "a compaction"
+    );
+}
+
+const T1_ENDS: &str = r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"completed"}}}"#;
+
+/// 7b.48 review finding 1: a model, effort or preset picked while a turn runs is for the next
+/// turn, as the composer says, so a message sent after it is no steer of the running turn, which
+/// keeps its settings: it goes as the next turn, on the new ones.
+#[test]
+fn r1_a_message_after_a_settings_change_waits_for_the_next_turn() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    codex.settings_mut().preset = Preset::FullAccess;
+    assert!(
+        sent(&codex.prompt(&mut live, "u2", "now write the file", now)).is_empty(),
+        "not into a turn on the old settings"
+    );
+    let next = sent(&codex.on_message(&mut live, parse(T1_ENDS), now));
+    assert_eq!(next[0]["method"], "turn/start");
+    assert_eq!(next[0]["params"]["input"][0]["text"], "now write the file");
+    assert_eq!(next[0]["params"]["approvalPolicy"], "never");
+    // A turn on the settings as they are takes a steer again.
+    let _ = codex.on_message(&mut live, parse(&turn_started("t2")), now);
+    assert_eq!(
+        sent(&codex.prompt(&mut live, "u3", "more", now))[0]["method"],
+        "turn/steer"
+    );
+}
+
+/// 7b.48 review finding 3: a steer Codex takes, answered after the turn's end, still lets its
+/// copy go once its row is read, as every message the turn took does.
+#[test]
+fn r3_a_steer_answered_after_the_turns_end_keeps_its_copy_only_until_landed() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let _ = codex.on_message(&mut live, parse(T1_ENDS), now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"id":4,"result":{"turnId":"t1"}}"#),
+        now,
+    );
+    live.tick(
+        now + std::time::Duration::from_secs(11),
+        std::time::Duration::from_secs(60),
+    );
+    assert!(
+        live.state.sent.iter().all(|s| s.uuid != "u2"),
+        "{:?}",
+        live.state.sent
+    );
+}
+
+/// 7b.48 review finding 4: a steer Codex took whose turn ended with no item for it (a Stop before
+/// the model's next step) names no later message's item.
+#[test]
+fn r4_a_steer_with_no_item_names_no_later_message() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"item/started","params":{"threadId":"th-1","turnId":"t1","item":{"type":"userMessage","id":"item-1","content":[]}}}"#),
+        now,
+    );
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"id":4,"result":{"turnId":"t1"}}"#),
+        now,
+    );
+    let _ = codex.on_message(&mut live, parse(T1_ENDS), now);
+    let _ = codex.prompt(&mut live, "u3", "third", now);
+    let _ = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"item/started","params":{"threadId":"th-1","turnId":"t2","item":{"type":"userMessage","id":"item-3","content":[]}}}"#),
+        now,
+    );
+    let named: Vec<&str> = live.state.sent.iter().map(|s| s.uuid.as_str()).collect();
+    assert!(
+        named.contains(&"item-3") && !named.contains(&"u3"),
+        "u3 takes its item: {named:?}"
     );
 }
