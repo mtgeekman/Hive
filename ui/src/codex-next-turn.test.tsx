@@ -7,6 +7,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { Composer, forgetComposers } from "./chat/Composer";
+import { SentRow } from "./chat/LiveRows";
 import { codexChoice } from "./chat/live";
 import { createFake, SAMPLE_CODEX } from "./fake";
 import type { LiveState, Turn } from "./generated/core";
@@ -124,5 +125,27 @@ describe("a Claude session", () => {
     open("claude", WORKING);
     pick("Permission mode", "acceptEdits");
     expect(screen.queryByText(NOTE)).toBeNull();
+  });
+});
+
+// A message sent while a Codex turn runs is slipped into it (turn/steer, probe c22): Codex has it,
+// so its copy says Codex and offers no Edit, Cancel or Send now, which only withdraw a Claude
+// message still waiting.
+describe("a message that joined the running turn", () => {
+  const prompt = { uuid: "u2", text: "change course", attachments: 0, sentMs: Date.now(), joinedTurn: true };
+
+  test("on Codex says so and offers nothing to withdraw", () => {
+    open("codex", WORKING);
+    render(<SentRow session="t1" prompt={prompt} />);
+    expect(screen.getByText("Sent while Codex was working")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull();
+  });
+
+  test("on Claude still offers Edit and Cancel", () => {
+    open("claude", WORKING);
+    render(<SentRow session="t1" prompt={prompt} />);
+    expect(screen.getByText("Sent while Claude was working")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Edit" })).toBeTruthy();
   });
 });

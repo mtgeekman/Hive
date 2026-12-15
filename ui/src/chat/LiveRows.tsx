@@ -36,6 +36,9 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
   // Kept by the composer that sent it; another window's, or one from before a restart, says how many.
   const attached = prompt.attachments > 0 ? sentAttached(session, prompt.uuid) : null;
   const working = useHive((s) => s.live[session]?.turn.kind === "working");
+  // A Codex message that joined the running turn was slipped into it (turn/steer, c22): Codex has
+  // it, so there is nothing to withdraw.
+  const codex = useHive((s) => sessionEngine(s, session) === "codex");
   // Edit gives back what this window kept; with attachments it did not keep, it would lose them
   // (review finding 9), so it is off and says why.
   const givesBack = prompt.attachments === 0 || attached !== null;
@@ -53,7 +56,7 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
     <div className="prompt sent">
       <RowTime time={new Date(prompt.sentMs).toISOString()} />
       <div className="prompt-bubble">
-        {prompt.joinedTurn && <div className="prompt-note">Sent while Claude was working</div>}
+        {prompt.joinedTurn && <div className="prompt-note">Sent while {codex ? "Codex" : "Claude"} was working</div>}
         <div className="prompt-text">{prompt.text}</div>
         {attached ? (
           <div className="attachments">
@@ -70,7 +73,7 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
         )}
         <div className="prompt-note sending">
           Sending…
-          {prompt.joinedTurn && working && (
+          {prompt.joinedTurn && working && !codex && (
             <span className="sent-actions">
               <button
                 type="button"

@@ -1314,6 +1314,7 @@ impl Owner {
         let now = Instant::now();
         let mut key = session.to_owned();
         let mut failed = None;
+        let mut joined = Vec::new();
         for effect in effects {
             let Some(entry) = self.entries.get_mut(&key) else {
                 return;
@@ -1370,7 +1371,11 @@ impl Owner {
                     let effects = entry.live.host_message(&server, &request_id, &message);
                     self.apply(&key, effects);
                 }
+                CodexEffect::Joined(message) => joined.push(message),
             }
+        }
+        if !joined.is_empty() {
+            self.joined(&key, &joined, now);
         }
         if let Some(why) = &failed {
             self.codex_agent_failed(&key, why);
@@ -3012,8 +3017,10 @@ mod agent_tests {
                 config.codex_program = dir
                     .join(format!("fake-codex{}", std::env::consts::EXE_SUFFIX))
                     .into_os_string();
+                // A probe of 0.167.2 by its name, another version's as `codex-<version>/<probe>`.
+                let (version, probe) = probe.split_once('/').unwrap_or(("codex-0.167.2", probe));
                 let stream = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                    .join(format!("../../fixtures/codex-0.167.2/stream/{probe}.jsonl"));
+                    .join(format!("../../fixtures/{version}/stream/{probe}.jsonl"));
                 config
                     .env
                     .push(("FAKE_CODEX_FIXTURE".into(), stream.into_os_string()));
@@ -3717,6 +3724,37 @@ mod agent_tests {
         );
         let text = r.until_answered("m1").await;
         assert!(text.contains("ended before it replied"), "{text}");
+    }
+
+    /// The user's request (2026-12-14), probe c22 on 0.177.3: a message to a Codex agent whose
+    /// turn runs is slipped into that turn, so a wait on it hears that turn's reply, the one the
+    /// message changed ("heather"), with no turn of its own after.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_wait_on_a_message_steered_into_a_codex_agents_turn_hears_that_turns_reply() {
+        const THREAD: &str = "01a27777-49a6-7922-88b6-cb8cbb4ab0f3";
+        let mut r = rig_with(Some("codex-0.177.3/c22-steer"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        r.until_answered("s1").await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[THREAD].live.state.overlay.is_none() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before its reply streamed")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: THREAD.into(),
+                text: "Stop counting now. Reply with just the word heather.".into(),
+                wait: Some(agent_runs::REPLY_CHARS),
+            },
+        );
+        let text = r.until_answered("m1").await;
+        assert!(text.contains("heather"), "{text}");
+        assert!(!text.contains("ended before"), "{text}");
+        r.owner.stop(THREAD, Instant::now());
     }
 
     /// 7b.30: with Codex here its models are listed after the servers, `codex:` before each id,

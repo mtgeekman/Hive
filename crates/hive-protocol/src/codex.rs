@@ -1180,6 +1180,21 @@ impl Outbound {
         }
     }
 
+    /// `turn/steer` (probe c22 on 0.177.3): a message slipped into the running turn `turn_id`.
+    /// Codex answers at once and the model reads it at its next step, as a `userMessage` item of
+    /// the same turn; with no turn running it answers "no active turn to steer".
+    pub fn turn_steer(id: u64, thread_id: &str, turn_id: &str, text: &str) -> Self {
+        Outbound::Request {
+            id,
+            method: "turn/steer",
+            params: json!({
+                "threadId": thread_id,
+                "expectedTurnId": turn_id,
+                "input": [{"type": "text", "text": text}],
+            }),
+        }
+    }
+
     /// `thread/compact/start` (7b.47, t721; probe c21 on 0.177.3): Codex compacts the thread in a
     /// turn of its own, whose `contextCompaction` item is the compaction.
     pub fn thread_compact(id: u64, thread_id: &str) -> Self {

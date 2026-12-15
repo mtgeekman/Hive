@@ -78,6 +78,9 @@ pub(super) enum CodexEffect {
     /// The process read Codex's models and its sandbox's readiness (7b.31): the owner refreshes
     /// the picker's list with them.
     Models(super::CodexModels),
+    /// A message slipped into the running turn (`turn/steer`, c22): a wait on it takes that
+    /// turn's reply, as a Claude message that joined one does.
+    Joined(String),
 }
 
 /// The most pages of `model/list` a refresh reads; a server that keeps naming another is cut
@@ -114,6 +117,12 @@ enum Pending {
     Readiness,
     /// `thread/compact/start`, Hive's own compaction (7b.47, t721).
     Compact,
+    /// `turn/steer` (c22): a message slipped into the running turn, given back to the front of
+    /// the queue if Codex refuses it.
+    Steer {
+        uuid: String,
+        text: String,
+    },
 }
 
 /// A card waiting on the user, by its request id.
@@ -156,6 +165,8 @@ pub(super) struct CodexSession {
     turn: Option<String>,
     /// Stop was pressed before the turn started.
     stop_held: bool,
+    /// A turn that refused a steer: the messages after wait for the next turn.
+    unsteerable: Option<String>,
     /// The sent messages whose item Codex has not named yet, oldest first.
     unnamed: Vec<String>,
     /// File changes started this turn, by item id: their approval names only the item.
@@ -200,6 +211,7 @@ impl CodexSession {
             turn: None,
             stop_held: false,
             unnamed: Vec::new(),
+            unsteerable: None,
             changes: HashMap::new(),
             asked: HashMap::new(),
             elicits: HashMap::new(),
@@ -317,7 +329,8 @@ impl CodexSession {
         vec![self.request(Pending::Initialize, |id| Outbound::initialize(id, version))]
     }
 
-    /// A message from the user: sent as a turn once the thread is ready and no turn runs.
+    /// A message from the user: sent as a turn once the thread is ready and no turn runs, or
+    /// slipped into the turn that runs (`turn/steer`, c22).
     pub(super) fn prompt(
         &mut self,
         live: &mut LiveSession,
@@ -383,18 +396,22 @@ impl CodexSession {
         })]
     }
 
-    /// The next waiting message as a turn, when it may go.
+    /// The next waiting message as a turn when none runs, or slipped into the one that runs.
     fn flush(&mut self, live: &mut LiveSession) -> Vec<CodexEffect> {
         if self.begin == Begin::Start && !self.ready {
             return self.start_thread();
         }
-        let busy = live.working() || self.pending.values().any(|p| matches!(p, Pending::Turn));
-        if !self.ready || busy || self.queued.is_empty() {
+        // A steer Codex has not answered holds the messages after it, which keep their order.
+        if self.steering() || !self.ready || self.queued.is_empty() {
             return Vec::new();
         }
         let Some(thread) = self.thread.clone() else {
             return Vec::new();
         };
+        let busy = live.working() || self.pending.values().any(|p| matches!(p, Pending::Turn));
+        if busy {
+            return self.steer(live, &thread);
+        }
         let (uuid, text) = self.queued.remove(0);
         self.unnamed.push(uuid);
         live.state.turn = Turn::Working { since_ms: now_ms() };
@@ -403,6 +420,37 @@ impl CodexSession {
         vec![self.request(Pending::Turn, |id| {
             Outbound::turn_start(id, &thread, &text, &settings)
         })]
+    }
+
+    /// The next waiting message slipped into the turn that runs (c22): only one Codex has named,
+    /// that is no compaction (which takes none), that no Stop is ending and that has not refused
+    /// a steer. Otherwise it waits for the next turn.
+    fn steer(&mut self, live: &mut LiveSession, thread: &str) -> Vec<CodexEffect> {
+        let held = self.stop_held
+            || self
+                .pending
+                .values()
+                .any(|p| matches!(p, Pending::Compact | Pending::Interrupt));
+        let Some(turn) = self.turn.clone() else {
+            return Vec::new();
+        };
+        if held || self.unsteerable.as_ref() == Some(&turn) {
+            return Vec::new();
+        }
+        let (uuid, text) = self.queued.remove(0);
+        self.unnamed.push(uuid.clone());
+        live.changed = true;
+        let said = text.clone();
+        vec![self.request(Pending::Steer { uuid, text }, |id| {
+            Outbound::turn_steer(id, thread, &turn, &said)
+        })]
+    }
+
+    /// A steer Codex has not answered yet.
+    fn steering(&self) -> bool {
+        self.pending
+            .values()
+            .any(|p| matches!(p, Pending::Steer { .. }))
     }
 
     /// Stop: the turn that runs ends; one not started yet ends as it starts.
@@ -693,6 +741,24 @@ impl CodexSession {
                 }
                 Vec::new()
             }
+            Some(Pending::Steer { uuid, text }) => {
+                if error.is_some() {
+                    // The turn ended first ("no active turn to steer", c22) or takes no steer: the
+                    // message goes back to the front, to go as the next turn, and no later one is
+                    // slipped into this turn ahead of it.
+                    self.unsteerable = self.turn.clone();
+                    self.unnamed.retain(|u| *u != uuid);
+                    self.queued.insert(0, (uuid, text));
+                    return self.flush(live);
+                }
+                if let Some(sent) = live.state.sent.iter_mut().find(|s| s.uuid == uuid) {
+                    sent.joined_turn = true;
+                }
+                live.changed = true;
+                let mut effects = vec![CodexEffect::Joined(uuid)];
+                effects.extend(self.flush(live));
+                effects
+            }
             Some(Pending::Interrupt) => {
                 if let Some(why) = error {
                     live.state.notice = Some(format!("Codex did not stop the turn: {why}"));
@@ -785,7 +851,8 @@ impl CodexSession {
                         Outbound::turn_interrupt(id, &thread, &turn.id)
                     })];
                 }
-                Vec::new()
+                // A message sent before Codex named the turn is slipped in now.
+                self.flush(live)
             }
             Notification::TurnCompleted { turn, .. } => {
                 // Its rollout is written now: it can be resumed (re-review RR1).
@@ -841,13 +908,23 @@ impl CodexSession {
                         .retain(|c| c.request_id != request_id);
                 }
                 // A message the turn took is kept until its row is read, as a Claude session's; one
-                // still waiting for its turn is kept as it is (review finding 3).
+                // still waiting for its turn is kept as it is (review finding 3), and so is one
+                // whose steer Codex has not answered (c22: it answers after turn/completed).
+                let steered: Vec<&str> = self
+                    .pending
+                    .values()
+                    .filter_map(|p| match p {
+                        Pending::Steer { uuid, .. } => Some(uuid.as_str()),
+                        _ => None,
+                    })
+                    .collect();
                 let sent: Vec<String> = live
                     .state
                     .sent
                     .iter()
                     .map(|s| s.uuid.clone())
                     .filter(|uuid| !self.queued.iter().any(|(q, _)| q == uuid))
+                    .filter(|uuid| !steered.contains(&uuid.as_str()))
                     .collect();
                 for uuid in sent {
                     live.keep_sent_until_landed(&uuid, now);
@@ -1258,12 +1335,19 @@ impl CodexSession {
     /// Whether a message waits for the thread or for its turn: the process is about to work,
     /// though no turn runs yet (7b.29: a draft's first message waits for its thread to start).
     pub(super) fn waiting(&self) -> bool {
-        !self.queued.is_empty()
+        !self.queued.is_empty() || self.steering()
     }
 
-    /// How many messages wait for a turn of their own (7b.30 review finding 2).
+    /// How many messages wait for a turn of their own (7b.30 review finding 2), a steer not yet
+    /// answered counted among them: refused, it gets one; taken, its wait is moved to the turn
+    /// it joined (`CodexEffect::Joined`).
     pub(super) fn queued(&self) -> u32 {
-        u32::try_from(self.queued.len()).unwrap_or(u32::MAX)
+        let steering = self
+            .pending
+            .values()
+            .filter(|p| matches!(p, Pending::Steer { .. }))
+            .count();
+        u32::try_from(self.queued.len() + steering).unwrap_or(u32::MAX)
     }
 
     /// Whether the process holds a thread it started that has run no turn: one with no rollout,
@@ -1279,6 +1363,7 @@ impl CodexSession {
         self.fresh = false;
         self.turn = None;
         self.stop_held = false;
+        self.unsteerable = None;
         self.pending.clear();
         self.queued.clear();
         self.unnamed.clear();

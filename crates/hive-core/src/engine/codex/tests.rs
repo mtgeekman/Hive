@@ -1167,3 +1167,206 @@ fn a_subagents_notifications_are_not_its_parents() {
         (4, Some(13_560), false)
     );
 }
+
+/// Probe c22 on 0.177.3: the recording's lines and its thread.
+fn c22() -> (Vec<Value>, &'static str) {
+    let file = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/codex-0.177.3/stream/c22-steer.jsonl");
+    let rows = std::fs::read_to_string(file)
+        .unwrap()
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    (rows, "01a27777-49a6-7922-88b6-cb8cbb4ab0f3")
+}
+
+/// Codex's lines of `rows` from `from`, up to and including the first that `last` picks.
+fn play_until(
+    codex: &mut CodexSession,
+    live: &mut LiveSession,
+    rows: &[Value],
+    from: usize,
+    last: impl Fn(&Value) -> bool,
+) -> (usize, Vec<CodexEffect>) {
+    let mut effects = Vec::new();
+    for (i, row) in rows.iter().enumerate().skip(from) {
+        if row["dir"] != "out" {
+            continue;
+        }
+        effects.extend(codex.on_message(live, parse(&row["msg"].to_string()), Instant::now()));
+        if last(&row["msg"]) {
+            return (i + 1, effects);
+        }
+    }
+    panic!("the recording ended first")
+}
+
+fn turn_started(turn: &str) -> String {
+    json!({"method": "turn/started", "params": {"threadId": "th-1", "turn": {"id": turn, "status": "inProgress"}}}).to_string()
+}
+
+/// The user's request (2026-12-14), probe c22 on 0.177.3: a message sent while a turn runs is
+/// slipped into it with turn/steer, as Codex took it there; the turn takes it at its next step
+/// and its row is the steered userMessage item, and no turn of its own follows.
+#[test]
+fn c22_a_message_sent_while_a_turn_runs_is_slipped_into_it() {
+    let (rows, thread) = c22();
+    let (mut codex, mut live) = ready_on(thread);
+    let now = Instant::now();
+    let first = sent(&codex.prompt(
+        &mut live,
+        "u1",
+        "Write the numbers from 1 to 400, one per line, with nothing else.",
+        now,
+    ));
+    assert_eq!(first[0]["method"], "turn/start");
+    let (at, _) = play_until(&mut codex, &mut live, &rows, 0, |m| {
+        m["method"] == "item/agentMessage/delta"
+    });
+    let asked = rows
+        .iter()
+        .position(|r| r["msg"]["method"] == "turn/steer")
+        .unwrap();
+    let steer = sent(&codex.prompt(
+        &mut live,
+        "u2",
+        "Stop counting now. Reply with just the word heather.",
+        now,
+    ));
+    assert_eq!(steer, vec![rows[asked]["msg"].clone()], "as recorded");
+    assert_eq!(
+        codex.queued(),
+        1,
+        "a steer not answered may yet want a turn"
+    );
+    let (at, answered) = play_until(&mut codex, &mut live, &rows, at, |m| m["id"] == 4);
+    assert!(
+        answered.contains(&CodexEffect::Joined("u2".into())),
+        "{answered:?}"
+    );
+    assert_eq!(codex.queued(), 0);
+    let u2 = live.state.sent.iter().find(|s| s.uuid == "u2").unwrap();
+    assert!(u2.joined_turn);
+    let (_, ended) = play_until(&mut codex, &mut live, &rows, at, |m| {
+        m["method"] == "turn/completed"
+    });
+    assert!(sent(&ended).is_empty(), "no turn of its own: {ended:?}");
+    assert_eq!((live.state.turns, live.working()), (1, false));
+    assert!(
+        live.state
+            .sent
+            .iter()
+            .any(|s| s.uuid == "01a27777-8ec4-7743-93dd-2261d2381231"),
+        "the steered row is its item's: {:?}",
+        live.state.sent
+    );
+}
+
+/// c22: a steer answered "no active turn to steer" after the turn ended goes as the next turn,
+/// its copy kept meanwhile, and nothing goes ahead of it.
+#[test]
+fn c22_a_steer_the_ended_turn_refused_goes_as_the_next_turn() {
+    let (rows, _) = c22();
+    let refused = rows.last().unwrap()["msg"].clone();
+    assert_eq!(refused["error"]["message"], "no active turn to steer");
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    assert_eq!(
+        sent(&codex.prompt(&mut live, "u2", "second", now))[0]["method"],
+        "turn/steer"
+    );
+    assert!(codex.waiting(), "a steer not answered may yet want a turn");
+    assert!(
+        sent(&codex.prompt(&mut live, "u3", "third", now)).is_empty(),
+        "behind the steer"
+    );
+    let ended = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"completed"}}}"#),
+        now,
+    );
+    assert!(
+        sent(&ended).is_empty(),
+        "the steer's answer first: {ended:?}"
+    );
+    assert!(codex.waiting());
+    let mut answer = refused;
+    answer["id"] = json!(4);
+    let next = sent(&codex.on_message(&mut live, parse(&answer.to_string()), now));
+    assert_eq!(next[0]["method"], "turn/start");
+    assert_eq!(next[0]["params"]["input"][0]["text"], "second");
+    live.tick(
+        now + std::time::Duration::from_secs(11),
+        std::time::Duration::from_secs(60),
+    );
+    let left: Vec<&str> = live.state.sent.iter().map(|s| s.uuid.as_str()).collect();
+    assert!(left.contains(&"u2") && left.contains(&"u3"), "{left:?}");
+}
+
+/// c22: a turn that refuses a steer while it runs takes no other; the messages wait for the next
+/// turn, in their order.
+#[test]
+fn c22_a_turn_that_refuses_a_steer_takes_no_more() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let refused = codex.on_message(
+        &mut live,
+        parse(r#"{"id":4,"error":{"code":-32600,"message":"active turn not steerable"}}"#),
+        now,
+    );
+    assert!(sent(&refused).is_empty(), "not asked again: {refused:?}");
+    assert!(sent(&codex.prompt(&mut live, "u3", "third", now)).is_empty());
+    let ended = codex.on_message(
+        &mut live,
+        parse(r#"{"method":"turn/completed","params":{"threadId":"th-1","turn":{"id":"t1","status":"completed"}}}"#),
+        now,
+    );
+    assert_eq!(sent(&ended)[0]["params"]["input"][0]["text"], "second");
+    // The next turn takes a steer again: third goes into it.
+    let steer = sent(&codex.on_message(&mut live, parse(&turn_started("t2")), now));
+    assert_eq!(steer[0]["method"], "turn/steer");
+    assert_eq!(steer[0]["params"]["expectedTurnId"], "t2");
+    assert_eq!(steer[0]["params"]["input"][0]["text"], "third");
+}
+
+/// c22: a message sent before Codex names the turn is slipped in once it does; none goes into a
+/// turn a Stop is ending, nor into Hive's own compaction, which takes no steer.
+#[test]
+fn c22_a_steer_waits_for_the_turns_name_and_never_meets_a_stop_or_a_compaction() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    assert!(
+        sent(&codex.prompt(&mut live, "u2", "second", now)).is_empty(),
+        "no turn named"
+    );
+    let started = sent(&codex.on_message(&mut live, parse(&turn_started("t1")), now));
+    assert_eq!(started[0]["method"], "turn/steer");
+    assert_eq!(started[0]["params"]["expectedTurnId"], "t1");
+    assert_eq!(started[0]["params"]["input"][0]["text"], "second");
+
+    let (mut codex, mut live) = ready();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    assert_eq!(
+        sent(&codex.interrupt(&mut live, now).unwrap())[0]["method"],
+        "turn/interrupt"
+    );
+    assert!(
+        sent(&codex.prompt(&mut live, "u2", "second", now)).is_empty(),
+        "a Stop ends it"
+    );
+
+    let (mut codex, mut live) = ready();
+    let _ = codex.compact(&mut live, now).unwrap();
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    assert!(
+        sent(&codex.prompt(&mut live, "u2", "after", now)).is_empty(),
+        "a compaction"
+    );
+}

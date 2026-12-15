@@ -410,7 +410,7 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "message_agent",
-            "description": "Send an agent this session started another message, in the same conversation: it keeps what it has read and done.",
+            "description": "Message an agent this session started, in its conversation; sent mid-turn, it joins that turn (not Antigravity).",
             "inputSchema": {"type": "object", "properties": {
                 "id": id,
                 "text": {"type": "string", "description": "The message."},
