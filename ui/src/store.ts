@@ -536,6 +536,11 @@ export type HiveStore = {
   /** The last command that failed, until dismissed. */
   error: string | null;
   view: View;
+  /**
+   * The session last open in each project this run, which coming back to the project opens again
+   * (the user's report, 2026-12-14: coming back opened a running agent's session, the newest).
+   */
+  lastOpened: Record<string, string>;
   sessions: Record<string, SessionState>;
   paletteOpen: boolean;
   /** Whether the settings page is open, over whatever view is showing (Phase 7b.5). */
@@ -1901,6 +1906,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         [session]: { items: [], more: false, complete: true, loading: false, waiting: false, error: null },
       },
       view: { kind: "session", project, session },
+      lastOpened: { ...get().lastOpened, [project]: session },
     });
   }
 
@@ -2176,6 +2182,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     sends: 0,
     error: null,
     view: { kind: "hive" },
+    lastOpened: {},
     sessions: {},
     paletteOpen: false,
     settingsOpen: false,
@@ -2768,6 +2775,14 @@ export const useHive = create<HiveStore>()((set, get) => {
 
     openProject(key) {
       const tile = get().overview?.tiles.find((t) => t.key === key);
+      // The session last open here this run, while it is still the project's or a draft of it;
+      // else the newest.
+      const kept = get().lastOpened[key];
+      const draft = kept === undefined ? undefined : get().drafts[kept];
+      if (tile && kept !== undefined && (tile.sessions.some((s) => s.id === kept) || draft?.project === key)) {
+        get().openSession(tile.key, kept);
+        return;
+      }
       const latest = tile?.sessions[0];
       if (tile && latest) get().openSession(tile.key, latest.id);
       // A project kept with no sessions (item 219) opens where New session is.
@@ -2782,7 +2797,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       const project = holder?.key ?? asked;
       const from = get().view.kind;
       const backTo = from === "focus" ? "focus" : from === "hive" ? "hive" : get().backTo;
-      set({ view: { kind: "session", project, session }, backTo });
+      set({ view: { kind: "session", project, session }, backTo, lastOpened: { ...get().lastOpened, [project]: session } });
       get().loadSession(session);
     },
     loadSession(session) {
@@ -3759,6 +3774,7 @@ export const useHive = create<HiveStore>()((set, get) => {
         facts: move(s.facts),
         places: move(s.places),
         view: s.view.kind === "session" && s.view.session === from ? { ...s.view, session: to } : s.view,
+        lastOpened: Object.fromEntries(Object.entries(s.lastOpened).map(([project, open]) => [project, open === from ? to : open])),
       });
       const way = onWay.get(from);
       if (way) {
