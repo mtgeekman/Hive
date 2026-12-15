@@ -79,8 +79,12 @@ pub(super) enum CodexEffect {
     /// the picker's list with them.
     Models(super::CodexModels),
     /// A message slipped into the running turn (`turn/steer`, c22): a wait on it takes that
-    /// turn's reply, as a Claude message that joined one does.
-    Joined(String),
+    /// turn's reply, as a Claude message that joined one does. `ended`: answered after that turn
+    /// ended, when the message behind it may already run as the next (7b.48 re-review finding 1).
+    Joined {
+        uuid: String,
+        ended: bool,
+    },
 }
 
 /// The most pages of `model/list` a refresh reads; a server that keeps naming another is cut
@@ -769,14 +773,15 @@ impl CodexSession {
                 }
                 // Answered after the turn's end, which took it: its copy goes once its row is
                 // read, as the turn's others did (7b.48 review finding 3).
-                if self.turn.is_none() {
+                let ended = self.turn.is_none();
+                if ended {
                     self.unnamed.retain(|u| *u != uuid);
                     live.keep_sent_until_landed(&uuid, now);
                 } else {
                     self.taken.push(uuid.clone());
                 }
                 live.changed = true;
-                let mut effects = vec![CodexEffect::Joined(uuid)];
+                let mut effects = vec![CodexEffect::Joined { uuid, ended }];
                 effects.extend(self.flush(live));
                 effects
             }

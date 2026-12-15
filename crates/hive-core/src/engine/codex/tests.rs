@@ -1241,7 +1241,10 @@ fn c22_a_message_sent_while_a_turn_runs_is_slipped_into_it() {
     );
     let (at, answered) = play_until(&mut codex, &mut live, &rows, at, |m| m["id"] == 4);
     assert!(
-        answered.contains(&CodexEffect::Joined("u2".into())),
+        answered.contains(&CodexEffect::Joined {
+            uuid: "u2".into(),
+            ended: false
+        }),
         "{answered:?}"
     );
     assert_eq!(codex.queued(), 0);
@@ -1429,6 +1432,33 @@ fn r3_a_steer_answered_after_the_turns_end_keeps_its_copy_only_until_landed() {
         "{:?}",
         live.state.sent
     );
+}
+
+/// 7b.48 re-review finding 1: a steer answered after the turn's end says so, since the message
+/// behind it has started the next turn by the time the owner hears of it, and the steered one
+/// joined the turn that ended.
+#[test]
+fn rr1_a_steer_answered_after_the_turns_end_says_its_turn_ended() {
+    let (mut codex, mut live) = ready();
+    let now = Instant::now();
+    let _ = codex.prompt(&mut live, "u1", "first", now);
+    let _ = codex.on_message(&mut live, parse(&turn_started("t1")), now);
+    let _ = codex.prompt(&mut live, "u2", "second", now);
+    let _ = codex.prompt(&mut live, "u3", "third", now);
+    let _ = codex.on_message(&mut live, parse(T1_ENDS), now);
+    let answered = codex.on_message(
+        &mut live,
+        parse(r#"{"id":4,"result":{"turnId":"t1"}}"#),
+        now,
+    );
+    assert!(
+        answered.contains(&CodexEffect::Joined {
+            uuid: "u2".into(),
+            ended: true
+        }),
+        "{answered:?}"
+    );
+    assert!(live.working(), "u3 went as the next turn");
 }
 
 /// 7b.48 review finding 4: a steer Codex took whose turn ended with no item for it (a Stop before

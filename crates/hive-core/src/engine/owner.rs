@@ -716,7 +716,7 @@ impl Owner {
                 Ok(())
             }
             Command::Joined(session, messages) => {
-                self.joined(&session, &messages, now);
+                self.joined(&session, &messages, now, false);
                 Ok(())
             }
             Command::SendNow(session, message) => {
@@ -1371,11 +1371,11 @@ impl Owner {
                     let effects = entry.live.host_message(&server, &request_id, &message);
                     self.apply(&key, effects);
                 }
-                CodexEffect::Joined(message) => joined.push(message),
+                CodexEffect::Joined { uuid, ended } => joined.push((uuid, ended)),
             }
         }
-        if !joined.is_empty() {
-            self.joined(&key, &joined, now);
+        for (message, ended) in joined {
+            self.joined(&key, &[message], now, ended);
         }
         if let Some(why) = &failed {
             self.codex_agent_failed(&key, why);
@@ -1971,7 +1971,9 @@ impl Owner {
     /// Messages of `session`'s the transcript shows taken into a turn already running (a
     /// `queued_command` line, p23 on 2.1.322): each owes no turn of its own, and a wait on one
     /// takes the turn it joined, the one running now or, read late, the one just ended.
-    fn joined(&mut self, session: &str, messages: &[String], now: Instant) {
+    /// `ended`: the turn they joined has ended, whatever runs now (a Codex steer answered late,
+    /// 7b.48 re-review finding 1).
+    fn joined(&mut self, session: &str, messages: &[String], now: Instant, ended: bool) {
         let Some(entry) = self.entries.get_mut(session) else {
             return;
         };
@@ -1984,7 +1986,7 @@ impl Owner {
                 fresh += 1;
             }
         }
-        let turn = entry.live.state.turns + u32::from(entry.live.working());
+        let turn = entry.live.state.turns + u32::from(entry.live.working() && !ended);
         if let Some(run) = self.runs.get_mut(session) {
             for wait in &mut run.waiting {
                 if wait.message.as_ref().is_some_and(|m| messages.contains(m)) {
@@ -3780,6 +3782,54 @@ mod agent_tests {
             r.owner.child_event(event);
         }
         assert_eq!(turns(&r), vec![1, 2]);
+        r.owner.stop(THREAD, Instant::now());
+    }
+
+    /// 7b.48 re-review finding 1: a steer answered after its turn ended joined that turn, though
+    /// the message behind it has started the next by the time the owner hears of it. Here the
+    /// first turn has ended (one turn done) and the second runs when the steer's answer says so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rr1_a_steer_answered_after_its_turn_ended_takes_that_turns_reply() {
+        const THREAD: &str = "01a27777-49a6-7922-88b6-cb8cbb4ab0f3";
+        let mut r = rig_with(Some("codex-0.177.3/c22-steer"));
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        r.until_answered("s1").await;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while r.owner.entries[THREAD].live.state.overlay.is_none() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before its reply streamed")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        for (request, text) in [("m1", "Stop counting now."), ("m2", "Then say done.")] {
+            r.call(
+                request,
+                AgentRunCall::Message {
+                    id: THREAD.into(),
+                    text: text.into(),
+                    wait: Some(agent_runs::REPLY_CHARS),
+                },
+            );
+        }
+        let turns = |r: &Rig| -> Vec<u32> {
+            r.owner.runs[THREAD]
+                .waiting
+                .iter()
+                .map(|w| w.reply_turn)
+                .collect()
+        };
+        assert_eq!(turns(&r), vec![2, 3]);
+        let m1 = r.owner.runs[THREAD].waiting[0].message.clone().unwrap();
+        let entry = r.owner.entries.get_mut(THREAD).unwrap();
+        entry.live.state.turns = 1;
+        assert!(entry.live.working(), "m2's turn runs");
+        r.owner.joined(THREAD, &[m1], Instant::now(), true);
+        assert_eq!(
+            turns(&r),
+            vec![2],
+            "m1 answered by the turn that ended, m2's is next"
+        );
         r.owner.stop(THREAD, Instant::now());
     }
 
