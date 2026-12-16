@@ -1783,6 +1783,29 @@ impl Owner {
         }
     }
 
+    /// Whether Antigravity agent `agent` runs with nothing asked: started with everything, still
+    /// in agy's Auto, in a project whose agents the user lets run with full access, as the setting
+    /// stands now. agy has no sandbox, so the sandboxed choice leaves it asking.
+    fn agy_unasked(&self, agent: &str) -> bool {
+        let Some(entry) = self.entries.get(agent) else {
+            return false;
+        };
+        let Some(parent) = entry.target.agent_of.as_deref() else {
+            return false;
+        };
+        entry.target.engine == Some(Engine::Antigravity)
+            && entry.live.state.mode.as_deref() == Some(AgentMode::Everything.agy_mode())
+            && self
+                .view_of(parent, agent)
+                .is_some_and(|run| run.mode == AgentMode::Everything)
+            && entry
+                .target
+                .project
+                .as_deref()
+                .and_then(|p| self.agents_unasked.get(p))
+                == Some(&crate::settings::Unasked::Full)
+    }
+
     /// The parent's view of `agent`, as its state lists it.
     fn view_of(&self, parent: &str, agent: &str) -> Option<agent_runs::AgentRun> {
         let entry = self.entries.get(parent)?;
@@ -2239,7 +2262,7 @@ impl Owner {
             return;
         }
         let text = if start.agy {
-            agent_runs::agy_started_text(thread, &start.model, start.mode)
+            agent_runs::agy_started_text(thread, &start.model, start.mode, self.agy_unasked(thread))
         } else {
             let preset = self
                 .entries
@@ -2535,6 +2558,7 @@ impl Owner {
         let Some(session) = self.children.get(&event.child).cloned() else {
             return;
         };
+        let allow_all = matches!(event.kind, ChildEventKind::Acp(_)) && self.agy_unasked(&session);
         let Some(entry) = self.entries.get_mut(&session) else {
             return;
         };
@@ -2570,6 +2594,7 @@ impl Owner {
             },
             ChildEventKind::Acp(message) => match entry.agy.as_mut() {
                 Some(agy) => {
+                    agy.allow_all = allow_all;
                     let effects = agy.on_message(&mut entry.live, message, now);
                     self.apply_agy(&session, effects);
                     return;
@@ -5512,6 +5537,77 @@ mod agent_tests {
             !none.owner.agents_to_run_on(),
             "no server, no Codex, no agy"
         );
+    }
+
+    /// An Antigravity agent runs with nothing asked only when started with everything, still in
+    /// Auto, in a project the user set to full access, as the setting stands now (2026-12-16):
+    /// agy has no sandbox, so the sandboxed choice leaves it asking.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agy_agent_runs_unasked_only_with_everything_and_full_access() {
+        use crate::settings::Unasked;
+        for (key, how, mode, expected) in [
+            (None, Unasked::Full, AgentMode::Everything, true),
+            (None, Unasked::Sandboxed, AgentMode::Everything, false),
+            (None, Unasked::Full, AgentMode::Edits, false),
+            (Some("another"), Unasked::Full, AgentMode::Everything, false),
+        ] {
+            let mut r = rig_both(None, Some("a12-plan-mode"));
+            let project = r.owner.entries["parent"].target.project.clone().unwrap();
+            let key = key.map_or(project, str::to_owned);
+            r.owner
+                .command(Command::AgentsUnasked([(key, how)].into_iter().collect()))
+                .unwrap();
+            r.call("s1", agy_start(mode));
+            let agent = r.agent();
+            assert_eq!(r.owner.agy_unasked(&agent), expected, "{how:?} {mode:?}");
+            if mode == AgentMode::Edits {
+                // The user put it in Auto from its picker: started with edits, it still asks.
+                r.owner.entries.get_mut(&agent).unwrap().live.state.mode = Some("auto".into());
+                assert!(!r.owner.agy_unasked(&agent), "started with edits");
+            }
+            if expected {
+                // Through the owner, as agy's request reaches it.
+                let child = r.owner.entries[&agent]
+                    .child
+                    .as_ref()
+                    .map(Child::id)
+                    .unwrap();
+                let ask = |id: &str| ChildEvent {
+                    child,
+                    kind: ChildEventKind::Acp(hive_protocol::acp::parse(&format!(
+                        r#"{{"jsonrpc":"2.0","id":"{id}","method":"session/request_permission","params":{{"sessionId":"s","toolCall":{{"toolCallId":"c{id}","name":"run_command","status":"pending"}},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}},{{"optionId":"deny","name":"Deny","kind":"reject_once"}}]}}}}"#
+                    ))),
+                };
+                r.owner.child_event(ask("1"));
+                assert!(
+                    r.owner.entries[&agent].live.state.cards.is_empty(),
+                    "allowed with no card"
+                );
+                r.owner.entries.get_mut(&agent).unwrap().live.state.mode = Some("default".into());
+                assert!(!r.owner.agy_unasked(&agent), "out of Auto, it asks again");
+                r.owner.entries.get_mut(&agent).unwrap().live.state.mode = Some("auto".into());
+                r.owner
+                    .command(Command::AgentsUnasked(Default::default()))
+                    .unwrap();
+                assert!(!r.owner.agy_unasked(&agent), "the setting as it stands");
+                r.owner.child_event(ask("2"));
+                assert_eq!(
+                    r.owner.entries[&agent].live.state.cards.len(),
+                    1,
+                    "the setting off, a card asks"
+                );
+            }
+            r.owner.stop(&agent, Instant::now());
+        }
+    }
+
+    /// The start's answer says when an Antigravity agent runs without asking.
+    #[test]
+    fn an_agy_start_says_when_its_agent_runs_without_asking() {
+        let plain = agent_runs::agy_started_text("t", "", AgentMode::Everything, false);
+        assert!(!plain.contains("without asking"), "{plain}");
+        let full = agent_runs::agy_started_text("t", "", AgentMode::Everything, true);
+        assert!(full.contains("without asking"), "{full}");
     }
 
     /// 7b.39 review finding 1: message_agent to an Antigravity agent goes to agy as a prompt,

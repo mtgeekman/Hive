@@ -132,6 +132,10 @@ pub(super) struct AgySession {
     /// The turn's reply so far, the session's last reply once it ends, which an agent's caller
     /// reads.
     reply: Option<String>,
+    /// Every request agy asks is allowed once with no card: an agent started with everything in
+    /// a project whose agents the user lets run with full access. The owner sets it before each
+    /// message, from the setting as it stands.
+    pub(super) allow_all: bool,
 }
 
 impl AgySession {
@@ -168,6 +172,7 @@ impl AgySession {
             cards_made: 0,
             seq: 0,
             reply: None,
+            allow_all: false,
         }
     }
 
@@ -836,13 +841,17 @@ impl AgySession {
             return vec![AgyEffect::Send(Outbound::refuse(id, &method))];
         };
         // Hive's own tools are allowed with no card, as in a Claude or Codex session: each raises
-        // its own cards where it must (a site to open, a proposal to accept).
-        if let Some(name) = call.name.as_deref()
-            && OWN_TOOLS.iter().any(|server| {
-                name.strip_prefix("mcp_")
-                    .and_then(|n| n.strip_prefix(server))
-                    .is_some_and(|rest| rest.starts_with('_'))
-            })
+        // its own cards where it must (a site to open, a proposal to accept). So is every request
+        // of an agent the user lets run with full access, agy's Auto asking still before what it
+        // takes for irreversible.
+        if (self.allow_all
+            || call.name.as_deref().is_some_and(|name| {
+                OWN_TOOLS.iter().any(|server| {
+                    name.strip_prefix("mcp_")
+                        .and_then(|n| n.strip_prefix(server))
+                        .is_some_and(|rest| rest.starts_with('_'))
+                })
+            }))
             // A one-time allow only: what agy's lasting allow covers (this tool, its server, a
             // whole kind of call) is not known, so with none a card asks (third round T2, the
             // user's fail-closed rule of 2026-12-03).

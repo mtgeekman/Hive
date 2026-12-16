@@ -544,14 +544,20 @@ pub fn models_text(
 pub const AGY_PREFIX: &str = "agy:";
 
 /// What a start on an Antigravity model that does not wait answers (7b.39).
-pub fn agy_started_text(id: &str, model: &str, mode: AgentMode) -> String {
+pub fn agy_started_text(id: &str, model: &str, mode: AgentMode, unasked: bool) -> String {
     let model = if model.is_empty() {
         "its default model"
     } else {
         model
     };
+    // The project's choice the agent runs under, which the session cannot see otherwise.
+    let how = if unasked {
+        ", running without asking (the user's project setting)"
+    } else {
+        ""
+    };
     format!(
-        "Agent {id} started on Antigravity ({model}), {}. Read how it goes with agent_status, or wait on message_agent.",
+        "Agent {id} started on Antigravity ({model}), {}{how}. Read how it goes with agent_status, or wait on message_agent.",
         mode.word()
     )
 }

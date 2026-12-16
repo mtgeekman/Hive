@@ -366,14 +366,16 @@ const UNASKED: { value: "" | Unasked; label: string }[] = [
 
 /**
  * The foot of the pane (the user's request of 2026-12-15): how this project's agents started with
- * everything run, asking as before or not, sandboxed or with full access. Only the user sets it;
- * an agent already running keeps what it started with.
+ * everything run, asking as before or not, sandboxed or with full access. Only the user sets it. A
+ * Codex agent already running keeps what it started with; an Antigravity agent, which has no
+ * sandbox, is allowed everything with no card under full access as the setting stands, and asks
+ * under the other two (2026-12-16).
  */
 function UnaskedChoice({ project }: { project: string }) {
   const unasked = useHive((s) => s.settings?.agentsUnasked?.[project] ?? null);
   const setAgentsUnasked = useHive((s) => s.setAgentsUnasked);
   return (
-    <label className="agents-unasked">
+    <label className="agents-unasked" title="Antigravity agents have no sandbox: they ask unless set to full access">
       Agents started with everything
       <select value={unasked ?? ""} onChange={(e) => void setAgentsUnasked(project, e.target.value === "" ? null : (e.target.value as Unasked))}>
         {UNASKED.map((o) => (

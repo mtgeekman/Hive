@@ -367,6 +367,32 @@ fn hives_own_tools_are_named_and_allowed_with_no_card() {
     );
 }
 
+/// An agent the user lets run with full access (2026-12-16): every request agy asks is allowed
+/// once with no card; one offering no one-time allow still asks, since what agy's lasting allow
+/// covers is not known. Off, agy's own command asks as before.
+#[test]
+fn an_agent_with_full_access_is_allowed_every_request_with_no_card() {
+    let mut agy = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let ask = |id: &str, options: &str| {
+        format!(
+            r#"{{"jsonrpc":"2.0","id":"{id}","method":"session/request_permission","params":{{"sessionId":"s","toolCall":{{"toolCallId":"c{id}","name":"run_command","status":"pending"}},"options":[{options}]}}}}"#
+        )
+    };
+    let once = r#"{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}"#;
+    let _ = agy.on_message(&mut live, parse(&ask("1", once)), now);
+    assert_eq!(live.state.cards.len(), 1, "off, agy's command asks");
+    agy.allow_all = true;
+    let answered = sent(&agy.on_message(&mut live, parse(&ask("2", once)), now));
+    assert_eq!(answered[0]["result"]["outcome"]["optionId"], "allow");
+    assert_eq!(live.state.cards.len(), 1, "no card for the allowed one");
+    let lasting = r#"{"optionId":"always","name":"Always","kind":"allow_always"},{"optionId":"deny","name":"Deny","kind":"reject_once"}"#;
+    let _ = agy.on_message(&mut live, parse(&ask("3", lasting)), now);
+    assert_eq!(live.state.cards.len(), 2, "no one-time allow, a card asks");
+}
+
 // --- The 7b.38 code review's findings (2026-12-03), each test naming the one it pins. ---
 
 /// Finding 1: a session that starts again on a log already holding rows (a pool stop's restart,
