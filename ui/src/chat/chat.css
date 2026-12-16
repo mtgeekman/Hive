@@ -3274,6 +3274,19 @@
   border-color: var(--honey-edge);
 }
 
+/* How the project's agents started with everything run (the user's request of 2026-12-15): the
+   pane's foot, as the Tasks pane keeps its switch. */
+.agents-unasked {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding: 8px 14px;
+  border-top: 1px solid var(--hairline);
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
 /* Show all's table (7b.47, t633): one row an agent, its own scroll, the head held in view. */
 .agents-table-wrap {
   flex: 1 1 auto;

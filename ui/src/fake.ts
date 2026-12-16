@@ -815,6 +815,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       planUsage: null,
       railOpen: false,
       railRecent: { on: false, days: 7 },
+      agentsUnasked: {},
       showThinking: false,
       compactBanner: false,
       promptSuggestions: false,
@@ -1488,6 +1489,14 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setRailRecent ${JSON.stringify(recent)}`);
       if (![1, 3, 7, 14, 30].includes(recent.days)) throw new Error("The rail shows projects active within [1, 3, 7, 14, 30] days.");
       fake.settingsState = { ...fake.settingsState, railRecent: recent };
+      return structuredClone(fake.settingsState);
+    },
+    async setAgentsUnasked(project, unasked) {
+      fake.calls.push(`setAgentsUnasked ${project} ${unasked}`);
+      const projects = { ...fake.settingsState.agentsUnasked };
+      if (unasked === null) delete projects[project];
+      else projects[project] = unasked;
+      fake.settingsState = { ...fake.settingsState, agentsUnasked: projects };
       return structuredClone(fake.settingsState);
     },
     async setRailOpen(open) {

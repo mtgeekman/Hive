@@ -83,6 +83,7 @@ import {
   type ElicitReply,
   type AutoCompact,
   type RailRecent,
+  type Unasked,
 } from "./generated/core";
 import { openCount } from "./tasks/lists";
 import { holders, isChat, isChatSession, samePath } from "./chats";
@@ -174,6 +175,7 @@ const NO_SETTINGS: Settings = {
   planUsage: null,
   railOpen: false,
   railRecent: { on: false, days: 7 },
+  agentsUnasked: {},
   showThinking: false,
   compactBanner: false,
   promptSuggestions: false,
@@ -750,6 +752,8 @@ export type HiveStore = {
   setRailOpen(open: boolean): void;
   /** The rail's recent filter (7b.47): core refuses a day count it does not offer. */
   setRailRecent(recent: RailRecent): Promise<void>;
+  /** How a project's agents started with everything run: asking (`null`), sandboxed or with full access. */
+  setAgentsUnasked(project: string, unasked: Unasked | null): Promise<void>;
   /** Hides or shows a project's sub-projects in the rail (7b.34), kept. */
   setSubprojectsHidden(key: string, hidden: boolean): void;
   /** Whether the Tasks pane shows finished phases (7b.34), kept. */
@@ -2914,6 +2918,13 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setRailRecent(recent) {
       pick({ railRecent: recent });
       await kept(["railRecent"], () => ipc().setRailRecent(recent));
+    },
+    async setAgentsUnasked(project, unasked) {
+      const projects = { ...(get().settings?.agentsUnasked ?? {}) };
+      if (unasked === null) delete projects[project];
+      else projects[project] = unasked;
+      pick({ agentsUnasked: projects });
+      await kept(["agentsUnasked"], () => ipc().setAgentsUnasked(project, unasked));
     },
     setRailOpen(open) {
       pick({ railOpen: open });

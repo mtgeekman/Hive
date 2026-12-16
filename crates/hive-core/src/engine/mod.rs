@@ -1397,6 +1397,7 @@ enum Command {
     },
     /// The sessions whose agent starts go without a card, as Hive's settings hold them.
     AgentSessions(BTreeSet<String>),
+    AgentsUnasked(std::collections::BTreeMap<String, crate::settings::Unasked>),
     /// The local servers Settings keeps, which agents run on (item 264).
     LocalServers(Vec<crate::local::LocalServer>),
     /// Whether a process started from now on may publish artifacts, as Hive's settings hold it.
@@ -1646,6 +1647,15 @@ impl Engine {
     /// settings hold them: given at the start and whenever one is added.
     pub async fn agent_sessions(&self, sessions: BTreeSet<String>) -> Result<(), String> {
         self.call(Command::AgentSessions(sessions)).await
+    }
+
+    /// The projects whose agents started with `everything` run without asking, as Hive's settings
+    /// hold them: given at the start and whenever the user changes one.
+    pub async fn agents_unasked(
+        &self,
+        projects: std::collections::BTreeMap<String, crate::settings::Unasked>,
+    ) -> Result<(), String> {
+        self.call(Command::AgentsUnasked(projects)).await
     }
 
     /// The local servers agents may run on, as Settings keeps them: given at the start and

@@ -1475,6 +1475,26 @@ pub async fn set_agent_session(
     saved
 }
 
+/// Lets a project's agents started with `everything` run without asking, and how, or makes them
+/// ask again (the user's request of 2026-12-15), kept across restarts; the engine holds the same
+/// choices at once. The user's own act: no session tool reaches it.
+#[tauri::command]
+pub async fn set_agents_unasked(
+    hive: Hold<'_>,
+    project: String,
+    unasked: Option<hive_core::settings::Unasked>,
+) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
+    let (saved, projects) = hive
+        .with_state(move |state| {
+            let saved = state.set_agents_unasked(&project, unasked);
+            (saved, state.settings().agents_unasked)
+        })
+        .await?;
+    hive.engine().agents_unasked(projects).await?;
+    saved
+}
+
 /// The user's Accept or Decline on a proposal card (Phase 7b.7): accepted, the session's change
 /// to its project's notes is written, unless the notes changed since it was proposed, which the
 /// refusal says. Either way the session is told; a change reaches the UI as `notes-changed`.

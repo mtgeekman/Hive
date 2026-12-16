@@ -93,7 +93,8 @@ describe("7b.29: a Codex model makes the draft Codex's", () => {
     act(() => useHive.getState().setModel(id, codexChoice("gpt-5.6-terra")));
     expect(useHive.getState().drafts[id]?.engine).toBe("codex");
     expect(useHive.getState().choices[id]).toMatchObject({ model: "gpt-5.6-terra", mode: null });
-    expect(options("Permission mode")).toEqual(["Read only", "Default (read-only here)", "Full access"]);
+    // The sandboxed preset shares the Default's sandbox, so it runs read-only too (2026-12-15).
+    expect(options("Permission mode")).toEqual(["Read only", "Default (read-only here)", "Sandboxed, no asking (read-only here)", "Full access"]);
     expect(options("Effort")).toContain("Ultra effort");
     expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
     // The draft can still go back to Claude, from the same picker.

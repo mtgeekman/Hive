@@ -368,7 +368,7 @@ export function ChatView() {
             <Composer key={`composer:${view.session}`} session={view.session} />
           </section>
           {/* The two share the room beside the conversation; the preview's tabs stay to come back to. */}
-          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={name} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={name} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={name} /> : chat ? previewOpen && <PreviewPane project={view.project} /> : activeAgentsOpen ? <ActiveAgents key={view.session} session={view.session} root={root} /> : gitOpen && tile?.path ? <GitPane key={tile.path} root={tile.path} /> : tasksOpen ? <TasksPane key={view.project} project={view.project} /> : previewOpen && <PreviewPane project={view.project} />}
+          {claudeMdOpen === view.project ? <ClaudeMdPane project={view.project} session={view.session} name={name} /> : skillsOpen === view.project ? <SkillsPane project={view.project} name={name} /> : agentsOpen === view.project ? <AgentsPane project={view.project} name={name} /> : chat ? previewOpen && <PreviewPane project={view.project} /> : activeAgentsOpen ? <ActiveAgents key={view.session} session={view.session} project={view.project} root={root} /> : gitOpen && tile?.path ? <GitPane key={tile.path} root={tile.path} /> : tasksOpen ? <TasksPane key={view.project} project={view.project} /> : previewOpen && <PreviewPane project={view.project} />}
         </div>
         {!chat && <TerminalDock key={view.project} project={view.project} />}
       </div>

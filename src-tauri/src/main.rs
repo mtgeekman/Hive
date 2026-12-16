@@ -153,6 +153,7 @@ fn main() -> std::process::ExitCode {
                 commands::set_chat_width,
                 commands::set_compact_at,
                 commands::set_agents_recent,
+                commands::set_agents_unasked,
                 commands::set_default_shell,
                 links::take_links,
                 links::read_link,

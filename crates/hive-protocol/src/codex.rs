@@ -919,18 +919,27 @@ pub enum Preset {
     /// since 7b.28.
     #[default]
     Default,
+    /// The same sandbox, and Codex never asks: what reaches past it fails (probe c23 on 0.177.3,
+    /// the user's request of 2026-12-15).
+    Sandboxed,
     /// No sandbox, and Codex never asks.
     FullAccess,
 }
 
 impl Preset {
-    pub const ALL: [Preset; 3] = [Preset::ReadOnly, Preset::Default, Preset::FullAccess];
+    pub const ALL: [Preset; 4] = [
+        Preset::ReadOnly,
+        Preset::Default,
+        Preset::Sandboxed,
+        Preset::FullAccess,
+    ];
 
     /// The name the UI's mode picker and a `Target`'s mode give it.
     pub fn name(self) -> &'static str {
         match self {
             Preset::ReadOnly => "read-only",
             Preset::Default => "workspace-write",
+            Preset::Sandboxed => "sandboxed",
             Preset::FullAccess => "full-access",
         }
     }
@@ -946,6 +955,7 @@ impl Preset {
         match (approval, sandbox) {
             ("on-request", "read-only") => Some(Preset::ReadOnly),
             ("on-request", "workspace-write") => Some(Preset::Default),
+            ("never", "workspace-write") => Some(Preset::Sandboxed),
             ("never", "danger-full-access") => Some(Preset::FullAccess),
             _ => None,
         }
@@ -954,7 +964,7 @@ impl Preset {
     fn approval(self) -> &'static str {
         match self {
             Preset::ReadOnly | Preset::Default => "on-request",
-            Preset::FullAccess => "never",
+            Preset::Sandboxed | Preset::FullAccess => "never",
         }
     }
 
@@ -962,7 +972,7 @@ impl Preset {
     fn sandbox_mode(self) -> &'static str {
         match self {
             Preset::ReadOnly => "read-only",
-            Preset::Default => "workspace-write",
+            Preset::Default | Preset::Sandboxed => "workspace-write",
             Preset::FullAccess => "danger-full-access",
         }
     }
@@ -971,7 +981,7 @@ impl Preset {
     fn sandbox_policy(self) -> Value {
         match self {
             Preset::ReadOnly => json!({"type": "readOnly"}),
-            Preset::Default => json!({"type": "workspaceWrite"}),
+            Preset::Default | Preset::Sandboxed => json!({"type": "workspaceWrite"}),
             Preset::FullAccess => json!({"type": "dangerFullAccess"}),
         }
     }
@@ -1452,7 +1462,12 @@ mod tests {
         assert_eq!(Preset::named("default"), None);
         assert_eq!(Preset::named("acceptEdits"), None);
         assert_eq!(Preset::recorded("untrusted", "read-only"), None);
-        assert_eq!(Preset::recorded("never", "workspace-write"), None);
+        assert_eq!(
+            Preset::recorded("never", "workspace-write"),
+            Some(Preset::Sandboxed),
+            "c23"
+        );
+        assert_eq!(Preset::named("sandboxed"), Some(Preset::Sandboxed));
         assert_eq!(Preset::default(), Preset::Default);
     }
 
@@ -1483,6 +1498,14 @@ mod tests {
         assert_eq!(params["approvalPolicy"], "never");
         assert_eq!(params["sandboxPolicy"], json!({"type": "dangerFullAccess"}));
         assert!(params.get("model").is_none() && params.get("effort").is_none());
+        // As probe c23 sent it: the default's sandbox, with nothing asked.
+        let sandboxed = TurnSettings {
+            preset: Preset::Sandboxed,
+            ..TurnSettings::default()
+        };
+        let params = Outbound::turn_start(3, "t", "hi", &sandboxed).to_value()["params"].clone();
+        assert_eq!(params["approvalPolicy"], "never");
+        assert_eq!(params["sandboxPolicy"], json!({"type": "workspaceWrite"}));
     }
 
     /// 7b.30: Hive's tools go on `thread/start` as `dynamicTools`, as c13 recorded them taken;

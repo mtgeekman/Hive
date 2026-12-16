@@ -51,7 +51,7 @@ describe("7b.28: a Codex session's target and composer", () => {
     render(<Composer session="t1" />);
     expect(screen.queryByRole("button", { name: "Attach" })).toBeNull();
     const modes = [...screen.getByRole("combobox", { name: "Permission mode" }).querySelectorAll("option")].map((o) => o.textContent);
-    expect(modes).toEqual(["Read only", "Default", "Full access"]);
+    expect(modes).toEqual(["Read only", "Default", "Sandboxed, no asking", "Full access"]);
   });
 
   test("a Claude session's composer keeps its pickers", () => {

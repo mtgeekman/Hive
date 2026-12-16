@@ -606,7 +606,7 @@ export function Composer({ session }: { session: string }) {
   // picker says so (the user's choice, 7b.29).
   const sandboxOff = listed?.sandboxReady === false;
   const presets = sandboxOff
-    ? CODEX_MODES.map((m) => (m.value === CODEX_DEFAULT_MODE ? { ...m, label: "Default (read-only here)" } : m))
+    ? CODEX_MODES.map((m) => (m.value === CODEX_DEFAULT_MODE || m.value === "sandboxed" ? { ...m, label: `${m.label} (read-only here)` } : m))
     : CODEX_MODES;
   const agyModes = agyLists.modes.length > 0 ? agyLists.modes.map((m) => ({ value: m.value, label: m.name })) : AGY_DEFAULT_MODES;
   const modes = agy ? agyModes : codex ? presets : server ? MODES.filter((m) => m.value !== "auto") : MODES;

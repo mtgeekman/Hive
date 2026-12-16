@@ -92,7 +92,8 @@ fn project_keys_to_drop(index: &Index, settings: &Settings) -> BTreeSet<String> 
         .chain(settings.folded.keys())
         .chain(settings.pinned_sessions.keys())
         .chain(settings.hidden_sessions.keys())
-        .chain(settings.preview_tabs.keys());
+        .chain(settings.preview_tabs.keys())
+        .chain(settings.agents_unasked.keys());
     kept.filter(|key| !present.contains(&key.as_str()))
         .cloned()
         .collect()
@@ -106,12 +107,14 @@ fn forget_project(s: &mut Settings, key: &str) {
     s.pinned_sessions.remove(key);
     s.hidden_sessions.remove(key);
     s.preview_tabs.remove(key);
+    s.agents_unasked.remove(key);
 }
 
 /// What [`State::for_engine`] holds.
 pub struct ForEngine {
     open_sites: std::collections::BTreeSet<String>,
     agent_sessions: std::collections::BTreeSet<String>,
+    agents_unasked: BTreeMap<String, crate::settings::Unasked>,
     local_servers: Vec<crate::local::LocalServer>,
     artifacts: bool,
     prompt_suggestions: bool,
@@ -137,6 +140,11 @@ impl ForEngine {
         if let Err(e) = engine.agent_sessions(self.agent_sessions).await {
             problems.push(format!(
                 "the sessions allowed to start agents were not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.agents_unasked(self.agents_unasked).await {
+            problems.push(format!(
+                "the projects whose agents run without asking were not given to the engine: {e}"
             ));
         }
         if let Err(e) = engine.local_servers(self.local_servers).await {
@@ -717,6 +725,30 @@ impl State {
         let saved = self.settings.change(|s| s.rail_open = open);
         saved
             .map_err(|e| format!("the rail stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Lets a project's agents started with `everything` run without asking, and how, or makes
+    /// them ask again (`None`; the user's request of 2026-12-15). Refused for a key that names no
+    /// project. The change holds for this run even when the file cannot be written, which the
+    /// error says; agents already running keep what they started with.
+    pub fn set_agents_unasked(
+        &mut self,
+        project: &str,
+        unasked: Option<crate::settings::Unasked>,
+    ) -> Result<Settings, String> {
+        if !self.present().iter().any(|p| p == project) {
+            return Err(format!("there is no project {project}"));
+        }
+        let saved = self.settings.change(|s| match unasked {
+            Some(how) => {
+                s.agents_unasked.insert(project.to_owned(), how);
+            }
+            None => {
+                s.agents_unasked.remove(project);
+            }
+        });
+        saved.map_err(|e| format!("the choice holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 
@@ -1357,6 +1389,7 @@ impl State {
         ForEngine {
             open_sites: settings.open_sites,
             agent_sessions: settings.agent_sessions,
+            agents_unasked: settings.agents_unasked,
             local_servers: settings.local_servers,
             artifacts: settings.artifacts,
             prompt_suggestions: settings.prompt_suggestions,

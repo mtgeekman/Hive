@@ -177,6 +177,7 @@ pub fn typescript() -> String {
         crate::settings::UsageGoal::decl(&cfg),
         crate::settings::AutoCompact::decl(&cfg),
         crate::settings::RailRecent::decl(&cfg),
+        crate::settings::Unasked::decl(&cfg),
         crate::transcript::line::ModelSpend::decl(&cfg),
         crate::transcript::line::SessionCost::decl(&cfg),
         crate::spend::ProjectSpend::decl(&cfg),

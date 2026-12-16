@@ -158,6 +158,9 @@ fn a_gone_projects_rail_and_tab_keys_go_at_startup() {
         state.set_sub_tabs(key, true).unwrap();
         // The other settings kept by project go the same way.
         state.set_folded(key, "jobs", true).unwrap();
+        state
+            .set_agents_unasked(key, Some(hive_core::settings::Unasked::Sandboxed))
+            .unwrap();
         let session = if key.contains("other") { "o" } else { "parent" };
         state.set_session_hidden(key, session, true).unwrap();
     }
@@ -185,6 +188,37 @@ fn a_gone_projects_rail_and_tab_keys_go_at_startup() {
     assert_eq!(settings.hidden_sessions.keys().collect::<Vec<_>>(), [&kept]);
     assert_eq!(settings.pinned_sessions.keys().collect::<Vec<_>>(), [&kept]);
     assert_eq!(settings.preview_tabs.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(settings.agents_unasked.keys().collect::<Vec<_>>(), [&kept]);
     let saved = fs::read_to_string(tmp.path().join("Hive").join("settings.json")).unwrap();
     assert!(!saved.contains("other"), "{saved}");
+}
+
+/// The user's request (2026-12-15): a project's agents run without asking only as the user set
+/// it, for a project that exists, kept across starts until the user makes them ask again.
+#[test]
+fn a_projects_agents_run_without_asking_only_as_the_user_set_it() {
+    use hive_core::settings::Unasked;
+    let tmp = tempfile::tempdir().unwrap();
+    transcript(&tmp, "parent");
+    let mut state = open(&tmp);
+    let key = state.overview().tiles[0].key.clone();
+    assert!(
+        state.settings().agents_unasked.is_empty(),
+        "asks by default"
+    );
+    assert!(
+        state
+            .set_agents_unasked("E:\\nowhere", Some(Unasked::Full))
+            .is_err()
+    );
+    let set = state.set_agents_unasked(&key, Some(Unasked::Full)).unwrap();
+    assert_eq!(set.agents_unasked.get(&key), Some(&Unasked::Full));
+    drop(state);
+    let mut state = open(&tmp);
+    assert_eq!(
+        state.settings().agents_unasked.get(&key),
+        Some(&Unasked::Full)
+    );
+    let set = state.set_agents_unasked(&key, None).unwrap();
+    assert!(set.agents_unasked.is_empty());
 }

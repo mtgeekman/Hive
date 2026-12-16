@@ -175,6 +175,9 @@ struct Owner {
     local_servers: Vec<crate::local::LocalServer>,
     /// The sessions whose agent starts go without a card (an agent card's Always allow).
     agent_sessions: BTreeSet<String>,
+    /// The projects whose agents started with `everything` run without asking (the user's
+    /// request of 2026-12-15), as Hive's settings hold them.
+    agents_unasked: std::collections::BTreeMap<String, crate::settings::Unasked>,
     /// The agents sessions started this run, by the agent's session id.
     runs: HashMap<String, Run>,
     /// Agent starts whose key is being read, by parent and call id: a call the CLI cancels, or a
@@ -274,6 +277,7 @@ impl Owner {
             editors: None,
             local_servers: Vec::new(),
             agent_sessions: BTreeSet::new(),
+            agents_unasked: Default::default(),
             runs: HashMap::new(),
             key_reads: BTreeSet::new(),
             bridge_tokens: HashMap::new(),
@@ -420,6 +424,10 @@ impl Owner {
                     entry.live.any_agent = sessions.contains(session);
                 }
                 self.agent_sessions = sessions;
+                Ok(())
+            }
+            Command::AgentsUnasked(projects) => {
+                self.agents_unasked = projects;
                 Ok(())
             }
             Command::LocalServers(servers) => {
@@ -2045,13 +2053,17 @@ impl Owner {
         };
         let cwd = agent_runs::agent_folder(&own, cwd)?;
         let agent = agent_runs::new_session_id();
+        let unasked = project
+            .as_deref()
+            .and_then(|p| self.agents_unasked.get(p))
+            .copied();
         let target = Target {
             session: agent.clone(),
             cwd,
             start: Start::New,
             model: Some(model.to_owned()),
             effort: None,
-            mode: Some(mode.codex_preset().name().to_owned()),
+            mode: Some(mode.codex_preset_in(unasked).name().to_owned()),
             resume_unknown: false,
             project,
             local: None,
@@ -2229,7 +2241,13 @@ impl Owner {
         let text = if start.agy {
             agent_runs::agy_started_text(thread, &start.model, start.mode)
         } else {
-            agent_runs::codex_started_text(thread, &start.model, start.mode)
+            let preset = self
+                .entries
+                .get(thread)
+                .and_then(|e| e.target.mode.as_deref())
+                .and_then(Preset::named)
+                .unwrap_or_else(|| start.mode.codex_preset());
+            agent_runs::codex_started_text(thread, &start.model, start.mode, preset)
         };
         self.answer_run(
             &start.parent,
@@ -4126,6 +4144,78 @@ mod agent_tests {
         assert_eq!(AgentMode::ReadOnly.codex_preset(), Preset::ReadOnly);
         assert_eq!(AgentMode::Edits.codex_preset(), Preset::Default);
         assert_eq!(AgentMode::Everything.codex_preset(), Preset::Default);
+    }
+
+    /// The user's request (2026-12-15): in a project whose agents run without asking, only
+    /// `everything` changes, to the sandbox with nothing asked or to Full access, as the user chose.
+    #[test]
+    fn a_projects_choice_changes_only_an_everything_agents_preset() {
+        use crate::settings::Unasked;
+        use hive_protocol::codex::Preset;
+        for unasked in [None, Some(Unasked::Sandboxed), Some(Unasked::Full)] {
+            assert_eq!(
+                AgentMode::ReadOnly.codex_preset_in(unasked),
+                Preset::ReadOnly
+            );
+            assert_eq!(AgentMode::Edits.codex_preset_in(unasked), Preset::Default);
+        }
+        assert_eq!(AgentMode::Everything.codex_preset_in(None), Preset::Default);
+        assert_eq!(
+            AgentMode::Everything.codex_preset_in(Some(Unasked::Sandboxed)),
+            Preset::Sandboxed
+        );
+        assert_eq!(
+            AgentMode::Everything.codex_preset_in(Some(Unasked::Full)),
+            Preset::FullAccess
+        );
+    }
+
+    /// The parent's project's choice, as the settings gave it to the engine, is what a Codex
+    /// agent starts on; another project's is not.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_codex_agent_starts_as_its_parents_project_lets_it() {
+        use crate::settings::Unasked;
+        for (key, mode, expected) in [
+            (None, AgentMode::Everything, "sandboxed"),
+            (Some("another"), AgentMode::Everything, "workspace-write"),
+            (None, AgentMode::Edits, "workspace-write"),
+        ] {
+            let mut r = rig_with(Some("c01-text"));
+            let project = r.owner.entries["parent"].target.project.clone().unwrap();
+            let key = key.map_or(project, str::to_owned);
+            r.owner
+                .command(Command::AgentsUnasked(
+                    [(key, Unasked::Sandboxed)].into_iter().collect(),
+                ))
+                .unwrap();
+            r.call("s1", codex_start(mode, false));
+            let draft = r.agent();
+            assert_eq!(
+                r.owner.entries[&draft].target.mode.as_deref(),
+                Some(expected),
+                "{mode:?}"
+            );
+            r.owner.stop(&draft, Instant::now());
+        }
+    }
+
+    /// The start's answer says when the agent runs without asking, which the session could not
+    /// tell from its own call.
+    #[test]
+    fn a_codex_start_says_when_its_agent_runs_without_asking() {
+        use hive_protocol::codex::Preset;
+        let plain =
+            agent_runs::codex_started_text("t", "m", AgentMode::Everything, Preset::Default);
+        assert!(!plain.contains("without asking"), "{plain}");
+        let sandboxed =
+            agent_runs::codex_started_text("t", "m", AgentMode::Everything, Preset::Sandboxed);
+        assert!(
+            sandboxed.contains("without asking in its sandbox"),
+            "{sandboxed}"
+        );
+        let full =
+            agent_runs::codex_started_text("t", "m", AgentMode::Everything, Preset::FullAccess);
+        assert!(full.contains("no sandbox"), "{full}");
     }
 
     #[tokio::test(flavor = "multi_thread")]

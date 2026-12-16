@@ -10,7 +10,7 @@
 
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
-import { AGENTS_RECENT_DEFAULT, type AgentRun, type LiveState, PREVIEW_WIDTH_DEFAULT, type SideJob } from "../generated/core";
+import { AGENTS_RECENT_DEFAULT, type AgentRun, type LiveState, PREVIEW_WIDTH_DEFAULT, type SideJob, type Unasked } from "../generated/core";
 import { holders } from "../chats";
 import { type HiveStore, processRuns, sessionEngine, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
@@ -128,6 +128,9 @@ export const ENDED_MARK: Record<string, string> = { done: "✓", failed: "!", st
  * The bar over an agent's tab (item 263): its start, how long it has run (ticking while it runs)
  * or ran, and its model, read from the newest reply among its own rows as its sheet's head does.
  */
+/** What the status bar says of a Codex agent's preset that asks nothing. */
+const UNASKED_MODE: Record<string, string> = { sandboxed: "Runs without asking, sandboxed", "full-access": "Runs without asking, full access" };
+
 export function AgentStatus({ job, rows, window = null }: { job: SideJob; rows: string | null; window?: number | null }) {
   const running = job.state === "started";
   const now = useNow(running ? 1_000 : 60_000);
@@ -135,6 +138,8 @@ export function AgentStatus({ job, rows, window = null }: { job: SideJob; rows: 
   // The context in use, live as each reply lands (7b.32, the user's choice of 2026-11-14): of the
   // server's window for an agent on one.
   const context = useHive((s) => (rows ? contextOf(s.sessions[rows]?.items) : null));
+  // A Codex agent its project let run without asking (the user's request of 2026-12-15).
+  const unasked = useHive((s) => (job.kind === "run" ? UNASKED_MODE[s.live[job.id]?.mode ?? ""] : undefined));
   const started = job.started === null ? null : Date.parse(job.started);
   const until = running ? now : job.ended === null ? null : Date.parse(job.ended);
   const ran = started === null || until === null || Number.isNaN(started) || Number.isNaN(until) ? null : elapsed((until - started) / 1000);
@@ -146,6 +151,7 @@ export function AgentStatus({ job, rows, window = null }: { job: SideJob; rows: 
       {job.model && <span>Asked for {job.model}</span>}
       <span>{model ?? "Model not known yet"}</span>
       {context !== null && <span>{window ? `${tokens(context).replace(/ tokens$/, "")} of ${tokens(window)}` : tokens(context)}</span>}
+      {unasked && <span>{unasked}</span>}
     </div>
   );
 }
@@ -227,7 +233,7 @@ function HelperSheet({ prompt }: { prompt: string | null }) {
   );
 }
 
-export function ActiveAgents({ session, root }: { session: string; root: string | null }) {
+export function ActiveAgents({ session, project, root }: { session: string; project?: string | null; root: string | null }) {
   const history = useHive((s) => s.facts[session]?.jobs);
   const live = useHive((s) => s.live[session]);
   const up = useHive((s) => processRuns(s, session));
@@ -346,7 +352,37 @@ export function ActiveAgents({ session, root }: { session: string; root: string 
           )}
         </>
       )}
+      {project && <UnaskedChoice project={project} />}
     </section>
+  );
+}
+
+/** What each of a project's choices for its agents says (the user's request of 2026-12-15). */
+const UNASKED: { value: "" | Unasked; label: string }[] = [
+  { value: "", label: "Ask" },
+  { value: "sandboxed", label: "Run sandboxed, no asking" },
+  { value: "full", label: "Run with full access, no asking" },
+];
+
+/**
+ * The foot of the pane (the user's request of 2026-12-15): how this project's agents started with
+ * everything run, asking as before or not, sandboxed or with full access. Only the user sets it;
+ * an agent already running keeps what it started with.
+ */
+function UnaskedChoice({ project }: { project: string }) {
+  const unasked = useHive((s) => s.settings?.agentsUnasked?.[project] ?? null);
+  const setAgentsUnasked = useHive((s) => s.setAgentsUnasked);
+  return (
+    <label className="agents-unasked">
+      Agents started with everything
+      <select value={unasked ?? ""} onChange={(e) => void setAgentsUnasked(project, e.target.value === "" ? null : (e.target.value as Unasked))}>
+        {UNASKED.map((o) => (
+          <option key={o.value} value={o.value}>
+            {o.label}
+          </option>
+        ))}
+      </select>
+    </label>
   );
 }
 

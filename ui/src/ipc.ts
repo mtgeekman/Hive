@@ -8,6 +8,7 @@ import type {
   AgyChoices,
   AutoCompact,
   RailRecent,
+  Unasked,
   HomeInfo,
   AgyUsage,
   CodexModels,
@@ -173,6 +174,7 @@ export interface Ipc {
   setTimelineZoom(px: number): Promise<Settings>;
   setRailOpen(open: boolean): Promise<Settings>;
   setRailRecent(recent: RailRecent): Promise<Settings>;
+  setAgentsUnasked(project: string, unasked: Unasked | null): Promise<Settings>;
   /** Hides or shows a project's sub-projects in the rail (7b.34). */
   setSubprojectsHidden(key: string, hidden: boolean): Promise<Settings>;
   /** Whether the Tasks pane shows finished phases (7b.34). */
@@ -576,6 +578,7 @@ export const tauriIpc: Ipc = {
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   setRailOpen: (open) => invoke("set_rail_open", { open }),
   setRailRecent: (recent) => invoke("set_rail_recent", { recent }),
+  setAgentsUnasked: (project, unasked) => invoke("set_agents_unasked", { project, unasked }),
   setSubprojectsHidden: (key, hidden) => invoke("set_subprojects_hidden", { key, hidden }),
   setTasksFinishedShown: (shown) => invoke("set_tasks_finished_shown", { shown }),
   setShowThinking: (show) => invoke("set_show_thinking", { show }),

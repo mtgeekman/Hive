@@ -497,6 +497,25 @@ mod tests {
                 .collect();
             assert_eq!(presets, [Some(preset)], "{probe}");
         }
+        // c23's two turns, sandboxed with nothing asked (the user's request, 2026-12-15).
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/codex-0.177.3/rollout/c23-workspace-never");
+        let file = std::fs::read_dir(&dir)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let presets: Vec<_> = std::fs::read_to_string(file)
+            .unwrap()
+            .lines()
+            .map(read)
+            .filter_map(|e| match e.line {
+                Line::TurnContext { preset, .. } => Some(preset),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(presets, [Some(super::super::Preset::Sandboxed); 2]);
         // c02 ran untrusted, which is none of the three.
         assert!(
             lines_of("c02-command-approval")

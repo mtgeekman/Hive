@@ -487,6 +487,12 @@ railOpen: boolean,
  */
 railRecent: RailRecent, 
 /**
+ * Since version 36 (the user's request of 2026-12-15): the projects whose agents started with
+ * `everything` run without asking, by project key, and how ([`Unasked`]). Only the user sets
+ * it; no session tool does. A project not here asks, as before.
+ */
+agentsUnasked: { [key in string]: Unasked }, 
+/**
  * Since version 25 (7b.31, the user's request of 2026-11-12): whether a session or agent on a
  * local server shows its model's reasoning as it streams, in place of the Thinking row.
  */
@@ -1770,6 +1776,8 @@ export type RailRecent = { on: boolean,
  * One of [`RAIL_RECENT_DAYS`]; 7 until the user picks another.
  */
 days: number, };
+
+export type Unasked = "sandboxed" | "full";
 
 export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
 

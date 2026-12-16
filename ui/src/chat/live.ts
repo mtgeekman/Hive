@@ -196,12 +196,14 @@ export function agyOf(value: string): string | null {
 }
 
 /**
- * Codex's three presets, the mode picker's choices for a Codex session (7b.29), as core names them
+ * Codex's presets, the mode picker's choices for a Codex session (7b.29), as core names them
  * (`hive_protocol::codex::Preset`).
  */
 export const CODEX_MODES: { value: string; label: string }[] = [
   { value: "read-only", label: "Read only" },
   { value: "workspace-write", label: "Default" },
+  // The Default's sandbox with nothing asked (probe c23; the user's request of 2026-12-15).
+  { value: "sandboxed", label: "Sandboxed, no asking" },
   { value: "full-access", label: "Full access" },
 ];
 
@@ -211,7 +213,7 @@ export const CODEX_DEFAULT_MODE = "workspace-write";
 /** The preset Full access is: the one the composer asks about before it is taken. */
 export const FULL_ACCESS = "full-access";
 
-/** The preset a rollout recorded, when it is one of the three (7b.29). */
+/** The preset a rollout recorded, when it is one of Codex's presets (7b.29). */
 export function recordedPreset(mode: string | null | undefined): string | null {
   return mode && CODEX_MODES.some((m) => m.value === mode) ? mode : null;
 }

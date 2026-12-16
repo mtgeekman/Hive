@@ -63,6 +63,23 @@ impl AgentMode {
         }
     }
 
+    /// The Codex preset an agent runs on in a project whose agents may run without asking
+    /// (`unasked`, the user's request of 2026-12-15): `everything` there runs sandboxed with
+    /// nothing asked, or with Full access; the other modes, and a project that asks, are
+    /// [`AgentMode::codex_preset`]'s.
+    pub fn codex_preset_in(
+        self,
+        unasked: Option<crate::settings::Unasked>,
+    ) -> hive_protocol::codex::Preset {
+        use crate::settings::Unasked;
+        use hive_protocol::codex::Preset;
+        match (self, unasked) {
+            (AgentMode::Everything, Some(Unasked::Sandboxed)) => Preset::Sandboxed,
+            (AgentMode::Everything, Some(Unasked::Full)) => Preset::FullAccess,
+            _ => self.codex_preset(),
+        }
+    }
+
     /// The agy mode an agent on an Antigravity model runs in (7b.39, decided by the user
     /// 2026-12-03): read only in Plan, edits in Accept edits, everything in Auto. agy has no
     /// read-only switch; a read-only agent rests on Plan mode, its commands asking on cards in
@@ -543,9 +560,23 @@ pub fn agy_started_text(id: &str, model: &str, mode: AgentMode) -> String {
 pub const CODEX_PREFIX: &str = "codex:";
 
 /// What a start on a Codex model that does not wait answers (7b.30).
-pub fn codex_started_text(id: &str, model: &str, mode: AgentMode) -> String {
+pub fn codex_started_text(
+    id: &str,
+    model: &str,
+    mode: AgentMode,
+    preset: hive_protocol::codex::Preset,
+) -> String {
+    use hive_protocol::codex::Preset;
+    // The project's choice the agent runs under, which the session cannot see otherwise.
+    let how = match preset {
+        Preset::Sandboxed => ", running without asking in its sandbox (the user's project setting)",
+        Preset::FullAccess => {
+            ", running without asking and with no sandbox (the user's project setting)"
+        }
+        _ => "",
+    };
     format!(
-        "Agent {id} started on Codex ({model}), {}. Read how it goes with agent_status, or wait on message_agent.",
+        "Agent {id} started on Codex ({model}), {}{how}. Read how it goes with agent_status, or wait on message_agent.",
         mode.word()
     )
 }
