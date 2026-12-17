@@ -131,7 +131,7 @@ export const ENDED_MARK: Record<string, string> = { done: "✓", failed: "!", st
 /** What the status bar says of a Codex agent's preset that asks nothing. */
 const UNASKED_MODE: Record<string, string> = { sandboxed: "Runs without asking, sandboxed", "full-access": "Runs without asking, full access" };
 
-export function AgentStatus({ job, rows, window = null }: { job: SideJob; rows: string | null; window?: number | null }) {
+export function AgentStatus({ job, rows, window = null, decides = false }: { job: SideJob; rows: string | null; window?: number | null; decides?: boolean }) {
   const running = job.state === "started";
   const now = useNow(running ? 1_000 : 60_000);
   const model = useHive((s) => (rows ? modelOf(s.sessions[rows]?.items) : null));
@@ -152,6 +152,7 @@ export function AgentStatus({ job, rows, window = null }: { job: SideJob; rows: 
       <span>{model ?? "Model not known yet"}</span>
       {context !== null && <span>{window ? `${tokens(context).replace(/ tokens$/, "")} of ${tokens(window)}` : tokens(context)}</span>}
       {unasked && <span>{unasked}</span>}
+      {decides && <span>Its session answers its requests</span>}
     </div>
   );
 }
@@ -236,6 +237,8 @@ function HelperSheet({ prompt }: { prompt: string | null }) {
 export function ActiveAgents({ session, project, root }: { session: string; project?: string | null; root: string | null }) {
   const history = useHive((s) => s.facts[session]?.jobs);
   const live = useHive((s) => s.live[session]);
+  // The session that started an agent answers its requests (the user's request of 2026-12-16).
+  const decides = useHive((s) => !!project && s.settings?.agentsUnasked?.[project] === "parent");
   const up = useHive((s) => processRuns(s, session));
   const minutes = useHive((s) => s.settings?.agentsRecent ?? AGENTS_RECENT_DEFAULT);
   const now = useNow(15_000);
@@ -340,7 +343,7 @@ export function ActiveAgents({ session, project, root }: { session: string; proj
       ) : null}
       {shown !== null && (
         <>
-          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} />
+          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.find((a) => a.session === shown.id)?.mode === "everything"} />
           {shown.kind === "run" ? (
             <RunTranscript key={shown.id} session={shown.id} root={root} onRows={onRows} />
           ) : shown.kind === "agent" && agy ? (
@@ -362,6 +365,7 @@ const UNASKED: { value: "" | Unasked; label: string }[] = [
   { value: "", label: "Ask" },
   { value: "sandboxed", label: "Run sandboxed, no asking" },
   { value: "full", label: "Run with full access, no asking" },
+  { value: "parent", label: "The session that started it decides" },
 ];
 
 /**
@@ -369,7 +373,8 @@ const UNASKED: { value: "" | Unasked; label: string }[] = [
  * everything run, asking as before or not, sandboxed or with full access. Only the user sets it. A
  * Codex agent already running keeps what it started with; an Antigravity agent, which has no
  * sandbox, is allowed everything with no card under full access as the setting stands, and asks
- * under the other two (2026-12-16).
+ * under the others (2026-12-16). Under the last, the session that started an agent may answer its
+ * cards, as the user may.
  */
 function UnaskedChoice({ project }: { project: string }) {
   const unasked = useHive((s) => s.settings?.agentsUnasked?.[project] ?? null);

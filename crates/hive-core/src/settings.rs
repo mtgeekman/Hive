@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 36;
+pub const SETTINGS_VERSION: u32 = 37;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -69,7 +69,8 @@ pub struct Settings {
     pub rail_recent: RailRecent,
     /// Since version 36 (the user's request of 2026-12-15): the projects whose agents started with
     /// `everything` run without asking, by project key, and how ([`Unasked`]). Only the user sets
-    /// it; no session tool does. A project not here asks, as before.
+    /// it; no session tool does. A project not here asks, as before. Since version 37
+    /// (2026-12-16): [`Unasked::Parent`], an older Hive's settings having no word for it.
     #[serde(default)]
     pub agents_unasked: BTreeMap<String, Unasked>,
     /// Since version 25 (7b.31, the user's request of 2026-11-12): whether a session or agent on a
@@ -397,8 +398,10 @@ impl Default for RailRecent {
 }
 
 /// How a project's agents started with `everything` run without asking (the user's request of
-/// 2026-12-15). A Codex agent runs [`Preset::Sandboxed`](hive_protocol::codex::Preset) or with
-/// Full access; an Antigravity agent runs in Auto either way, as it already did.
+/// 2026-12-15), or who answers them. A Codex agent runs [`Preset::Sandboxed`](hive_protocol::codex::Preset)
+/// or with Full access; an Antigravity agent runs in Auto, as it already did, Hive allowing what
+/// agy still asks under Full (2026-12-16). Under Parent, every agent asks on its cards, which the
+/// session that started it may answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Unasked {
@@ -406,6 +409,9 @@ pub enum Unasked {
     Sandboxed,
     /// With no sandbox.
     Full,
+    /// As one that asks, each request on its card, which the session that started it may answer
+    /// as the user may (`message_agent`'s answer; the user's request of 2026-12-16).
+    Parent,
 }
 
 /// The minutes a session may sit idle before Hive compacts it by itself (7b.47, t721): under the
@@ -996,7 +1002,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 36);
+        assert_eq!(SETTINGS_VERSION, 37);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

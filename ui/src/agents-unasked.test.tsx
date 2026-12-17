@@ -63,6 +63,40 @@ describe("how a project's agents run", () => {
     expect(screen.getByRole("status").textContent).not.toContain("without asking");
   });
 
+  test("the session that started an agent may decide, a choice kept as the others (2026-12-16)", async () => {
+    render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+    expect([...(picker() as HTMLSelectElement).options].map((o) => o.textContent)).toContain("The session that started it decides");
+    await act(async () => {
+      fireEvent.change(picker(), { target: { value: "parent" } });
+    });
+    expect(fake.calls).toContain("setAgentsUnasked E:\\p parent");
+    expect(useHive.getState().settings?.agentsUnasked).toEqual({ "E:\\p": "parent" });
+  });
+
+  test("an agent started with everything says on its bar that its session answers; one with edits does not", () => {
+    const parent = (mode: "everything" | "edits") =>
+      ({
+        session: "s",
+        agents: [{ session: "a1", model: "agy:", mode, task: "t", startedMs: Date.now(), state: "running", endedMs: null }],
+        jobs: [],
+        foreground: [],
+        cards: [],
+        process: { kind: "live" },
+      }) as unknown as LiveState;
+    const settings = { ...useHive.getState().settings!, agentsUnasked: { "E:\\p": "parent" as const } };
+    act(() => useHive.setState({ settings, live: { s: parent("everything") } }));
+    const { unmount } = render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+    expect(screen.getByRole("status", { name: "Agent status" }).textContent).toContain("Its session answers its requests");
+    unmount();
+    act(() => useHive.setState({ live: { s: parent("edits") } }));
+    const again = render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+    expect(screen.getByRole("status", { name: "Agent status" }).textContent).not.toContain("answers its requests");
+    again.unmount();
+    act(() => useHive.setState({ settings: { ...settings, agentsUnasked: { "E:\\p": "full" } }, live: { s: parent("everything") } }));
+    render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+    expect(screen.getByRole("status", { name: "Agent status" }).textContent).not.toContain("answers its requests");
+  });
+
   test("the Codex mode picker offers the sandbox with nothing asked, and a rollout's reads back", () => {
     expect(CODEX_MODES.map((m) => m.label)).toEqual(["Read only", "Default", "Sandboxed, no asking", "Full access"]);
     expect(recordedPreset("sandboxed")).toBe("sandboxed");

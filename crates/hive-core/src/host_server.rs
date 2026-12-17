@@ -360,8 +360,9 @@ mod tests {
                     ))
                 },
                 800,
-                // 7b.35 G: the eighteen editor tools merged into seven (19,540 before).
-                14_400,
+                // 7b.35 G: the eighteen editor tools merged into seven (19,540 before). 200 more
+                // for message_agent's answer (2026-12-16, the user's choice).
+                14_600,
             ),
             (
                 "hive-project, task lists off",
@@ -377,8 +378,8 @@ mod tests {
                     ))
                 },
                 600,
-                // 7b.35 G, as above (16,585 before).
-                11_400,
+                // 7b.35 G, as above (16,585 before); 200 more for message_agent's answer.
+                11_600,
             ),
             (
                 // 7b.35 H: the task lists off, and nothing to run an agent on.
@@ -426,7 +427,8 @@ mod tests {
             (
                 "hive-project",
                 crate::project_tools::codex_tools(crate::project_tools::Served::ALL),
-                15_400,
+                // 200 more for message_agent's answer (2026-12-16, the user's choice).
+                15_600,
             ),
         ] {
             let size = namespace.to_string().chars().count();

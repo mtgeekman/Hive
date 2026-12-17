@@ -1719,11 +1719,22 @@ impl Owner {
                     .and_then(|v| self.local_servers.iter().find(|s| s.id == v.model))
                     .map(|s| s.context);
                 let context = entry.and_then(|e| e.live.context).zip(window);
+                let asks = entry
+                    .filter(|_| self.parent_decides(&agent))
+                    .and_then(|e| agent_runs::asks_text(&e.live.state.cards))
+                    .unwrap_or_default();
                 view.map_or_else(
                     || format!("Agent {agent} is not known."),
-                    |v| agent_runs::status_text(&v, reply, context, reply_chars),
+                    |v| agent_runs::status_text(&v, reply, context, reply_chars) + &asks,
                 )
             }),
+            AgentRunCall::Answer {
+                id: agent,
+                request,
+                allow,
+            } => self
+                .owned(parent, &agent)
+                .and_then(|()| self.answer_for_parent(&agent, &request, allow, now)),
             AgentRunCall::Message {
                 id: agent,
                 text,
@@ -1783,6 +1794,72 @@ impl Owner {
         }
     }
 
+    /// Whether the session that started `agent` may answer its requests (2026-12-16): started
+    /// with everything, in a project whose agents the user lets their parent decide for, as the
+    /// setting stands now.
+    fn parent_decides(&self, agent: &str) -> bool {
+        let Some(entry) = self.entries.get(agent) else {
+            return false;
+        };
+        let Some(parent) = entry.target.agent_of.as_deref() else {
+            return false;
+        };
+        self.view_of(parent, agent)
+            .is_some_and(|run| run.mode == AgentMode::Everything)
+            && entry
+                .target
+                .project
+                .as_deref()
+                .and_then(|p| self.agents_unasked.get(p))
+                == Some(&crate::settings::Unasked::Parent)
+    }
+
+    /// The parent's answer to `agent`'s request `request` (2026-12-16): allow once or deny, on a
+    /// permission card still open, as the user's click would; never Always allow, nor a question.
+    fn answer_for_parent(
+        &mut self,
+        agent: &str,
+        request: &str,
+        allow: bool,
+        now: Instant,
+    ) -> Result<String, String> {
+        if !self.parent_decides(agent) {
+            return Err(
+                "The user's project setting does not let this session answer its agents' requests."
+                    .into(),
+            );
+        }
+        let open = self.entries.get(agent).is_some_and(|e| {
+            e.live
+                .state
+                .cards
+                .iter()
+                .any(|c| c.request_id == request && c.questions.is_empty())
+        });
+        if !open {
+            return Err(format!(
+                "Agent {agent} has no open request {request}: the user may have answered it."
+            ));
+        }
+        let choice = if allow {
+            super::Choice::Allow
+        } else {
+            super::Choice::Deny {
+                message: Some("The session that started this agent denied it.".into()),
+            }
+        };
+        self.command(Command::Answer {
+            session: agent.to_owned(),
+            request_id: request.to_owned(),
+            choice,
+        })?;
+        self.settle_runs(now);
+        Ok(format!(
+            "Agent {agent}'s request {request} is {}.",
+            if allow { "allowed once" } else { "denied" }
+        ))
+    }
+
     /// Whether Antigravity agent `agent` runs with nothing asked: started with everything, still
     /// in agy's Auto, in a project whose agents the user lets run with full access, as the setting
     /// stands now. agy has no sandbox, so the sandboxed choice leaves it asking.
@@ -1804,6 +1881,15 @@ impl Owner {
                 .as_deref()
                 .and_then(|p| self.agents_unasked.get(p))
                 == Some(&crate::settings::Unasked::Full)
+    }
+
+    /// What a start's answer adds when its parent decides for the agent (2026-12-16).
+    fn decides_note(&self, agent: &str) -> &'static str {
+        if self.parent_decides(agent) {
+            " Its permission requests come to you: agent_status shows them, and a wait returns when one comes."
+        } else {
+            ""
+        }
     }
 
     /// The parent's view of `agent`, as its state lists it.
@@ -1877,7 +1963,9 @@ impl Owner {
                 self.wait_on(&agent, request_id, id, None, Awaited::Reply { chars }, now);
                 return;
             }
-            Ok(agent) => Outcome::Text(agent_runs::started_text(&agent, &server, mode)),
+            Ok(agent) => Outcome::Text(
+                agent_runs::started_text(&agent, &server, mode) + self.decides_note(&agent),
+            ),
             Err(why) => Outcome::Error(why),
         };
         self.answer_run(&parent, &request_id, &id, outcome);
@@ -2271,7 +2359,7 @@ impl Owner {
                 .and_then(Preset::named)
                 .unwrap_or_else(|| start.mode.codex_preset());
             agent_runs::codex_started_text(thread, &start.model, start.mode, preset)
-        };
+        } + self.decides_note(thread);
         self.answer_run(
             &start.parent,
             &start.request_id,
@@ -2452,6 +2540,12 @@ impl Owner {
     /// Each agent's state on its parent's list, and each wait whose reply came, whose agent ended
     /// or whose time ran out answered (item 264).
     fn settle_runs(&mut self, now: Instant) {
+        let deciding: BTreeSet<String> = self
+            .runs
+            .keys()
+            .filter(|agent| self.parent_decides(agent))
+            .cloned()
+            .collect();
         let mut answers = Vec::new();
         let mut views = Vec::new();
         for (agent, run) in &mut self.runs {
@@ -2486,6 +2580,10 @@ impl Owner {
                 .as_deref()
                 .and_then(|id| self.local_servers.iter().find(|s| s.id == id))
                 .map(|s| s.context);
+            let asks = deciding
+                .contains(agent)
+                .then(|| agent_runs::asks_text(&live.state.cards))
+                .flatten();
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
                 let text = if replied && wait.awaited == Awaited::Compaction {
@@ -2505,6 +2603,8 @@ impl Owner {
                             Awaited::Compaction => agent_runs::REPLY_CHARS,
                         },
                     ))
+                } else if let Some(asks) = asks.as_deref().filter(|_| !run.stopped && alive) {
+                    Some(agent_runs::asks_wait_text(agent, asks))
                 } else if run.stopped || !alive || !busy {
                     Some(format!("Agent {agent} ended before it replied."))
                 } else if now.saturating_duration_since(wait.since) >= agent_runs::WAIT_MAX {
@@ -2597,6 +2697,11 @@ impl Owner {
                     agy.allow_all = allow_all;
                     let effects = agy.on_message(&mut entry.live, message, now);
                     self.apply_agy(&session, effects);
+                    // A card it raised answers a wait its parent may decide for (2026-12-16).
+                    let renamed = !self.entries.contains_key(&session);
+                    if renamed || self.runs.contains_key(&session) {
+                        self.settle_runs(now);
+                    }
                     return;
                 }
                 None => {
@@ -5597,6 +5702,147 @@ mod agent_tests {
                     "the setting off, a card asks"
                 );
             }
+            r.owner.stop(&agent, Instant::now());
+        }
+    }
+
+    /// The user's request of 2026-12-16: where the project lets the session that started an agent
+    /// decide, a wait returns once the agent asks, agent_status shows the request by its id, and
+    /// message_agent's answer allows or denies it once, as the user's click; a request already
+    /// answered, or one asked where the setting does not let the parent decide, is refused.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_session_that_started_an_agent_answers_its_requests_where_the_user_lets_it() {
+        use crate::settings::Unasked;
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        let project = r.owner.entries["parent"].target.project.clone().unwrap();
+        r.owner
+            .command(Command::AgentsUnasked(
+                [(project.clone(), Unasked::Parent)].into_iter().collect(),
+            ))
+            .unwrap();
+        r.call("s1", agy_start(AgentMode::Everything));
+        let agent = r.agent();
+        assert!(r.owner.parent_decides(&agent));
+        assert!(
+            r.owner.decides_note(&agent).contains("come to you"),
+            "the start says where its requests go"
+        );
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: agent.clone(),
+                text: "Go on.".into(),
+                wait: Some(agent_runs::REPLY_CHARS),
+            },
+        );
+        assert_eq!(r.answer("m1"), None, "the wait runs");
+        let child = r.owner.entries[&agent]
+            .child
+            .as_ref()
+            .map(Child::id)
+            .unwrap();
+        let ask = |id: &str| ChildEvent {
+            child,
+            kind: ChildEventKind::Acp(hive_protocol::acp::parse(&format!(
+                r#"{{"jsonrpc":"2.0","id":"{id}","method":"session/request_permission","params":{{"sessionId":"s","toolCall":{{"toolCallId":"c{id}","name":"run_command","title":"python x.py","rawInput":{{"CommandLine":"python x.py"}},"status":"pending"}},"options":[{{"optionId":"allow","name":"Allow","kind":"allow_once"}},{{"optionId":"deny","name":"Deny","kind":"reject_once"}}]}}}}"#
+            ))),
+        };
+        r.owner.child_event(ask("1"));
+        let card = r.owner.entries[&agent].live.state.cards[0]
+            .request_id
+            .clone();
+        let waited = r.answer("m1").expect("the wait returns once it asks");
+        assert!(
+            waited.contains("waits on an answer") && waited.contains(&card),
+            "{waited}"
+        );
+        assert!(waited.contains("python x.py"), "{waited}");
+        r.call(
+            "st",
+            AgentRunCall::Status {
+                id: agent.clone(),
+                reply_chars: agent_runs::REPLY_CHARS,
+            },
+        );
+        let status = r.answer("st").unwrap();
+        assert!(status.contains(&format!("request {card}")), "{status}");
+        let answer = |allow| AgentRunCall::Answer {
+            id: agent.clone(),
+            request: card.clone(),
+            allow,
+        };
+        r.call("a1", answer(true));
+        let said = r.answer("a1").unwrap();
+        assert!(said.contains("allowed once"), "{said}");
+        assert!(r.owner.entries[&agent].live.state.cards.is_empty());
+        assert_eq!(
+            r.owner.entries[&agent]
+                .live
+                .state
+                .decisions
+                .last()
+                .map(|d| d.choice.as_str()),
+            Some("allowed"),
+            "answered as the user's Allow"
+        );
+        r.call("a2", answer(false));
+        let again = r.answer("a2").unwrap();
+        assert!(again.contains("no open request"), "{again}");
+        // Another request, and the user takes the choice away: the parent may not answer it.
+        r.owner.child_event(ask("2"));
+        let second = r.owner.entries[&agent].live.state.cards[0]
+            .request_id
+            .clone();
+        r.owner
+            .command(Command::AgentsUnasked(Default::default()))
+            .unwrap();
+        r.call(
+            "a3",
+            AgentRunCall::Answer {
+                id: agent.clone(),
+                request: second,
+                allow: true,
+            },
+        );
+        let refused = r.answer("a3").unwrap();
+        assert!(refused.contains("does not let"), "{refused}");
+        assert_eq!(r.owner.entries[&agent].live.state.cards.len(), 1);
+        r.call(
+            "st2",
+            AgentRunCall::Status {
+                id: agent.clone(),
+                reply_chars: agent_runs::REPLY_CHARS,
+            },
+        );
+        let hidden = r.answer("st2").unwrap();
+        assert!(!hidden.contains("It asks"), "{hidden}");
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Only an agent started with everything, in a project set to let its parent decide, is its
+    /// parent's to answer for.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn only_an_everything_agent_in_a_deciding_project_is_its_parents_to_answer() {
+        use crate::settings::Unasked;
+        for (how, mode, expected) in [
+            (Unasked::Parent, AgentMode::Everything, true),
+            (Unasked::Parent, AgentMode::Edits, false),
+            (Unasked::Full, AgentMode::Everything, false),
+        ] {
+            let mut r = rig_both(None, Some("a12-plan-mode"));
+            let project = r.owner.entries["parent"].target.project.clone().unwrap();
+            r.owner
+                .command(Command::AgentsUnasked(
+                    [(project, how)].into_iter().collect(),
+                ))
+                .unwrap();
+            r.call("s1", agy_start(mode));
+            let agent = r.agent();
+            assert_eq!(r.owner.parent_decides(&agent), expected, "{how:?} {mode:?}");
+            assert!(
+                !r.owner.parent_decides("parent"),
+                "a session of no parent's"
+            );
             r.owner.stop(&agent, Instant::now());
         }
     }

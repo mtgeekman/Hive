@@ -134,6 +134,13 @@ pub enum AgentRunCall {
         /// As [`AgentRunCall::Start`]'s.
         wait: Option<usize>,
     },
+    /// `message_agent` with an answer in place of text (2026-12-16): allow once, or deny, the
+    /// request `request` of an agent whose project lets the session that started it decide.
+    Answer {
+        id: String,
+        request: String,
+        allow: bool,
+    },
     Stop {
         id: String,
     },
@@ -372,6 +379,18 @@ pub fn read(name: &str, args: &Value) -> Option<Result<AgentRunCall, String>> {
                 reply_chars: reply_chars()?,
             })
         })(),
+        "message_agent" if args.get("answer").is_some_and(|a| !a.is_null()) => (|| {
+            let allow = match args.get("answer").and_then(Value::as_str) {
+                Some("allow") => true,
+                Some("deny") => false,
+                _ => return Err("message_agent's answer is allow or deny.".into()),
+            };
+            Ok(AgentRunCall::Answer {
+                id: text("id")?.to_owned(),
+                request: text("request")?.to_owned(),
+                allow,
+            })
+        })(),
         "message_agent" => (|| {
             Ok(AgentRunCall::Message {
                 id: text("id")?.to_owned(),
@@ -427,13 +446,15 @@ pub fn tools() -> Vec<Value> {
         }),
         json!({
             "name": "message_agent",
-            "description": "Message an agent this session started, in its conversation; sent mid-turn, it joins that turn (not Antigravity).",
+            "description": "Message an agent this session started, in its conversation; sent mid-turn, it joins that turn (not Antigravity). Or answer a request agent_status shows.",
             "inputSchema": {"type": "object", "properties": {
                 "id": id,
                 "text": {"type": "string", "description": "The message."},
+                "answer": {"type": "string", "enum": ["allow", "deny"], "description": "Instead of text: allow once or deny."},
+                "request": {"type": "string", "description": "Its id."},
                 "wait": wait,
                 "max_chars": max_chars,
-            }, "required": ["id", "text"]},
+            }, "required": ["id"]},
         }),
         json!({
             "name": "stop_agent",
@@ -626,6 +647,33 @@ fn cut_said(text: &str, max: usize) -> String {
     )
 }
 
+/// The most of a request's input `asks_text` shows, in characters.
+pub const ASK_CHARS: usize = 400;
+
+/// What an agent whose project lets its parent decide asks (2026-12-16): each open permission
+/// card, by its request id, with how to answer it; `None` with none open.
+pub fn asks_text(cards: &[crate::engine::PermissionCard]) -> Option<String> {
+    let mut out = String::new();
+    for card in cards.iter().filter(|c| c.questions.is_empty()) {
+        let what = card.title.as_deref().unwrap_or(&card.tool);
+        out.push_str(&format!(
+            "\n\nIt asks (request {}): {what}\n{}",
+            card.request_id,
+            cut_said(&card.input, ASK_CHARS)
+        ));
+    }
+    (!out.is_empty()).then(|| {
+        format!(
+            "{out}\n\nThe user's project setting lets you decide: message_agent with answer allow or deny and the request's id. The user may answer first."
+        )
+    })
+}
+
+/// What a wait answers once its agent asks something its parent may decide (2026-12-16).
+pub fn asks_wait_text(id: &str, asks: &str) -> String {
+    format!("Agent {id} waits on an answer.{asks}")
+}
+
 /// What `agent_status` answers, its reply cut at `max` characters.
 pub fn status_text(
     run: &AgentRun,
@@ -678,6 +726,43 @@ mod tests {
         assert_eq!(run.ended_ms, None, "a message started it again");
         assert!(run.moved_to(AgentState::Stopped, 500));
         assert_eq!(run.ended_ms, Some(500));
+    }
+
+    /// 2026-12-16: what an agent asks its parent is each open permission card by its request
+    /// id, its input cut; a question card is the user's alone, and with none open, nothing.
+    #[test]
+    fn asks_text_names_each_permission_request_and_no_question() {
+        let card =
+            |id: &str, questions: Vec<crate::engine::Question>| crate::engine::PermissionCard {
+                request_id: id.into(),
+                tool_use_id: None,
+                tool: "run_command".into(),
+                title: Some("Antigravity asks to run python x.py".into()),
+                description: None,
+                input: "y".repeat(ASK_CHARS + 50),
+                rule: None,
+                blocked_path: None,
+                since_ms: 0,
+                agent_id: None,
+                questions,
+            };
+        let question: crate::engine::Question = serde_json::from_value(
+            json!({"question": "Which?", "options": [], "multiSelect": false}),
+        )
+        .unwrap();
+        assert_eq!(asks_text(&[]), None);
+        assert_eq!(asks_text(&[card("q1", vec![question.clone()])]), None);
+        let text = asks_text(&[card("agy-1", Vec::new()), card("q1", vec![question])]).unwrap();
+        assert!(text.contains("request agy-1"), "{text}");
+        assert!(!text.contains("request q1"), "{text}");
+        assert!(
+            text.contains("python x.py") && text.contains("answer allow or deny"),
+            "{text}"
+        );
+        assert!(
+            !text.contains(&"y".repeat(ASK_CHARS + 1)),
+            "the input is cut"
+        );
     }
 
     fn read_ok(name: &str, args: Value) -> AgentRunCall {
@@ -770,6 +855,35 @@ mod tests {
                 reply_chars: REPLY_MAX_CHARS
             }
         );
+        // An answer in place of text (2026-12-16): allow or deny, by the request's id.
+        assert_eq!(
+            read_ok(
+                "message_agent",
+                json!({"id": "a", "answer": "allow", "request": "agy-1"})
+            ),
+            AgentRunCall::Answer {
+                id: "a".into(),
+                request: "agy-1".into(),
+                allow: true,
+            }
+        );
+        assert_eq!(
+            read_ok(
+                "message_agent",
+                json!({"id": "a", "answer": "deny", "request": "r"})
+            ),
+            AgentRunCall::Answer {
+                id: "a".into(),
+                request: "r".into(),
+                allow: false,
+            }
+        );
+        for bad in [
+            json!({"id": "a", "answer": "always", "request": "r"}),
+            json!({"id": "a", "answer": "allow"}),
+        ] {
+            assert!(matches!(read("message_agent", &bad), Some(Err(_))), "{bad}");
+        }
         let waited = |args: Value| match read_ok("message_agent", args) {
             AgentRunCall::Message { wait, .. } => wait,
             other => panic!("{other:?}"),

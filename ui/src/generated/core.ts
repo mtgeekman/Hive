@@ -489,7 +489,8 @@ railRecent: RailRecent,
 /**
  * Since version 36 (the user's request of 2026-12-15): the projects whose agents started with
  * `everything` run without asking, by project key, and how ([`Unasked`]). Only the user sets
- * it; no session tool does. A project not here asks, as before.
+ * it; no session tool does. A project not here asks, as before. Since version 37
+ * (2026-12-16): [`Unasked::Parent`], an older Hive's settings having no word for it.
  */
 agentsUnasked: { [key in string]: Unasked }, 
 /**
@@ -1777,7 +1778,7 @@ export type RailRecent = { on: boolean,
  */
 days: number, };
 
-export type Unasked = "sandboxed" | "full";
+export type Unasked = "sandboxed" | "full" | "parent";
 
 export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
 
