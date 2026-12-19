@@ -269,6 +269,12 @@ impl CodexSession {
     }
 
     /// The tools a new thread is started with (7b.30).
+    /// The tools the session is served, for the owner's tests.
+    #[cfg(test)]
+    pub(super) fn tools(&self) -> &[Value] {
+        &self.tools
+    }
+
     pub(super) fn set_tools(&mut self, tools: Vec<Value>) {
         self.tools = tools;
     }

@@ -200,7 +200,16 @@ impl AgySession {
         format!("{prefix}{}", self.items)
     }
 
-    /// Hive's tool servers the session is given (none for an agent).
+    /// The names of the tool servers the session is given, for the owner's tests.
+    #[cfg(test)]
+    pub(super) fn served(&self) -> Vec<String> {
+        self.servers
+            .iter()
+            .filter_map(|s| s["name"].as_str().map(str::to_owned))
+            .collect()
+    }
+
+    /// Hive's tool servers the session is given (an agent's is its message for its parent).
     pub(super) fn set_servers(&mut self, servers: Vec<Value>) {
         self.servers = servers;
     }
@@ -961,7 +970,11 @@ impl AgySession {
 }
 
 /// Hive's own tool servers, whose tools agy names `mcp_<server>_<tool>`.
-const OWN_TOOLS: &[&str] = &[crate::preview_tools::SERVER, crate::project_tools::SERVER];
+const OWN_TOOLS: &[&str] = &[
+    crate::preview_tools::SERVER,
+    crate::project_tools::SERVER,
+    crate::agent_tools::SERVER,
+];
 
 /// A card's input, at most [`PREVIEW_BYTES`].
 fn cut(mut text: String) -> String {

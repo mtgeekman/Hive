@@ -104,6 +104,8 @@ struct Run {
     waiting: Vec<Wait>,
     /// The parent's `stop_agent` ended it.
     stopped: bool,
+    /// What it left its parent with `message_parent`, unread (2026-12-16).
+    inbox: crate::agent_tools::Inbox,
 }
 
 /// A parent's agent call that waits on the agent's reply.
@@ -1135,6 +1137,10 @@ impl Owner {
         )));
         entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
         let mut tools = Vec::new();
+        // An agent is served only its message for its parent (2026-12-16).
+        if self.config.host_tools && entry.live.is_agent {
+            tools.push(crate::agent_tools::codex_tools());
+        }
         if hosted(self.config.host_tools, &entry.target) && !entry.live.is_agent {
             if entry.live.features.preview {
                 tools.push(crate::preview_tools::codex_tools());
@@ -1198,17 +1204,21 @@ impl Owner {
         let mut servers = Vec::new();
         if let Some(bridge) = &self.config.bridge
             && hosted(self.config.host_tools, &entry.target)
-            && !entry.live.is_agent
         {
             let token = hive_protocol::acp::bridge_token();
             self.bridge_tokens.retain(|_, s| s.as_str() != session);
             self.bridge_tokens.insert(token.clone(), session.to_owned());
             let mut named = Vec::new();
-            if entry.live.features.preview {
-                named.push(crate::preview_tools::SERVER);
-            }
-            if entry.live.notes_at.is_some() {
-                named.push(crate::project_tools::SERVER);
+            if entry.live.is_agent {
+                // An agent is served only its message for its parent (2026-12-16).
+                named.push(crate::agent_tools::SERVER);
+            } else {
+                if entry.live.features.preview {
+                    named.push(crate::preview_tools::SERVER);
+                }
+                if entry.live.notes_at.is_some() {
+                    named.push(crate::project_tools::SERVER);
+                }
             }
             for server in named {
                 servers.push(hive_protocol::acp::bridge_server(
@@ -1448,6 +1458,7 @@ impl Owner {
         let mut answers = Vec::new();
         let mut runs = Vec::new();
         let mut cancelled = Vec::new();
+        let mut wrote = Vec::new();
         for effect in effects {
             match effect {
                 Effect::Run {
@@ -1456,6 +1467,11 @@ impl Owner {
                     call,
                 } => runs.push((request_id, id, call)),
                 Effect::RunCancelled { id } => cancelled.push(id),
+                Effect::ToParent {
+                    request_id,
+                    id,
+                    text,
+                } => wrote.push((request_id, id, text)),
                 // A Codex session's line is only ever a tool call's answer, in Codex's terms
                 // (7b.30); anything else is said, never sent to a process that cannot read it.
                 // An Antigravity session's line is only ever a tool server's answer to a bridge
@@ -1569,6 +1585,19 @@ impl Owner {
         }
         for (request_id, id, call) in runs {
             self.run_agent(session, request_id, id, call, Instant::now());
+        }
+        for (request_id, id, text) in wrote {
+            let outcome = match self.runs.get_mut(session) {
+                Some(run) => {
+                    run.inbox.push(text);
+                    Outcome::Text(crate::agent_tools::SENT.into())
+                }
+                None => {
+                    Outcome::Error("No session that started you is running in Hive now.".into())
+                }
+            };
+            self.answer_run(session, &request_id, &id, outcome);
+            self.settle_runs(Instant::now());
         }
     }
 
@@ -1709,6 +1738,12 @@ impl Owner {
                 id: agent,
                 reply_chars,
             } => self.owned(parent, &agent).map(|()| {
+                // What it wrote, read now (2026-12-16).
+                let wrote = self
+                    .runs
+                    .get_mut(&agent)
+                    .and_then(|run| run.inbox.take_text())
+                    .unwrap_or_default();
                 let entry = self.entries.get(&agent);
                 let view = self.view_of(parent, &agent);
                 let reply = entry
@@ -1725,7 +1760,7 @@ impl Owner {
                     .unwrap_or_default();
                 view.map_or_else(
                     || format!("Agent {agent} is not known."),
-                    |v| agent_runs::status_text(&v, reply, context, reply_chars) + &asks,
+                    |v| agent_runs::status_text(&v, reply, context, reply_chars) + &asks + &wrote,
                 )
             }),
             AgentRunCall::Answer {
@@ -1892,6 +1927,23 @@ impl Owner {
         }
     }
 
+    /// What a start's answer adds when the agent can write to its parent (2026-12-16): one on
+    /// Codex or Antigravity, served `message_parent`.
+    fn writes_note(&self, agent: &str) -> &'static str {
+        let served = self.config.host_tools
+            && self.entries.get(agent).is_some_and(|e| {
+                matches!(
+                    e.target.engine,
+                    Some(Engine::Codex) | Some(Engine::Antigravity)
+                )
+            });
+        if served {
+            " It can leave you messages: agent_status reads them, and a wait returns with them."
+        } else {
+            ""
+        }
+    }
+
     /// The parent's view of `agent`, as its state lists it.
     fn view_of(&self, parent: &str, agent: &str) -> Option<agent_runs::AgentRun> {
         let entry = self.entries.get(parent)?;
@@ -2025,6 +2077,7 @@ impl Owner {
                 parent: parent.to_owned(),
                 waiting: Vec::new(),
                 stopped: false,
+                inbox: Default::default(),
             },
         );
         let entry = self.entry(parent)?;
@@ -2204,6 +2257,7 @@ impl Owner {
                 parent: parent.to_owned(),
                 waiting: Vec::new(),
                 stopped: false,
+                inbox: Default::default(),
             },
         );
         let entry = self.entry(parent)?;
@@ -2279,6 +2333,7 @@ impl Owner {
                 parent: parent.to_owned(),
                 waiting: Vec::new(),
                 stopped: false,
+                inbox: Default::default(),
             },
         );
         let entry = self.entry(parent)?;
@@ -2359,7 +2414,8 @@ impl Owner {
                 .and_then(Preset::named)
                 .unwrap_or_else(|| start.mode.codex_preset());
             agent_runs::codex_started_text(thread, &start.model, start.mode, preset)
-        } + self.decides_note(thread);
+        } + self.decides_note(thread)
+            + self.writes_note(thread);
         self.answer_run(
             &start.parent,
             &start.request_id,
@@ -2584,6 +2640,9 @@ impl Owner {
                 .contains(agent)
                 .then(|| agent_runs::asks_text(&live.state.cards))
                 .flatten();
+            let wrote = (!run.waiting.is_empty())
+                .then(|| run.inbox.take_text())
+                .flatten();
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
                 let text = if replied && wait.awaited == Awaited::Compaction {
@@ -2605,6 +2664,8 @@ impl Owner {
                     ))
                 } else if let Some(asks) = asks.as_deref().filter(|_| !run.stopped && alive) {
                     Some(agent_runs::asks_wait_text(agent, asks))
+                } else if let Some(wrote) = wrote.as_deref() {
+                    Some(format!("Agent {agent} has not replied yet.{wrote}"))
                 } else if run.stopped || !alive || !busy {
                     Some(format!("Agent {agent} ended before it replied."))
                 } else if now.saturating_duration_since(wait.since) >= agent_runs::WAIT_MAX {
@@ -4555,6 +4616,7 @@ mod agent_tests {
                 parent: "parent".into(),
                 waiting: Vec::new(),
                 stopped: false,
+                inbox: Default::default(),
             },
         );
         let mut agent = LiveSession::new("a", Instant::now());
@@ -5039,6 +5101,7 @@ mod agent_tests {
                 parent: "other".into(),
                 waiting: Vec::new(),
                 stopped: false,
+                inbox: Default::default(),
             },
         );
         r.call(
@@ -5845,6 +5908,117 @@ mod agent_tests {
             );
             r.owner.stop(&agent, Instant::now());
         }
+    }
+
+    /// The user's request of 2026-12-16: an Antigravity agent is served message_parent through
+    /// the bridge, and only it; what it leaves waits in its mailbox, a wait on it returns with it,
+    /// and agent_status reads it once. A session that is no agent is served no such tool.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agy_agent_leaves_its_parent_a_message_read_once() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.owner.config.host_tools = true;
+        r.owner.config.bridge = Some(super::super::Bridge {
+            program: "hive-app.exe".into(),
+            pipe: r"\\.\pipe\hive-test-mcp".into(),
+        });
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        let token = r
+            .owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| **s == agent)
+            .map(|(t, _)| t.clone())
+            .expect("a read-only agent has a bridge too");
+        assert_eq!(
+            r.owner.entries[&agent].agy.as_ref().unwrap().served(),
+            vec![crate::agent_tools::SERVER.to_owned()],
+            "its one server"
+        );
+        assert!(r.owner.writes_note(&agent).contains("leave you messages"));
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: agent.clone(),
+                text: "Go on.".into(),
+                wait: Some(agent_runs::REPLY_CHARS),
+            },
+        );
+        assert_eq!(r.answer("m1"), None, "the wait runs");
+        let write = |text: &str| Command::Bridge {
+            token: token.clone(),
+            server: crate::agent_tools::SERVER.into(),
+            conn: 3,
+            message: json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                "params": {"name": "message_parent", "arguments": {"text": text}}}),
+        };
+        r.owner
+            .command(write("Which folder holds the stories?"))
+            .unwrap();
+        let waited = r.answer("m1").expect("the wait returns with it");
+        assert!(
+            waited.contains("not replied yet")
+                && waited.contains("Which folder holds the stories?"),
+            "{waited}"
+        );
+        r.owner.command(write("Found it.")).unwrap();
+        let status = |r: &mut Rig, key: &str| {
+            r.call(
+                key,
+                AgentRunCall::Status {
+                    id: agent.clone(),
+                    reply_chars: agent_runs::REPLY_CHARS,
+                },
+            );
+            r.answer(key).unwrap()
+        };
+        let first = status(&mut r, "st1");
+        assert!(
+            first.contains("It wrote to you") && first.contains("Found it."),
+            "{first}"
+        );
+        assert!(!first.contains("Which folder"), "the wait read that one");
+        let second = status(&mut r, "st2");
+        assert!(!second.contains("It wrote to you"), "read once: {second}");
+        // A session that is no agent is served no such tool.
+        let parent = r.owner.entries.get_mut("parent").unwrap();
+        let effects = parent.live.host_message(
+            crate::agent_tools::SERVER,
+            "x",
+            &json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {"name": "message_parent", "arguments": {"text": "hi"}}}),
+        );
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, super::super::session::Effect::ToParent { .. })),
+            "{effects:?}"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 2026-12-16: a Codex agent is served message_parent and none of Hive's other tools.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_codex_agent_is_served_only_its_message_for_its_parent() {
+        let mut r = rig_with(Some("c01-text"));
+        r.owner.config.host_tools = true;
+        r.call("s1", codex_start(AgentMode::Everything, false));
+        let draft = r.agent();
+        let names: Vec<String> = r.owner.entries[&draft]
+            .codex
+            .as_ref()
+            .unwrap()
+            .tools()
+            .iter()
+            .filter_map(|t| t["name"].as_str().map(str::to_owned))
+            .collect();
+        assert_eq!(names, vec![crate::agent_tools::SERVER.to_owned()]);
+        let text = r.until_answered("s1").await;
+        assert!(
+            text.contains("leave you messages"),
+            "the start says so: {text}"
+        );
+        r.owner.stop(C01_THREAD, Instant::now());
     }
 
     /// The start's answer says when an Antigravity agent runs without asking.

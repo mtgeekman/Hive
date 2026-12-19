@@ -14,6 +14,7 @@
 //! every file under it is opened through `claude_paths::open`, which is read-only.
 
 pub mod agent_runs;
+pub mod agent_tools;
 pub mod agents;
 pub mod agy;
 pub mod agy_sessions;

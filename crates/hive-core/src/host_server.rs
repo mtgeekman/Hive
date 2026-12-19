@@ -335,7 +335,14 @@ mod tests {
         // 7b.40: measured at 313 and 3,512.
         const CHAT_INSTRUCTIONS_MAX: usize = 350;
         const CHAT_TOOLS_MAX: usize = 3_600;
-        let budgets: [(&str, Handler, usize, usize); 5] = [
+        let budgets: [(&str, Handler, usize, usize); 6] = [
+            // 2026-12-16: an agent's message for its parent, measured at 248 and 311 (643 as Codex takes it).
+            (
+                "hive-agent",
+                &|m| reply(crate::agent_tools::handle(m)),
+                260,
+                400,
+            ),
             (
                 "hive-preview",
                 &|m| reply(crate::preview_tools::handle(m)),
@@ -430,6 +437,7 @@ mod tests {
                 // 200 more for message_agent's answer (2026-12-16, the user's choice).
                 15_600,
             ),
+            ("hive-agent", crate::agent_tools::codex_tools(), 700),
         ] {
             let size = namespace.to_string().chars().count();
             println!("{name} as Codex is given it: {size} characters");

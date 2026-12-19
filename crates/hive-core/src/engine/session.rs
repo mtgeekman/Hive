@@ -73,6 +73,13 @@ pub(super) enum Effect {
         id: Value,
         call: AgentRunCall,
     },
+    /// An agent's `message_parent` (2026-12-16): its text, for the owner to leave in its
+    /// mailbox and answer under `request_id`.
+    ToParent {
+        request_id: String,
+        id: Value,
+        text: String,
+    },
     /// The CLI cancelled the agent call it made under JSON-RPC id `id` (7b.27 review finding 4):
     /// a wait the owner holds for it goes.
     RunCancelled {
@@ -1128,6 +1135,22 @@ impl LiveSession {
             preview_tools::SERVER => self.preview_message(request_id, message),
             project_tools::SERVER if self.notes_at.is_some() => {
                 self.project_message(request_id, message)
+            }
+            // An agent's one tool (2026-12-16): its message for the session that started it.
+            crate::agent_tools::SERVER if self.is_agent => {
+                match crate::agent_tools::handle(message) {
+                    host_server::Handled::Reply(value) => vec![Effect::Send(Outbound::Answer(
+                        Answer::mcp(request_id, value),
+                    ))],
+                    host_server::Handled::Cancelled { reply, .. } => vec![Effect::Send(
+                        Outbound::Answer(Answer::mcp(request_id, reply)),
+                    )],
+                    host_server::Handled::Call { id, tool } => vec![Effect::ToParent {
+                        request_id: request_id.to_owned(),
+                        id,
+                        text: tool,
+                    }],
+                }
             }
             _ => {
                 let error = Answer {
