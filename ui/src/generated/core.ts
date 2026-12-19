@@ -1780,6 +1780,38 @@ days: number, };
 
 export type Unasked = "sandboxed" | "full" | "parent";
 
+export type Holder = "claude" | "codex" | "antigravity" | "chat" | "agent";
+
+export type ToolSwitch = "preview" | "notes" | "commands" | "tasks";
+
+export type ToolEntry = { name: string, 
+/**
+ * What it does, for the user.
+ */
+plain: string, 
+/**
+ * The description the model reads.
+ */
+model: string, 
+/**
+ * Who is served it.
+ */
+holders: Array<Holder>, 
+/**
+ * The switch it is served under, if any.
+ */
+switch?: ToolSwitch | null, 
+/**
+ * What else it is served only while, in words, if anything.
+ */
+onlyWhile?: string | null, 
+/**
+ * Whether, and when, it asks the user.
+ */
+asks: string, };
+
+export type ToolServer = { name: string, about: string, tools: Array<ToolEntry>, };
+
 export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
 
 export type SessionCost = { 

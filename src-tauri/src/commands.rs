@@ -1590,6 +1590,13 @@ pub fn third_party_notices() -> &'static str {
     include_str!("../../THIRD-PARTY-NOTICES.md")
 }
 
+/// Every tool Hive serves its sessions, for Settings' Hive's tools (the user's request of
+/// 2026-12-19).
+#[tauri::command]
+pub fn tool_catalog() -> Vec<hive_core::tool_catalog::ToolServer> {
+    hive_core::tool_catalog::catalog()
+}
+
 /// Shows or hides a project's sub-projects' session tabs in its tab bar (item 178).
 #[tauri::command]
 pub async fn set_sub_tabs(hive: Hold<'_>, key: String, shown: bool) -> Result<Settings, String> {

@@ -55,6 +55,7 @@ pub mod spend_period;
 pub mod state;
 pub mod tasks;
 pub mod terminal;
+pub mod tool_catalog;
 pub mod transcript;
 pub mod typescript;
 mod versioned;

@@ -1704,6 +1704,26 @@ export function createFake(options: FakeOptions = {}): Fake {
     async thirdPartyNotices() {
       return "# Third-party notices\n\n- a 1.0.0 (MIT)\n";
     },
+    async toolCatalog() {
+      fake.calls.push("toolCatalog");
+      return [
+        {
+          name: "hive-preview",
+          about: "The preview pane beside a session.",
+          tools: [
+            { name: "navigate", plain: "Opens a web address in the preview pane.", model: "Open an http or https address in the preview page.", holders: ["claude", "codex", "antigravity", "chat"], switch: "preview", onlyWhile: null, asks: "Only for a site off this machine, on a card." },
+          ],
+        },
+        {
+          name: "hive-project",
+          about: "What you keep on a project in Hive.",
+          tools: [
+            { name: "read_notes", plain: "Reads the project's notes.", model: "The user's notes on this project.", holders: ["claude", "codex", "antigravity"], switch: "notes", onlyWhile: null, asks: "Never." },
+            { name: "start_agent", plain: "Starts an agent on another model.", model: "Start an agent on one of list_agent_models' models.", holders: ["claude", "codex", "antigravity"], switch: null, onlyWhile: "a model server is set up", asks: "The first start in a session, on a card." },
+          ],
+        },
+      ];
+    },
     async setSubTabs(key, shown) {
       fake.calls.push(`setSubTabs ${key} ${shown}`);
       const others = fake.settingsState.subTabs.filter((k) => k !== key);

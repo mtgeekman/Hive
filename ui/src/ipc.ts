@@ -60,6 +60,7 @@ import type {
   ToolDetail,
   ElicitReply,
 } from "./generated/core";
+import type { ToolServer } from "./generated/core";
 
 /**
  * The `close-asked` event: what closing Hive now would stop that the user should agree to. A turn
@@ -354,6 +355,8 @@ export interface Ipc {
   setDefaultMode(mode: string | null): Promise<Settings>;
   setSubTabs(key: string, shown: boolean): Promise<Settings>;
   thirdPartyNotices(): Promise<string>;
+  /** Every tool Hive serves its sessions, for Settings' Hive's tools (2026-12-19). */
+  toolCatalog(): Promise<ToolServer[]>;
   dismissNotice(notice: string): Promise<Overview>;
   /** Where a plain click on a chat link opens it. */
   setLinkClick(click: LinkClick): Promise<Settings>;
@@ -671,6 +674,7 @@ export const tauriIpc: Ipc = {
   setDefaultMode: (mode) => invoke("set_default_mode", { mode }),
   setSubTabs: (key, shown) => invoke("set_sub_tabs", { key, shown }),
   thirdPartyNotices: () => invoke("third_party_notices"),
+  toolCatalog: () => invoke("tool_catalog"),
   dismissNotice: (notice) => invoke("dismiss_notice", { notice }),
   setLinkClick: (click) => invoke("set_link_click", { click }),
   installedFonts: () => invoke("installed_fonts"),

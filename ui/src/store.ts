@@ -291,7 +291,7 @@ export const TERM_TABS_MAX = 8;
 const ONE_TAB: TermTabs = { tabs: [0], shown: 0, next: 1 };
 
 /** The Settings page's sections (item 250), as `SECTIONS` in chrome/Settings.tsx lists them. */
-export type SettingsSection = "conversation" | "sessions" | "local" | "preview" | "usage" | "terminal" | "projects" | "instructions" | "features" | "about";
+export type SettingsSection = "conversation" | "sessions" | "local" | "preview" | "usage" | "terminal" | "projects" | "instructions" | "features" | "tools" | "about";
 
 /** What the link card says (item 244). */
 export type LinkCard =

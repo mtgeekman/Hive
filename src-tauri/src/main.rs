@@ -196,6 +196,7 @@ fn main() -> std::process::ExitCode {
                 commands::set_default_mode,
                 commands::set_sub_tabs,
                 commands::third_party_notices,
+                commands::tool_catalog,
                 commands::dismiss_notice,
                 commands::set_link_click,
                 commands::installed_fonts,

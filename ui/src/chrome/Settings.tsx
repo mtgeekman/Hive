@@ -10,6 +10,7 @@
 
 import type { AutoCompact, Features as FeatureSet, HomeInfo } from "../generated/core";
 import { type KeyboardEvent as ReactKeyboardEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { HiveTools } from "./HiveTools";
 import { LocalServers } from "./LocalServers";
 import { compactMark } from "../chat/compact";
 import { BUNDLED_FONTS, chatLook, contrast, READ_FONT, READ_GROUND, READ_SIZE, READABLE, REPLY_TEXT } from "../chat/look";
@@ -599,6 +600,7 @@ export const SECTIONS = [
   { id: "projects", label: "Projects", settings: ["Add project opens in", "New chats start in", "The rail shows"] },
   { id: "instructions", label: "Agent Instructions", settings: ["What Optimize asks the session", "What a handoff asks the session"] },
   { id: "features", label: "Features", settings: ["Task lists", "Notes", "Commands", "Git", "Preview"] },
+  { id: "tools", label: "Hive's tools", settings: ["Hive's MCP tools"] },
   { id: "about", label: "About", settings: ["Version", "Hive's files", "Licences"] },
 ] as const satisfies readonly { id: SettingsSection; label: string; settings: readonly string[] }[];
 
@@ -754,6 +756,7 @@ function SectionBody({ section }: { section: SettingsSection }) {
       </>
     ) : null;
   if (section === "features") return <Features />;
+  if (section === "tools") return <HiveTools />;
   return <About />;
 }
 
