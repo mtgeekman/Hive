@@ -5,7 +5,7 @@
 // sub-project.
 
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Rail } from "./chat/Rail";
 import { keepSections, recentKeeper } from "./chat/railRules";
 import { SettingsPage } from "./chrome/Settings";
@@ -56,6 +56,10 @@ const initial = useHive.getState();
 let fake: Fake;
 
 beforeEach(async () => {
+  // The rail reads the clock: held at the tiles' NOW, or a tile a day old ages past the days by
+  // the calendar (it did on 2026-12-19, six days after the test was written).
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(NOW);
   useHive.setState(initial, true);
   fake = createFake({ now: NOW });
   setIpc(fake);
@@ -70,7 +74,10 @@ beforeEach(async () => {
   );
 });
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 const names = () => screen.queryAllByRole("button").map((b) => b.getAttribute("data-key")).filter((k): k is string => k !== null && k.startsWith("E:\\")).map((k) => k.slice(3));
 const clock = () => screen.getByRole("button", { name: /Only projects active in the last/ });
