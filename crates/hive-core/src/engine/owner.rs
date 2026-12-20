@@ -124,6 +124,8 @@ struct Wait {
     message: Option<String>,
     /// What it is answered with.
     awaited: Awaited,
+    /// Said before its answer: an answer's word on the request it took (re-review 4).
+    said: String,
 }
 
 /// What a wait on an agent is answered with.
@@ -1809,9 +1811,17 @@ impl Owner {
                 .and_then(|()| self.answer_for_parent(&agent, &request, allow, now))
             {
                 // Waits for the reply of the turn the answer lets go on (review finding 4).
-                Ok(_) if wait.is_some() => {
+                Ok(taken) if wait.is_some() => {
                     let chars = wait.unwrap_or(agent_runs::REPLY_CHARS);
-                    self.wait_on(&agent, request_id, id, None, Awaited::Reply { chars }, now);
+                    // Said before the reply (re-review 4).
+                    self.wait_on_saying(
+                        &agent,
+                        request_id,
+                        id,
+                        Awaited::Reply { chars },
+                        format!("{taken}\n\n"),
+                        now,
+                    );
                     return;
                 }
                 other => other,
@@ -2579,9 +2589,31 @@ impl Owner {
                 reply_turn,
                 message,
                 awaited,
+                said: String::new(),
             });
         }
         self.settle_runs(now);
+    }
+
+    /// As [`Self::wait_on`] for the reply of the turn running, `said` before its answer (re-review
+    /// 4): an answer's word on the request it took.
+    fn wait_on_saying(
+        &mut self,
+        agent: &str,
+        request_id: String,
+        id: serde_json::Value,
+        awaited: Awaited,
+        said: String,
+        now: Instant,
+    ) {
+        self.wait_on(agent, request_id.clone(), id, None, awaited, now);
+        if let Some(wait) = self
+            .runs
+            .get_mut(agent)
+            .and_then(|run| run.waiting.iter_mut().find(|w| w.request_id == request_id))
+        {
+            wait.said = said;
+        }
     }
 
     /// `compact_agent` (7b.31): a `/compact` for `parent`'s own agent on a local server, waited
@@ -2705,6 +2737,9 @@ impl Owner {
                 .as_deref()
                 .and_then(|id| self.local_servers.iter().find(|s| s.id == id))
                 .map(|s| s.context);
+            // A closed card's id goes: a new process numbers its cards from 1 again (re-review 1).
+            run.shown
+                .retain(|id| live.state.cards.iter().any(|c| &c.request_id == id));
             // Only a request its parent was not shown returns a wait early (review finding 3).
             let fresh: Vec<_> = live
                 .state
@@ -2719,6 +2754,8 @@ impl Owner {
                 .flatten();
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
+                // The answer lists the requests only from the branch below (re-review 3).
+                let lists = !replied && asks.is_some() && !run.stopped && alive;
                 let text = if replied && wait.awaited == Awaited::Compaction {
                     Some(agent_runs::compacted_text(
                         agent,
@@ -2751,11 +2788,12 @@ impl Owner {
                     // What it wrote goes with whichever answer goes first (review finding 2), and
                     // the requests it named are shown.
                     Some(text) => {
-                        if asks.is_some() {
+                        if lists {
                             run.shown.extend(fresh.iter().map(|c| c.request_id.clone()));
                         }
                         let wrote = run.inbox.take_text().unwrap_or_default();
-                        answers.push((run.parent.clone(), wait, text + &wrote));
+                        let text = format!("{}{text}{wrote}", wait.said);
+                        answers.push((run.parent.clone(), wait, text));
                     }
                     None => run.waiting.push(wait),
                 }
@@ -6285,6 +6323,187 @@ mod agent_tests {
             r.owner.writes_note(&agent),
             "",
             "no bridge, no message_parent"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// An agy agent in a project set to let its parent decide, with an open card `request`.
+    fn deciding_agent_with_card(r: &mut Rig, request: &str) -> String {
+        use crate::settings::Unasked;
+        let project = r.owner.entries["parent"].target.project.clone().unwrap();
+        r.owner
+            .command(Command::AgentsUnasked(
+                [(project, Unasked::Parent)].into_iter().collect(),
+            ))
+            .unwrap();
+        r.call("s1", agy_start(AgentMode::Everything));
+        let agent = r.agent();
+        let card = super::super::PermissionCard {
+            request_id: request.into(),
+            tool_use_id: None,
+            tool: "run_command".into(),
+            title: Some("Antigravity asks to run python m.py".into()),
+            description: None,
+            input: "{}".into(),
+            rule: None,
+            blocked_path: None,
+            since_ms: 0,
+            agent_id: None,
+            questions: Vec::new(),
+        };
+        r.owner
+            .entries
+            .get_mut(&agent)
+            .unwrap()
+            .live
+            .state
+            .cards
+            .push(card);
+        agent
+    }
+
+    /// Re-review 1 (2026-12-20): request ids start again on a new process, so a closed card's id
+    /// is no longer counted as shown; a new card under the same id returns a wait early.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rr1_a_closed_cards_id_is_not_kept_as_shown() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        let agent = deciding_agent_with_card(&mut r, "agy-1");
+        r.owner
+            .runs
+            .get_mut(&agent)
+            .unwrap()
+            .shown
+            .insert("agy-1".into());
+        // The card closes (its process went), and a new one comes under the same id.
+        r.owner
+            .entries
+            .get_mut(&agent)
+            .unwrap()
+            .live
+            .state
+            .cards
+            .clear();
+        r.owner.settle_runs(Instant::now());
+        let again = r.owner.entries[&agent].live.state.cards.clone();
+        assert!(again.is_empty());
+        let _ = deciding_card_again(&mut r, &agent, "agy-1");
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: agent.clone(),
+                text: "Go on.".into(),
+                wait: Some(agent_runs::REPLY_CHARS),
+            },
+        );
+        let waited = r.answer("m1").expect("the new request returns the wait");
+        assert!(waited.contains("request agy-1"), "{waited}");
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    fn deciding_card_again(r: &mut Rig, agent: &str, request: &str) -> usize {
+        let mut card = super::super::PermissionCard {
+            request_id: request.into(),
+            tool_use_id: None,
+            tool: "run_command".into(),
+            title: None,
+            description: None,
+            input: "{}".into(),
+            rule: None,
+            blocked_path: None,
+            since_ms: 0,
+            agent_id: None,
+            questions: Vec::new(),
+        };
+        card.title = Some("Antigravity asks to run python n.py".into());
+        let cards = &mut r.owner.entries.get_mut(agent).unwrap().live.state.cards;
+        cards.push(card);
+        cards.len()
+    }
+
+    /// Re-review 3 (2026-12-20): a wait answered by the agent's reply, which names no request,
+    /// does not count an open card as shown.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rr3_only_a_listed_request_counts_as_shown() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        let agent = deciding_agent_with_card(&mut r, "agy-7");
+        {
+            let entry = r.owner.entries.get_mut(&agent).unwrap();
+            entry.live.state.turns = 1;
+            entry.live.last_reply = Some(("Done.".into(), false));
+        }
+        r.owner.runs.get_mut(&agent).unwrap().waiting.push(Wait {
+            request_id: "w1".into(),
+            id: json!("w1"),
+            since: Instant::now(),
+            reply_turn: 1,
+            message: None,
+            awaited: Awaited::Reply {
+                chars: agent_runs::REPLY_CHARS,
+            },
+            said: String::new(),
+        });
+        r.owner.settle_runs(Instant::now());
+        assert!(
+            r.owner.runs[&agent].waiting.is_empty(),
+            "answered by its reply"
+        );
+        assert!(
+            !r.owner.runs[&agent].shown.contains("agy-7"),
+            "the reply did not list it"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Re-review 4 (2026-12-20): an answer with wait says the answer was taken before the reply.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rr4_an_answer_with_wait_says_it_was_taken() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        let agent = deciding_agent_with_card(&mut r, "agy-3");
+        // Hive's own card list and agy's asked list differ here: answer through the parent's call
+        // only where agy knows the card, so this test raises it through agy.
+        r.owner
+            .entries
+            .get_mut(&agent)
+            .unwrap()
+            .live
+            .state
+            .cards
+            .clear();
+        let child = r.owner.entries[&agent]
+            .child
+            .as_ref()
+            .map(Child::id)
+            .unwrap();
+        r.owner.child_event(ChildEvent {
+            child,
+            kind: ChildEventKind::Acp(hive_protocol::acp::parse(
+                r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c1","name":"run_command","title":"python m.py","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}"#,
+            )),
+        });
+        let card = r.owner.entries[&agent].live.state.cards[0]
+            .request_id
+            .clone();
+        r.call(
+            "a1",
+            AgentRunCall::Answer {
+                id: agent.clone(),
+                request: card,
+                allow: false,
+                wait: Some(agent_runs::REPLY_CHARS),
+            },
+        );
+        assert_eq!(r.answer("a1"), None);
+        let turn = r.owner.runs[&agent].waiting[0].reply_turn;
+        {
+            let entry = r.owner.entries.get_mut(&agent).unwrap();
+            entry.live.state.turns = turn;
+            entry.live.last_reply = Some(("I could not run it.".into(), false));
+        }
+        r.owner.settle_runs(Instant::now());
+        let said = r.answer("a1").expect("answered with the reply");
+        assert!(
+            said.contains("denied") && said.contains("I could not run it."),
+            "{said}"
         );
         r.owner.stop(&agent, Instant::now());
     }
