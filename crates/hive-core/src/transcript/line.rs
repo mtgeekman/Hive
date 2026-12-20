@@ -28,7 +28,9 @@ use crate::transcript::tool_result::{Lenient, ToolUseResult, Usage};
 /// in every probe) and `derived-from` (a fork's parent session, p21), recorded 2026-11-26, and
 /// `data-flow-incomplete` (`{v, sessionId, codes}`, in ten sessions of the user's data that day).
 /// 2.1.346 adds `api-request-route` (`{provider, credential, sessionId}`, each request's route:
-/// `anthropic` and `login` in every probe), recorded 2026-12-11.
+/// `anthropic` and `login` in every probe), recorded 2026-12-11. 2.1.353 adds `call-started`
+/// (`{sessionId, timestamp, toolUseId, name, input, promptUuid}`, one per tool call as it starts),
+/// recorded 2026-12-20: the call's own `tool_use` already says it, so it is not read.
 const IGNORED: &[&str] = &[
     "api-request",
     "api-request-blob",
@@ -38,6 +40,7 @@ const IGNORED: &[&str] = &[
     "artifact-comment-monitor",
     "atis-latch",
     "bridge-session",
+    "call-started",
     "cost-state",
     "data-flow-incomplete",
     "data-flow-records",
@@ -1124,6 +1127,13 @@ mod tests {
         assert_eq!(
             line(json!({"type": "tools-used", "tools": ["Bash", "Edit"], "sessionId": "s"})),
             Line::Ignored("tools-used".into())
+        );
+        // New on 2.1.353 (its fixtures, 2026-12-20): a tool call as it starts.
+        assert_eq!(
+            line(
+                json!({"type": "call-started", "sessionId": "s", "toolUseId": "t", "name": "Bash", "input": {}})
+            ),
+            Line::Ignored("call-started".into())
         );
         // New on 2.1.318 (its fixtures, 2026-11-05): the account and organization a session runs as.
         assert_eq!(

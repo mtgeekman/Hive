@@ -168,12 +168,12 @@ fn mcp_messages_are_read_whole() {
         );
     }
     assert_eq!(
-        versions, 8,
-        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332 and 2.1.346"
+        versions, 9,
+        "p36 and p37 are on 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332, 2.1.346 and 2.1.353"
     );
 }
 
-/// p54 (2.1.325, 2.1.332 and 2.1.346, 7b.35): each MCP server's question the CLI handed over is read whole: the server
+/// p54 (2.1.325, 2.1.332, 2.1.346 and 2.1.353, 7b.35): each MCP server's question the CLI handed over is read whole: the server
 /// that asks, its message, the form mode, the schema and the order of its fields.
 #[test]
 fn elicitations_are_read_whole() {
@@ -195,8 +195,8 @@ fn elicitations_are_read_whole() {
         }
     }
     assert_eq!(
-        asked, 6,
-        "p54 asked twice on each of 2.1.325, 2.1.332 and 2.1.346: one accepted, one declined"
+        asked, 8,
+        "p54 asked twice on each of 2.1.325, 2.1.332, 2.1.346 and 2.1.353: one accepted, one declined"
     );
 }
 

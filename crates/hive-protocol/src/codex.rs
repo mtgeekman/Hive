@@ -14,7 +14,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 
 /// The Codex versions Hive is tested against: a fixtures folder for each.
-pub const TESTED: &[&str] = &["0.167.2", "0.169.0", "0.177.3"];
+pub const TESTED: &[&str] = &["0.167.2", "0.169.0", "0.177.3", "0.179.0"];
 
 /// The version `codex --version` prints (`codex-cli 0.167.2`), if it reads.
 pub fn version_of(output: &str) -> Option<&str> {
