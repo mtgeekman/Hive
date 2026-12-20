@@ -187,6 +187,9 @@ struct Owner {
     key_reads: BTreeSet<(String, String)>,
     /// Each Antigravity session's bridge token (7b.38), to the session it serves.
     bridge_tokens: HashMap<String, String>,
+    /// The servers each bridge token opens, as Hive named them when it gave it (phase-close
+    /// review finding 1, 2026-12-20): a bridge naming another is refused.
+    bridge_servers: HashMap<String, Vec<&'static str>>,
     /// The bridge lines waiting on Hive's tool servers' answers, by the request id they run
     /// under: the session they wait on, the bridge to answer, and the JSON-RPC id of its line.
     bridge_waits: HashMap<String, (String, u64, serde_json::Value)>,
@@ -283,6 +286,7 @@ impl Owner {
             runs: HashMap::new(),
             key_reads: BTreeSet::new(),
             bridge_tokens: HashMap::new(),
+            bridge_servers: HashMap::new(),
             bridge_waits: HashMap::new(),
             bridge_seq: 0,
             codex_models,
@@ -312,6 +316,15 @@ impl Owner {
                     .get(&token)
                     .cloned()
                     .ok_or("No session of Hive's gave that bridge token.")?;
+                if !self
+                    .bridge_servers
+                    .get(&token)
+                    .is_some_and(|named| named.contains(&server.as_str()))
+                {
+                    return Err(format!(
+                        "That bridge token was not given for the tool server {server}."
+                    ));
+                }
                 let entry = self.entry(&session)?;
                 if entry.child.is_none() {
                     return Err("The session has no process running.".into());
@@ -1220,6 +1233,9 @@ impl Owner {
                     named.push(crate::project_tools::SERVER);
                 }
             }
+            self.bridge_servers
+                .retain(|t, _| self.bridge_tokens.contains_key(t));
+            self.bridge_servers.insert(token.clone(), named.clone());
             for server in named {
                 servers.push(hive_protocol::acp::bridge_server(
                     server,
@@ -2818,6 +2834,8 @@ impl Owner {
     /// and no token outlives the process it was given to.
     fn let_go_of_bridges(&mut self, session: &str) {
         self.bridge_tokens.retain(|_, s| s != session);
+        self.bridge_servers
+            .retain(|t, _| self.bridge_tokens.contains_key(t));
         let waiting: Vec<String> = self
             .bridge_waits
             .iter()
@@ -5994,6 +6012,44 @@ mod agent_tests {
                 .any(|e| matches!(e, super::super::session::Effect::ToParent { .. })),
             "{effects:?}"
         );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Phase-close review finding 1 (2026-12-20): a bridge token opens only the servers Hive named
+    /// when it gave it. An Antigravity agent's token names hive-agent alone; a bridge the agent
+    /// starts itself with that token and another server's name is refused, as is a session's
+    /// token for a server it was not served.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv1_a_bridge_token_opens_only_the_servers_it_was_given_for() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.owner.config.host_tools = true;
+        r.owner.config.bridge = Some(super::super::Bridge {
+            program: "hive-app.exe".into(),
+            pipe: r"\\.\pipe\hive-test-mcp".into(),
+        });
+        r.call("s1", agy_start(AgentMode::Everything));
+        let agent = r.agent();
+        let token = r
+            .owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| **s == agent)
+            .map(|(t, _)| t.clone())
+            .unwrap();
+        let call = |server: &str| Command::Bridge {
+            token: token.clone(),
+            server: server.into(),
+            conn: 5,
+            message: json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}),
+        };
+        for server in [crate::project_tools::SERVER, crate::preview_tools::SERVER] {
+            let refused = r.owner.command(call(server));
+            assert!(
+                refused.as_ref().is_err_and(|e| e.contains("not given")),
+                "{server}: {refused:?}"
+            );
+        }
+        assert!(r.owner.command(call(crate::agent_tools::SERVER)).is_ok());
         r.owner.stop(&agent, Instant::now());
     }
 
