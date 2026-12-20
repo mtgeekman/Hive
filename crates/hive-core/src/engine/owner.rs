@@ -106,6 +106,9 @@ struct Run {
     stopped: bool,
     /// What it left its parent with `message_parent`, unread (2026-12-16).
     inbox: crate::agent_tools::Inbox,
+    /// The requests its parent was shown, by request id (phase-close review finding 3): a wait
+    /// returns early only for one it was not.
+    shown: BTreeSet<String>,
 }
 
 /// A parent's agent call that waits on the agent's reply.
@@ -1774,6 +1777,22 @@ impl Owner {
                     .filter(|_| self.parent_decides(&agent))
                     .and_then(|e| agent_runs::asks_text(&e.live.state.cards))
                     .unwrap_or_default();
+                // Shown here, a request returns no later wait early (review finding 3).
+                let open: Vec<String> = entry
+                    .filter(|_| !asks.is_empty())
+                    .map(|e| {
+                        e.live
+                            .state
+                            .cards
+                            .iter()
+                            .map(|c| c.request_id.clone())
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Some(run) = self.runs.get_mut(&agent) {
+                    run.shown.extend(open);
+                }
+                let entry = self.entries.get(&agent);
                 view.map_or_else(
                     || format!("Agent {agent} is not known."),
                     |v| agent_runs::status_text(&v, reply, context, reply_chars) + &asks + &wrote,
@@ -2094,6 +2113,7 @@ impl Owner {
                 waiting: Vec::new(),
                 stopped: false,
                 inbox: Default::default(),
+                shown: BTreeSet::new(),
             },
         );
         let entry = self.entry(parent)?;
@@ -2274,6 +2294,7 @@ impl Owner {
                 waiting: Vec::new(),
                 stopped: false,
                 inbox: Default::default(),
+                shown: BTreeSet::new(),
             },
         );
         let entry = self.entry(parent)?;
@@ -2350,6 +2371,7 @@ impl Owner {
                 waiting: Vec::new(),
                 stopped: false,
                 inbox: Default::default(),
+                shown: BTreeSet::new(),
             },
         );
         let entry = self.entry(parent)?;
@@ -2652,12 +2674,17 @@ impl Owner {
                 .as_deref()
                 .and_then(|id| self.local_servers.iter().find(|s| s.id == id))
                 .map(|s| s.context);
+            // Only a request its parent was not shown returns a wait early (review finding 3).
+            let fresh: Vec<_> = live
+                .state
+                .cards
+                .iter()
+                .filter(|c| !run.shown.contains(&c.request_id))
+                .cloned()
+                .collect();
             let asks = deciding
                 .contains(agent)
-                .then(|| agent_runs::asks_text(&live.state.cards))
-                .flatten();
-            let wrote = (!run.waiting.is_empty())
-                .then(|| run.inbox.take_text())
+                .then(|| agent_runs::asks_text(&fresh))
                 .flatten();
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
@@ -2680,8 +2707,8 @@ impl Owner {
                     ))
                 } else if let Some(asks) = asks.as_deref().filter(|_| !run.stopped && alive) {
                     Some(agent_runs::asks_wait_text(agent, asks))
-                } else if let Some(wrote) = wrote.as_deref() {
-                    Some(format!("Agent {agent} has not replied yet.{wrote}"))
+                } else if !run.inbox.unread.is_empty() {
+                    Some(format!("Agent {agent} has not replied yet."))
                 } else if run.stopped || !alive || !busy {
                     Some(format!("Agent {agent} ended before it replied."))
                 } else if now.saturating_duration_since(wait.since) >= agent_runs::WAIT_MAX {
@@ -2690,7 +2717,15 @@ impl Owner {
                     None
                 };
                 match text {
-                    Some(text) => answers.push((run.parent.clone(), wait, text)),
+                    // What it wrote goes with whichever answer goes first (review finding 2), and
+                    // the requests it named are shown.
+                    Some(text) => {
+                        if asks.is_some() {
+                            run.shown.extend(fresh.iter().map(|c| c.request_id.clone()));
+                        }
+                        let wrote = run.inbox.take_text().unwrap_or_default();
+                        answers.push((run.parent.clone(), wait, text + &wrote));
+                    }
                     None => run.waiting.push(wait),
                 }
             }
@@ -4635,6 +4670,7 @@ mod agent_tests {
                 waiting: Vec::new(),
                 stopped: false,
                 inbox: Default::default(),
+                shown: BTreeSet::new(),
             },
         );
         let mut agent = LiveSession::new("a", Instant::now());
@@ -5120,6 +5156,7 @@ mod agent_tests {
                 waiting: Vec::new(),
                 stopped: false,
                 inbox: Default::default(),
+                shown: BTreeSet::new(),
             },
         );
         r.call(
@@ -6050,6 +6087,72 @@ mod agent_tests {
             );
         }
         assert!(r.owner.command(call(crate::agent_tools::SERVER)).is_ok());
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Phase-close review findings 2 and 3 (2026-12-20): a message the agent left reaches the
+    /// parent with whichever answer a wait gets, a request's included; and a request the parent
+    /// was shown returns no later wait at once, which waits for the reply instead.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv2_rv3_a_wait_carries_what_the_agent_wrote_and_returns_once_per_request() {
+        use crate::settings::Unasked;
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.owner.config.host_tools = true;
+        r.owner.config.bridge = Some(super::super::Bridge {
+            program: "hive-app.exe".into(),
+            pipe: r"\\.\pipe\hive-test-mcp".into(),
+        });
+        let project = r.owner.entries["parent"].target.project.clone().unwrap();
+        r.owner
+            .command(Command::AgentsUnasked(
+                [(project, Unasked::Parent)].into_iter().collect(),
+            ))
+            .unwrap();
+        r.call("s1", agy_start(AgentMode::Everything));
+        let agent = r.agent();
+        let token = r
+            .owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| **s == agent)
+            .map(|(t, _)| t.clone())
+            .unwrap();
+        // It writes while no wait runs, then asks.
+        r.owner
+            .command(Command::Bridge {
+                token,
+                server: crate::agent_tools::SERVER.into(),
+                conn: 3,
+                message: json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                    "params": {"name": "message_parent", "arguments": {"text": "About to run the migration."}}}),
+            })
+            .unwrap();
+        let child = r.owner.entries[&agent]
+            .child
+            .as_ref()
+            .map(Child::id)
+            .unwrap();
+        r.owner.child_event(ChildEvent {
+            child,
+            kind: ChildEventKind::Acp(hive_protocol::acp::parse(
+                r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c1","name":"run_command","title":"python m.py","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}"#,
+            )),
+        });
+        let wait = |key: &str| AgentRunCall::Message {
+            id: agent.clone(),
+            text: "Go on.".into(),
+            wait: Some(agent_runs::REPLY_CHARS),
+        };
+        r.call("m1", wait("m1"));
+        let first = r.answer("m1").expect("the request returns the wait");
+        assert!(first.contains("waits on an answer"), "{first}");
+        assert!(
+            first.contains("About to run the migration."),
+            "what it wrote comes with the request: {first}"
+        );
+        // Shown that request, a second wait is not answered by it.
+        r.call("m2", wait("m2"));
+        assert_eq!(r.answer("m2"), None, "it waits for the reply");
         r.owner.stop(&agent, Instant::now());
     }
 
