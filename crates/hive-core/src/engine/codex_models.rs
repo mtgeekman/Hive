@@ -71,6 +71,16 @@ impl Catalog {
         *self.live.lock().unwrap_or_else(|e| e.into_inner()) = Some(models);
     }
 
+    /// Whether Codex's Windows sandbox is set up, as a session read it this run; `None` before
+    /// one has, or when Codex did not say.
+    pub(super) fn sandbox_ready(&self) -> Option<bool> {
+        self.live
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+            .and_then(|m| m.sandbox_ready)
+    }
+
     /// The newest list a session read this run, else the cache's as it stands now.
     pub(super) async fn models(&self) -> Result<CodexModels, String> {
         let live = self.live.lock().unwrap_or_else(|e| e.into_inner()).clone();

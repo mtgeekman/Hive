@@ -2273,7 +2273,7 @@ impl Owner {
             start: Start::New,
             model: Some(model.to_owned()),
             effort: None,
-            mode: Some(mode.codex_preset_in(unasked).name().to_owned()),
+            mode: Some(self.codex_agent_preset(mode, unasked).name().to_owned()),
             resume_unknown: false,
             project,
             local: None,
@@ -2320,6 +2320,22 @@ impl Owner {
         entry.live.changed = true;
         self.apply_codex(&agent, effects);
         Ok(agent)
+    }
+
+    /// The preset a Codex agent starts on: the project's choice, save that "sandboxed, no
+    /// asking" where Codex says its sandbox is not set up would write nothing and ask nothing, so
+    /// the agent runs Default, which asks (phase-close review finding 5, 2026-12-20).
+    fn codex_agent_preset(
+        &self,
+        mode: AgentMode,
+        unasked: Option<crate::settings::Unasked>,
+    ) -> Preset {
+        match mode.codex_preset_in(unasked) {
+            Preset::Sandboxed if self.codex_models.sandbox_ready() == Some(false) => {
+                mode.codex_preset()
+            }
+            preset => preset,
+        }
     }
 
     /// Starts an agent on an Antigravity model (7b.39): a new agy session for `parent`, on `model`
@@ -4448,6 +4464,42 @@ mod agent_tests {
                 r.owner.entries[&draft].target.mode.as_deref(),
                 Some(expected),
                 "{mode:?}"
+            );
+            r.owner.stop(&draft, Instant::now());
+        }
+    }
+
+    /// Phase-close review finding 5 (2026-12-20): where Codex says its Windows sandbox is not set
+    /// up, "sandboxed, no asking" would write nothing and ask nothing: the agent runs Default,
+    /// which asks, and a sandbox set up, or not known, keeps the choice.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv5_no_sandbox_here_leaves_a_sandboxed_agent_asking() {
+        use crate::settings::Unasked;
+        for (ready, expected) in [
+            (Some(false), "workspace-write"),
+            (Some(true), "sandboxed"),
+            (None, "sandboxed"),
+        ] {
+            let mut r = rig_with(Some("c01-text"));
+            let project = r.owner.entries["parent"].target.project.clone().unwrap();
+            r.owner
+                .command(Command::AgentsUnasked(
+                    [(project, Unasked::Sandboxed)].into_iter().collect(),
+                ))
+                .unwrap();
+            r.owner
+                .codex_models
+                .refreshed(super::super::codex_models::CodexModels {
+                    models: Vec::new(),
+                    default_model: None,
+                    sandbox_ready: ready,
+                });
+            r.call("s1", codex_start(AgentMode::Everything, false));
+            let draft = r.agent();
+            assert_eq!(
+                r.owner.entries[&draft].target.mode.as_deref(),
+                Some(expected),
+                "{ready:?}"
             );
             r.owner.stop(&draft, Instant::now());
         }
