@@ -106,9 +106,11 @@ fn recorded_permission_requests_are_read_whole() {
                 "mcp__hive-project__read_notes" | "mcp__hive-project__propose_notes" => {
                     (true, false)
                 }
+                // p56 (2.1.353): a read-only local agent's message for its parent.
+                "mcp__hive-agent__message_parent" => (true, false),
                 other => panic!("{}: {other}", row.probe),
             };
-            for server in ["hive-preview", "hive-project"] {
+            for server in ["hive-preview", "hive-project", "hive-agent"] {
                 let hosted = permission
                     .tool_name
                     .starts_with(&format!("mcp__{server}__"));
@@ -146,7 +148,7 @@ fn mcp_messages_are_read_whole() {
                 }
             }
         }
-        // p56 (2026-12-20): a read-only agent's hive-agent is shaken hands with and listed.
+        // p56 (2026-12-20): a read-only agent's hive-agent is shaken hands with, listed and called.
         if !agent.is_empty() {
             assert_eq!(
                 agent,
@@ -154,6 +156,7 @@ fn mcp_messages_are_read_whole() {
                     "hive-agent initialize",
                     "hive-agent notifications/initialized",
                     "hive-agent tools/list",
+                    "hive-agent tools/call",
                 ],
                 "{}",
                 dir.display()

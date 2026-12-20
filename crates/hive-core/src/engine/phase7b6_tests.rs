@@ -142,6 +142,25 @@ fn a_claude_agent_is_served_its_message_for_its_parent() {
         other => panic!("{other:?}"),
     }
     assert!(s.state.cards.is_empty());
+    // As 2.1.353 asks it under --tools Read,Glob,Grep (p56, after review): answered the same.
+    let recorded = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/cli-2.1.353/stream/p56-local-agent-tool.jsonl"),
+    )
+    .unwrap();
+    let asked = recorded
+        .lines()
+        .map(|l| serde_json::from_str::<Value>(l).unwrap())
+        .find(|r| r["msg"]["request"]["subtype"] == "can_use_tool")
+        .expect("p56 asks for message_parent");
+    match answered(&s.on_event(parse(&asked["msg"].to_string()), now)) {
+        (_, AnswerBody::Permission(PermissionAnswer::Allow { .. })) => {}
+        other => panic!("{other:?}"),
+    }
+    assert!(
+        s.state.cards.is_empty(),
+        "the recorded request asks no card"
+    );
     let mut plain = LiveSession::new("s", now);
     let _ = plain.spawned(7, false, now);
     assert!(plain.on_event(ask_parent("p2"), now).is_empty());

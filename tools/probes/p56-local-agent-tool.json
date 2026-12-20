@@ -18,7 +18,7 @@
   ],
   "steps": [
     {
-      "note": "2026-12-20 (the user's request): a Claude agent on a local server, started read only as Hive starts one (--tools Read,Glob,Grep, --strict-mcp-config), offered Hive's agent server hive-agent in initialize. Does --tools leave an SDK server's tools to the model? system/init's tools list answers it: mcp__hive-agent__message_parent there, or not."
+      "note": "2026-12-20 (the user's request): a Claude agent on a local server, started read only as Hive starts one (--tools Read,Glob,Grep, --strict-mcp-config), offered Hive's agent server hive-agent in initialize. Does --tools leave an SDK server's tools to the model? system/init's tools list answers it: mcp__hive-agent__message_parent there, or not. Then (re-recorded the same day, after review) the model calls it: the request Hive allows and the tools/call."
     },
     {
       "send": {
@@ -141,7 +141,7 @@
         "parent_tool_use_id": null,
         "message": {
           "role": "user",
-          "content": "Reply with only the word ready. Use no tools."
+          "content": "Call the message_parent tool once with the text hello parent, then reply with only the word done."
         }
       }
     },
@@ -152,6 +152,63 @@
       },
       "timeout_ms": 120000,
       "as": "sysinit"
+    },
+    {
+      "note": "Then the call: does the CLI ask can_use_tool for an SDK server's tool under --tools, with mcp_server naming it (Hive allows its own on that), and send the tools/call?"
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "can_use_tool",
+        "request.tool_name": "mcp__hive-agent__message_parent"
+      },
+      "timeout_ms": 300000,
+      "as": "ask"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${ask.request_id}",
+          "response": {
+            "behavior": "allow",
+            "updatedInput": "${ask.request.input}"
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "tools/call"
+      },
+      "timeout_ms": 120000,
+      "as": "call"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${call.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${call.request.message.id}",
+              "result": {
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "Left for the session that started you; it reads it when it next checks on you."
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
     },
     {
       "wait": {

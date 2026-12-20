@@ -708,7 +708,9 @@ mod tests {
         let all = select_probes(&dir, None).unwrap();
         let why = local_without_server(&dir, &all, None).unwrap_err();
         assert!(
-            why.starts_with("p51-local-thinking, p52-local-compact run on a local server"),
+            why.starts_with(
+                "p51-local-thinking, p52-local-compact, p56-local-agent-tool run on a local server"
+            ),
             "{why}"
         );
         assert!(local_without_server(&dir, &all, Some("llama")).is_ok());
@@ -1169,8 +1171,9 @@ mod tests {
         let dir = repo().join("tools/probes");
         let all = select_probes(&dir, None).unwrap();
         // 45 since 7b.31's p51 and p52, recorded on a local server; 46 with 7b.32's p53, on Fable;
-        // 47 with 7b.35's p54, an MCP server's elicitation; 48 with 7b.47's p55, prompt suggestions.
-        assert_eq!(all.len(), 48);
+        // 47 with 7b.35's p54, an MCP server's elicitation; 48 with 7b.47's p55, prompt suggestions;
+        // 49 with p56 (2026-12-20), a local agent's hive-agent.
+        assert_eq!(all.len(), 49);
         // The newest tested version is recorded with every probe; an older one may lack the
         // probes added after it (2.1.296 has none from p27 on).
         let newest = hive_protocol::TESTED.iter().max().unwrap();
