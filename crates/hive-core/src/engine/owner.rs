@@ -1982,6 +1982,35 @@ impl Owner {
         }
     }
 
+    /// What a start's answer adds when a Codex agent the project would run sandboxed asks
+    /// instead, its sandbox not known to be set up (re-review 2, 2026-12-20).
+    fn sandbox_note(&self, agent: &str) -> &'static str {
+        let Some(entry) = self.entries.get(agent) else {
+            return "";
+        };
+        let wanted = entry
+            .target
+            .project
+            .as_deref()
+            .and_then(|p| self.agents_unasked.get(p))
+            == Some(&crate::settings::Unasked::Sandboxed);
+        let everything = entry
+            .target
+            .agent_of
+            .as_deref()
+            .and_then(|parent| self.view_of(parent, agent))
+            .is_some_and(|run| run.mode == AgentMode::Everything);
+        if entry.target.engine == Some(Engine::Codex)
+            && wanted
+            && everything
+            && entry.target.mode.as_deref() != Some(Preset::Sandboxed.name())
+        {
+            " Its requests ask the user: Codex's sandbox is not known to be set up on this computer yet, so it does not run sandboxed with nothing asked."
+        } else {
+            ""
+        }
+    }
+
     /// What a start's answer adds when the agent can write to its parent (2026-12-16): one on
     /// Codex or Antigravity, served `message_parent`.
     fn writes_note(&self, agent: &str) -> &'static str {
@@ -2337,15 +2366,17 @@ impl Owner {
     }
 
     /// The preset a Codex agent starts on: the project's choice, save that "sandboxed, no
-    /// asking" where Codex says its sandbox is not set up would write nothing and ask nothing, so
-    /// the agent runs Default, which asks (phase-close review finding 5, 2026-12-20).
+    /// asking" where Codex's sandbox is not set up would write nothing and ask nothing, so the
+    /// agent runs Default, which asks (phase-close review finding 5, 2026-12-20). Readiness not
+    /// known yet, before a Codex session reported it this run, counts as not set up (re-review 2,
+    /// the user's choice of 2026-12-20).
     fn codex_agent_preset(
         &self,
         mode: AgentMode,
         unasked: Option<crate::settings::Unasked>,
     ) -> Preset {
         match mode.codex_preset_in(unasked) {
-            Preset::Sandboxed if self.codex_models.sandbox_ready() == Some(false) => {
+            Preset::Sandboxed if self.codex_models.sandbox_ready() != Some(true) => {
                 mode.codex_preset()
             }
             preset => preset,
@@ -2493,6 +2524,7 @@ impl Owner {
                 .unwrap_or_else(|| start.mode.codex_preset());
             agent_runs::codex_started_text(thread, &start.model, start.mode, preset)
         } + self.decides_note(thread)
+            + self.sandbox_note(thread)
             + self.writes_note(thread);
         self.answer_run(
             &start.parent,
@@ -4501,6 +4533,14 @@ mod agent_tests {
                     [(key, Unasked::Sandboxed)].into_iter().collect(),
                 ))
                 .unwrap();
+            // A sandbox known to be set up (re-review 2: not known, it asks).
+            r.owner
+                .codex_models
+                .refreshed(super::super::codex_models::CodexModels {
+                    models: Vec::new(),
+                    default_model: None,
+                    sandbox_ready: Some(true),
+                });
             r.call("s1", codex_start(mode, false));
             let draft = r.agent();
             assert_eq!(
@@ -4521,7 +4561,8 @@ mod agent_tests {
         for (ready, expected) in [
             (Some(false), "workspace-write"),
             (Some(true), "sandboxed"),
-            (None, "sandboxed"),
+            // Not known yet: as not set up (re-review 2, the user's choice of 2026-12-20).
+            (None, "workspace-write"),
         ] {
             let mut r = rig_with(Some("c01-text"));
             let project = r.owner.entries["parent"].target.project.clone().unwrap();
@@ -4543,6 +4584,11 @@ mod agent_tests {
                 r.owner.entries[&draft].target.mode.as_deref(),
                 Some(expected),
                 "{ready:?}"
+            );
+            assert_eq!(
+                r.owner.sandbox_note(&draft).is_empty(),
+                expected == "sandboxed",
+                "the start says why it asks: {ready:?}"
             );
             r.owner.stop(&draft, Instant::now());
         }
