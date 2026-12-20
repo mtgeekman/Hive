@@ -1817,6 +1817,7 @@ impl Owner {
                         &agent,
                         request_id,
                         id,
+                        None,
                         Awaited::Reply { chars },
                         format!("{taken}\n\n"),
                         now,
@@ -2502,13 +2503,26 @@ impl Owner {
         let Some(start) = self.codex_starts.remove(draft) else {
             return;
         };
+        let notes = format!(
+            "{}{}{}",
+            self.decides_note(thread),
+            self.sandbox_note(thread),
+            self.writes_note(thread)
+        );
         if let Some(chars) = start.wait {
-            self.wait_on(
+            // Its notes before the reply (third round 2).
+            let said = if notes.is_empty() {
+                String::new()
+            } else {
+                format!("{}\n\n", notes.trim_start())
+            };
+            self.wait_on_saying(
                 thread,
                 start.request_id,
                 start.id,
                 None,
                 Awaited::Reply { chars },
+                said,
                 now,
             );
             return;
@@ -2523,9 +2537,7 @@ impl Owner {
                 .and_then(Preset::named)
                 .unwrap_or_else(|| start.mode.codex_preset());
             agent_runs::codex_started_text(thread, &start.model, start.mode, preset)
-        } + self.decides_note(thread)
-            + self.sandbox_note(thread)
-            + self.writes_note(thread);
+        } + &notes;
         self.answer_run(
             &start.parent,
             &start.request_id,
@@ -2604,6 +2616,23 @@ impl Owner {
         awaited: Awaited,
         now: Instant,
     ) {
+        self.wait_on_saying(agent, request_id, id, message, awaited, String::new(), now);
+    }
+
+    /// As [`Self::wait_on`], `said` before its answer (re-review 4): an answer's word on the
+    /// request it took, or a start's notes. Set as the wait is made, before anything settles it
+    /// (third round 1).
+    #[allow(clippy::too_many_arguments)]
+    fn wait_on_saying(
+        &mut self,
+        agent: &str,
+        request_id: String,
+        id: serde_json::Value,
+        message: Option<String>,
+        awaited: Awaited,
+        said: String,
+        now: Instant,
+    ) {
         // A Codex session runs each message waiting as a turn of its own, after the one that
         // runs (review finding 2): the message's is the last of those.
         let reply_turn = self.entries.get(agent).map_or(1, |e| match &e.codex {
@@ -2620,31 +2649,10 @@ impl Owner {
                 reply_turn,
                 message,
                 awaited,
-                said: String::new(),
+                said,
             });
         }
         self.settle_runs(now);
-    }
-
-    /// As [`Self::wait_on`] for the reply of the turn running, `said` before its answer (re-review
-    /// 4): an answer's word on the request it took.
-    fn wait_on_saying(
-        &mut self,
-        agent: &str,
-        request_id: String,
-        id: serde_json::Value,
-        awaited: Awaited,
-        said: String,
-        now: Instant,
-    ) {
-        self.wait_on(agent, request_id.clone(), id, None, awaited, now);
-        if let Some(wait) = self
-            .runs
-            .get_mut(agent)
-            .and_then(|run| run.waiting.iter_mut().find(|w| w.request_id == request_id))
-        {
-            wait.said = said;
-        }
     }
 
     /// `compact_agent` (7b.31): a `/compact` for `parent`'s own agent on a local server, waited
@@ -4590,8 +4598,32 @@ mod agent_tests {
                 expected == "sandboxed",
                 "the start says why it asks: {ready:?}"
             );
-            r.owner.stop(&draft, Instant::now());
+            let text = r.until_answered("s1").await;
+            assert_eq!(
+                text.contains("not known to be set up"),
+                expected != "sandboxed",
+                "the start's answer: {text}"
+            );
+            r.owner.stop(C01_THREAD, Instant::now());
         }
+    }
+
+    /// Third round 2 (2026-12-20): a start that waits says why its agent asks, before the reply.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn r3_2_a_waited_start_says_why_its_agent_asks() {
+        use crate::settings::Unasked;
+        let mut r = rig_with(Some("c01-text"));
+        let project = r.owner.entries["parent"].target.project.clone().unwrap();
+        r.owner
+            .command(Command::AgentsUnasked(
+                [(project, Unasked::Sandboxed)].into_iter().collect(),
+            ))
+            .unwrap();
+        r.call("s1", codex_start(AgentMode::Everything, true));
+        let text = r.until_answered("s1").await;
+        assert!(text.contains("not known to be set up"), "{text}");
+        assert!(text.contains("replied"), "the reply follows: {text}");
+        r.owner.stop(C01_THREAD, Instant::now());
     }
 
     /// The start's answer says when the agent runs without asking, which the session could not
@@ -6548,6 +6580,59 @@ mod agent_tests {
         let said = r.answer("a1").expect("answered with the reply");
         assert!(
             said.contains("denied") && said.contains("I could not run it."),
+            "{said}"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Third round 1 (2026-12-20): an answer whose wait is answered at once, by a message the
+    /// agent left, still says the answer was taken.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn r3_1_an_answer_answered_at_once_still_says_it_was_taken() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        let agent = deciding_agent_with_card(&mut r, "agy-3");
+        r.owner
+            .entries
+            .get_mut(&agent)
+            .unwrap()
+            .live
+            .state
+            .cards
+            .clear();
+        let child = r.owner.entries[&agent]
+            .child
+            .as_ref()
+            .map(Child::id)
+            .unwrap();
+        r.owner.child_event(ChildEvent {
+            child,
+            kind: ChildEventKind::Acp(hive_protocol::acp::parse(
+                r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c1","name":"run_command","title":"python m.py","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}"#,
+            )),
+        });
+        let card = r.owner.entries[&agent].live.state.cards[0]
+            .request_id
+            .clone();
+        r.owner
+            .runs
+            .get_mut(&agent)
+            .unwrap()
+            .inbox
+            .push("Waiting on your word.".into());
+        r.call(
+            "a1",
+            AgentRunCall::Answer {
+                id: agent.clone(),
+                request: card,
+                allow: true,
+                wait: Some(agent_runs::REPLY_CHARS),
+            },
+        );
+        let said = r
+            .answer("a1")
+            .expect("the message answers the wait at once");
+        assert!(
+            said.contains("allowed once") && said.contains("Waiting on your word."),
             "{said}"
         );
         r.owner.stop(&agent, Instant::now());
