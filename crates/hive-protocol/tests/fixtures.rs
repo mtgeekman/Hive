@@ -130,14 +130,34 @@ fn mcp_messages_are_read_whole() {
     let mut versions = 0;
     for dir in fixture_dirs() {
         let mut asked: Vec<String> = Vec::new();
+        // p56's agent server (2.1.353) is checked on its own below.
+        let mut agent: Vec<String> = Vec::new();
         for row in rows(&dir).iter().filter(|r| r.dir == "out") {
             let Event::ControlRequest(request) = parse(&row.msg.to_string()) else {
                 continue;
             };
             if let CliRequestKind::McpMessage { server, message } = &request.kind {
                 assert!(request.automatic_answer().is_none(), "{}", row.probe);
-                asked.push(format!("{server} {}", message["method"].as_str().unwrap()));
+                let said = format!("{server} {}", message["method"].as_str().unwrap());
+                if row.probe.contains("p56-") {
+                    agent.push(said);
+                } else {
+                    asked.push(said);
+                }
             }
+        }
+        // p56 (2026-12-20): a read-only agent's hive-agent is shaken hands with and listed.
+        if !agent.is_empty() {
+            assert_eq!(
+                agent,
+                [
+                    "hive-agent initialize",
+                    "hive-agent notifications/initialized",
+                    "hive-agent tools/list",
+                ],
+                "{}",
+                dir.display()
+            );
         }
         if asked.is_empty() {
             continue;

@@ -132,7 +132,7 @@ fn every_fixture_process_replays_its_recorded_output() {
     // each, p21 recorded three processes and p22 two.
     assert_eq!(
         replayed,
-        24 + 31 + 38 + 42 + 44 + 44 + 49 + 50 + 50 + 51 + 51
+        24 + 31 + 38 + 42 + 44 + 44 + 49 + 50 + 50 + 51 + 52
     );
 }
 

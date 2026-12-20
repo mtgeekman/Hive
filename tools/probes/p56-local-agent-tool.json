@@ -1,0 +1,169 @@
+{
+  "local": true,
+  "args": [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--include-partial-messages",
+    "--permission-prompt-tool",
+    "stdio",
+    "--tools",
+    "Read,Glob,Grep",
+    "--strict-mcp-config",
+    "--setting-sources",
+    "project,local"
+  ],
+  "steps": [
+    {
+      "note": "2026-12-20 (the user's request): a Claude agent on a local server, started read only as Hive starts one (--tools Read,Glob,Grep, --strict-mcp-config), offered Hive's agent server hive-agent in initialize. Does --tools leave an SDK server's tools to the model? system/init's tools list answers it: mcp__hive-agent__message_parent there, or not."
+    },
+    {
+      "send": {
+        "type": "control_request",
+        "request_id": "init",
+        "request": {
+          "subtype": "initialize",
+          "hooks": null,
+          "sdkMcpServers": [
+            "hive-agent"
+          ]
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "initialize"
+      },
+      "timeout_ms": 60000,
+      "as": "m1"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${m1.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${m1.request.message.id}",
+              "result": {
+                "protocolVersion": "${m1.request.message.params.protocolVersion}",
+                "capabilities": {
+                  "tools": {}
+                },
+                "serverInfo": {
+                  "name": "hive-agent",
+                  "version": "0.1.0"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "notifications/initialized"
+      },
+      "timeout_ms": 30000,
+      "as": "m2"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${m2.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "result": {}
+            }
+          }
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "control_request",
+        "request.subtype": "mcp_message",
+        "request.message.method": "tools/list"
+      },
+      "timeout_ms": 30000,
+      "as": "m3"
+    },
+    {
+      "send": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "${m3.request_id}",
+          "response": {
+            "mcp_response": {
+              "jsonrpc": "2.0",
+              "id": "${m3.request.message.id}",
+              "result": {
+                "tools": [
+                  {
+                    "name": "message_parent",
+                    "description": "Leave the session that started you a message: a question, or progress it should know of before your reply. It reads it when it next checks on you.",
+                    "inputSchema": {
+                      "type": "object",
+                      "properties": {
+                        "text": {
+                          "type": "string",
+                          "description": "The message."
+                        }
+                      },
+                      "required": [
+                        "text"
+                      ]
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "send": {
+        "type": "user",
+        "parent_tool_use_id": null,
+        "message": {
+          "role": "user",
+          "content": "Reply with only the word ready. Use no tools."
+        }
+      }
+    },
+    {
+      "wait": {
+        "type": "system",
+        "subtype": "init"
+      },
+      "timeout_ms": 120000,
+      "as": "sysinit"
+    },
+    {
+      "wait": {
+        "type": "result"
+      },
+      "timeout_ms": 300000
+    },
+    {
+      "close_stdin": true
+    },
+    {
+      "wait_exit": 30000
+    }
+  ]
+}
