@@ -97,6 +97,26 @@ describe("how a project's agents run", () => {
     expect(screen.getByRole("status", { name: "Agent status" }).textContent).not.toContain("answers its requests");
   });
 
+  test("an Antigravity agent its project lets run with full access says so on its bar (review finding 8)", () => {
+    const parent = (model: string) =>
+      ({
+        session: "s",
+        agents: [{ session: "a1", model, mode: "everything", task: "t", startedMs: Date.now(), state: "running", endedMs: null }],
+        jobs: [],
+        foreground: [],
+        cards: [],
+        process: { kind: "live" },
+      }) as unknown as LiveState;
+    const settings = { ...useHive.getState().settings!, agentsUnasked: { "E:\\p": "full" as const } };
+    act(() => useHive.setState({ settings, live: { s: parent("agy:"), a1: { mode: "auto", sent: [], cards: [], jobs: [], foreground: [], agents: [] } as unknown as LiveState } }));
+    const { unmount } = render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+    expect(screen.getByRole("status", { name: "Agent status" }).textContent).toContain("Runs without asking, full access");
+    unmount();
+    act(() => useHive.setState({ settings: { ...settings, agentsUnasked: { "E:\\p": "sandboxed" } } }));
+    render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+    expect(screen.getByRole("status", { name: "Agent status" }).textContent).not.toContain("without asking");
+  });
+
   test("the Codex mode picker offers the sandbox with nothing asked, and a rollout's reads back", () => {
     expect(CODEX_MODES.map((m) => m.label)).toEqual(["Read only", "Default", "Sandboxed, no asking", "Full access"]);
     expect(recordedPreset("sandboxed")).toBe("sandboxed");

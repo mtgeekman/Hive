@@ -131,7 +131,7 @@ export const ENDED_MARK: Record<string, string> = { done: "✓", failed: "!", st
 /** What the status bar says of a Codex agent's preset that asks nothing. */
 const UNASKED_MODE: Record<string, string> = { sandboxed: "Runs without asking, sandboxed", "full-access": "Runs without asking, full access" };
 
-export function AgentStatus({ job, rows, window = null, decides = false }: { job: SideJob; rows: string | null; window?: number | null; decides?: boolean }) {
+export function AgentStatus({ job, rows, window = null, decides = false, agyFull = false }: { job: SideJob; rows: string | null; window?: number | null; decides?: boolean; agyFull?: boolean }) {
   const running = job.state === "started";
   const now = useNow(running ? 1_000 : 60_000);
   const model = useHive((s) => (rows ? modelOf(s.sessions[rows]?.items) : null));
@@ -140,6 +140,8 @@ export function AgentStatus({ job, rows, window = null, decides = false }: { job
   const context = useHive((s) => (rows ? contextOf(s.sessions[rows]?.items) : null));
   // A Codex agent its project let run without asking (the user's request of 2026-12-15).
   const unasked = useHive((s) => (job.kind === "run" ? UNASKED_MODE[s.live[job.id]?.mode ?? ""] : undefined));
+  // Still in Auto, as core's allowing everything asks (review finding 8).
+  const auto = useHive((s) => s.live[job.id]?.mode === "auto");
   const started = job.started === null ? null : Date.parse(job.started);
   const until = running ? now : job.ended === null ? null : Date.parse(job.ended);
   const ran = started === null || until === null || Number.isNaN(started) || Number.isNaN(until) ? null : elapsed((until - started) / 1000);
@@ -153,6 +155,8 @@ export function AgentStatus({ job, rows, window = null, decides = false }: { job
       {context !== null && <span>{window ? `${tokens(context).replace(/ tokens$/, "")} of ${tokens(window)}` : tokens(context)}</span>}
       {unasked && <span>{unasked}</span>}
       {decides && <span>Its session answers its requests</span>}
+      {/* An Antigravity agent Hive allows everything under the project's full access (review finding 8). */}
+      {agyFull && auto && !unasked && <span>Runs without asking, full access</span>}
     </div>
   );
 }
@@ -239,6 +243,7 @@ export function ActiveAgents({ session, project, root }: { session: string; proj
   const live = useHive((s) => s.live[session]);
   // The session that started an agent answers its requests (the user's request of 2026-12-16).
   const decides = useHive((s) => !!project && s.settings?.agentsUnasked?.[project] === "parent");
+  const full = useHive((s) => !!project && s.settings?.agentsUnasked?.[project] === "full");
   const up = useHive((s) => processRuns(s, session));
   const minutes = useHive((s) => s.settings?.agentsRecent ?? AGENTS_RECENT_DEFAULT);
   const now = useNow(15_000);
@@ -343,7 +348,9 @@ export function ActiveAgents({ session, project, root }: { session: string; proj
       ) : null}
       {shown !== null && (
         <>
-          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.find((a) => a.session === shown.id)?.mode === "everything"} />
+          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.find((a) => a.session === shown.id)?.mode === "everything"}
+            agyFull={full && live?.agents.some((a) => a.session === shown.id && a.mode === "everything" && a.model.startsWith("agy:")) === true}
+          />
           {shown.kind === "run" ? (
             <RunTranscript key={shown.id} session={shown.id} root={root} onRows={onRows} />
           ) : shown.kind === "agent" && agy ? (
