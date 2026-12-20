@@ -1802,9 +1802,19 @@ impl Owner {
                 id: agent,
                 request,
                 allow,
-            } => self
+                wait,
+            } => match self
                 .owned(parent, &agent)
-                .and_then(|()| self.answer_for_parent(&agent, &request, allow, now)),
+                .and_then(|()| self.answer_for_parent(&agent, &request, allow, now))
+            {
+                // Waits for the reply of the turn the answer lets go on (review finding 4).
+                Ok(_) if wait.is_some() => {
+                    let chars = wait.unwrap_or(agent_runs::REPLY_CHARS);
+                    self.wait_on(&agent, request_id, id, None, Awaited::Reply { chars }, now);
+                    return;
+                }
+                other => other,
+            },
             AgentRunCall::Message {
                 id: agent,
                 text,
@@ -5888,6 +5898,7 @@ mod agent_tests {
             id: agent.clone(),
             request: card.clone(),
             allow,
+            wait: None,
         };
         r.call("a1", answer(true));
         let said = r.answer("a1").unwrap();
@@ -5920,6 +5931,7 @@ mod agent_tests {
                 id: agent.clone(),
                 request: second,
                 allow: true,
+                wait: None,
             },
         );
         let refused = r.answer("a3").unwrap();
@@ -6153,6 +6165,52 @@ mod agent_tests {
         // Shown that request, a second wait is not answered by it.
         r.call("m2", wait("m2"));
         assert_eq!(r.answer("m2"), None, "it waits for the reply");
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Phase-close review finding 4 (2026-12-20): an answer with wait answers the call once the
+    /// turn it lets go on replies, not at once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv4_an_answer_with_wait_waits_for_the_reply() {
+        use crate::settings::Unasked;
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        let project = r.owner.entries["parent"].target.project.clone().unwrap();
+        r.owner
+            .command(Command::AgentsUnasked(
+                [(project, Unasked::Parent)].into_iter().collect(),
+            ))
+            .unwrap();
+        r.call("s1", agy_start(AgentMode::Everything));
+        let agent = r.agent();
+        let child = r.owner.entries[&agent]
+            .child
+            .as_ref()
+            .map(Child::id)
+            .unwrap();
+        r.owner.child_event(ChildEvent {
+            child,
+            kind: ChildEventKind::Acp(hive_protocol::acp::parse(
+                r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c1","name":"run_command","title":"python m.py","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}"#,
+            )),
+        });
+        let card = r.owner.entries[&agent].live.state.cards[0]
+            .request_id
+            .clone();
+        r.call(
+            "a1",
+            AgentRunCall::Answer {
+                id: agent.clone(),
+                request: card,
+                allow: true,
+                wait: Some(agent_runs::REPLY_CHARS),
+            },
+        );
+        assert!(
+            r.owner.entries[&agent].live.state.cards.is_empty(),
+            "answered"
+        );
+        assert_eq!(r.answer("a1"), None, "the call waits for the reply");
+        assert_eq!(r.owner.runs[&agent].waiting.len(), 1);
         r.owner.stop(&agent, Instant::now());
     }
 

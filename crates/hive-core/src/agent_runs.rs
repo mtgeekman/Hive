@@ -140,6 +140,9 @@ pub enum AgentRunCall {
         id: String,
         request: String,
         allow: bool,
+        /// As [`AgentRunCall::Start`]'s: wait for the reply of the turn the answer lets go on
+        /// (phase-close review finding 4).
+        wait: Option<usize>,
     },
     Stop {
         id: String,
@@ -385,10 +388,18 @@ pub fn read(name: &str, args: &Value) -> Option<Result<AgentRunCall, String>> {
                 Some("deny") => false,
                 _ => return Err("message_agent's answer is allow or deny.".into()),
             };
+            // One or the other, never one dropped (phase-close review finding 4).
+            if text("text").is_ok() {
+                return Err(
+                    "message_agent takes text or an answer, not both: send the message after."
+                        .into(),
+                );
+            }
             Ok(AgentRunCall::Answer {
                 id: text("id")?.to_owned(),
                 request: text("request")?.to_owned(),
                 allow,
+                wait: wait()?,
             })
         })(),
         "message_agent" => (|| {
@@ -865,6 +876,7 @@ mod tests {
                 id: "a".into(),
                 request: "agy-1".into(),
                 allow: true,
+                wait: None,
             }
         );
         assert_eq!(
@@ -876,11 +888,26 @@ mod tests {
                 id: "a".into(),
                 request: "r".into(),
                 allow: false,
+                wait: None,
+            }
+        );
+        // Waited on (phase-close review finding 4); never beside text, which would be dropped.
+        assert_eq!(
+            read_ok(
+                "message_agent",
+                json!({"id": "a", "answer": "allow", "request": "r", "wait": true})
+            ),
+            AgentRunCall::Answer {
+                id: "a".into(),
+                request: "r".into(),
+                allow: true,
+                wait: Some(REPLY_CHARS),
             }
         );
         for bad in [
             json!({"id": "a", "answer": "always", "request": "r"}),
             json!({"id": "a", "answer": "allow"}),
+            json!({"id": "a", "answer": "allow", "request": "r", "text": "and go on"}),
         ] {
             assert!(matches!(read("message_agent", &bad), Some(Err(_))), "{bad}");
         }
