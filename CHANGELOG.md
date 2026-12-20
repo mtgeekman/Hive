@@ -3,6 +3,27 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.24.0 (2026-12-19)
+
+Hive 0.24.0 lets the session that started an agent answer its requests and hear from it, and lists Hive's own tools in Settings.
+
+- **The session that started it decides**: a fourth choice at the foot of Active agents. An agent started with everything still asks on its cards, and the session that started it sees each request and can allow it once or deny it, as you would; you can still answer first
+- **Agents can write back**: every agent, on Codex, Antigravity or one of your own servers, can leave the session that started it a message. Nothing starts on that session's side: it reads the messages when it next checks on the agent
+- **Full access covers Antigravity agents**: under "Run with full access, no asking", Hive answers what an Antigravity agent still asks, and its bar says it runs without asking. Antigravity has no sandbox, so "sandboxed" leaves its agents asking; a Codex agent set to sandboxed asks too until Codex reports its Windows sandbox set up
+- **Settings › Hive's tools** lists every tool Hive gives its sessions, by server: what each does, who gets it and when, and whether it asks you, with the description the model reads one click away
+- **Safer agent tools**: an Antigravity agent can reach only the tool server Hive gave it, and a message for a session no longer in Hive is refused
+- Tested on Claude Code 2.1.353, Codex 0.179.0 and Antigravity 1.6.1
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332, 2.1.346 and 2.1.353, and shows a banner on any other version. It is tested on Codex 0.167.2, 0.169.0, 0.177.3 and 0.179.0, and on Antigravity 1.5.18, 1.5.21, 1.5.23, 1.5.24, 1.5.30 and 1.6.1.
+
 ## 0.23.1 (2026-12-15)
 
 Hive 0.23.1 fixes a subagent showing twice in Active agents, and lets a project's agents run without asking.

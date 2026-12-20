@@ -61,7 +61,7 @@ Keep each project's commands in sections you can fold and drag, and run them in 
 - **Codex sessions**, with OpenAI's Codex CLI installed and logged in. The model picker lists Codex's models, read from Codex's own list, and Codex sessions sit in the Hive view beside Claude's, opening from Codex's own files without starting anything. A live one streams, asks on cards for commands, file changes, permissions, questions and running an MCP server's tool (Always remembers it for the session), stops and resumes, with its model, effort and one of Read only, Default, Sandboxed, no asking (the Default's sandbox with nothing asked) and Full access, which asks you first. Hive's preview and project tools work in new Codex sessions. Codex's plan limits show in the top bar beside Claude's. An image Codex generates shows in the chat as a row with its picture, and so does one it views. A message you send while Codex works joins the turn it is running, which Codex reads at its next step; a model, effort or mode you pick mid-turn applies from your next message. Codex sessions take text only for now, and count tokens rather than dollars.
 - **Antigravity sessions**, with Google's Antigravity CLI (`agy`) installed and logged in. The model picker lists agy's models, thinking levels and modes, and Hive talks to `agy acp` as an ACP client, with all of Hive's tools in the session. Hive keeps its own copy of each session's rows, so a past one opens with nothing started; Load conversation (or Load again) replays agy's own record, Fork starts a new session from one, and Remove from Hive takes one off Hive's list, its copies to the Recycle Bin, while agy keeps the conversation. Images agy makes show under the reply. Antigravity's limits show in the top bar, read after a turn from `agy usage`. A helper agy starts of its own shows in Active agents while it runs.
 - **Continue on another model:** a session writes a handoff you can edit, and a new session starts with it on any Claude model, server or Codex model. The prompt it asks with is yours to change in Settings.
-- **Agents on other models:** a session can start an agent on one of your servers, a Codex model or an Antigravity model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents, whose bar shows how much context the agent is using (against the server's window for a local one). At the foot of that pane you choose, per project, whether agents started with everything ask as usual, run sandboxed with nothing asked, or run with full access, and an agent's session stays off the project's session tabs; a folder holding only agents' sessions doesn't show as a project of its own.
+- **Agents on other models:** a session can start an agent on one of your servers, a Codex model or an Antigravity model, after you allow it on a card the first time, and then watch it, message it, stop it, or compact a local one. Each agent has a tab in Active agents, whose bar shows how much context the agent is using (against the server's window for a local one). At the foot of that pane you choose, per project, whether agents started with everything ask as usual, run sandboxed with nothing asked, run with full access, or have the session that started them answer what they ask, as you would. Every agent can leave the session that started it a message, which it reads when it next checks on the agent. An agent's session stays off the project's session tabs; a folder holding only agents' sessions doesn't show as a project of its own.
 
 ### A task list for each project
 
@@ -81,6 +81,7 @@ The Chat entry at the top of the rail, or `Ctrl+Shift+N` from any view, starts a
 
 ### And also
 
+- **See Hive's tools**: Settings › Hive's tools lists every tool Hive gives its sessions, by server, with what each does, who gets it and when, and whether it asks you; the description the model reads is a click away.
 - **Switch off what you don't use**: the notes, the commands, the git pane and the preview each have a switch in Settings › Features, all on by default. Off, a feature's buttons go, and sessions that start then aren't given its tools, which saves tokens in each prompt.
 - **A built-in terminal** for each project, under the message box, on `` Ctrl+` ``, with up to eight tabs, each its own shell: leave an app running in one and use git in another. A tab can run PowerShell 7, Windows PowerShell, Git Bash or Command Prompt, whichever you have, and a project's command can say which shell it needs. Each session keeps its own terminal open or closed as you left it.
 - **Code Mode sessions**, from Claude Code's experimental mode in a terminal: each script is one row with its description, its code, its output and the tool calls it made. Hive can't resume one itself, so its banner offers Resume in the terminal, with Code Mode on.
@@ -112,12 +113,12 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 883 ms | 800 ms |
-| Switching view | 48 ms | 50 ms |
-| Opening a session, to its newest row | 273 ms | 300 ms |
-| Memory with 10 sessions open | 280 MB | 400 MB |
+| Launch to interactive | 984 ms | 800 ms |
+| Switching view | 54 ms | 50 ms |
+| Opening a session, to its newest row | 464 ms | 300 ms |
+| Memory with 10 sessions open | 377 MB | 400 MB |
 
-Launch is over its budget for now: the previous release, timed in the same run, was over by as much, and the next round of work looks into why.
+This release was measured while another project's tests ran on the same machine, so these times read high: the previous release, timed in the same run, gave the same (launch 884 ms against this build's 897, switch 52 against 51, in a plain window). Launch was already over its budget at the last release, and the next round of work looks into why.
 
 ## Getting started
 
