@@ -1140,7 +1140,8 @@ impl Owner {
         self.shared.pids.lock().insert(pid, session.to_owned());
         entry.live.last_used = now;
         // Hive's tools are served as a Claude session's are (7b.30): on the project's notes and
-        // editors, the session's own folder's files allowed; an agent gets none of them.
+        // editors, the session's own folder's files allowed; an agent gets none of them, only
+        // its message for its parent (2026-12-16).
         entry.live.is_agent = entry.target.agent_of.is_some();
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
@@ -2345,7 +2346,7 @@ impl Owner {
     /// Starts an agent on an Antigravity model (7b.39): a new agy session for `parent`, on `model`
     /// (agy's default when empty) and the mode its agent mode maps to, its task its first
     /// message, its run and row filed under the draft until agy names the session. An agent is
-    /// served none of Hive's tools (`spawn_agy`).
+    /// served none of Hive's tools but its message for its parent (`spawn_agy`, 2026-12-16).
     fn start_agy_agent(
         &mut self,
         parent: &str,
@@ -3268,7 +3269,8 @@ fn codex_settings(target: &Target) -> TurnSettings {
 /// Whether a process started on `target` is served Hive's own tools (the preview's and the
 /// project's), as the engine is configured. An agent held to a tool list (read only, edits) is
 /// served none: the preview's clicks, typing and scripts, and the proposal cards, are not read
-/// only (7b.27 review finding 6).
+/// only (7b.27 review finding 6). A Codex or Antigravity agent is served only its message for its
+/// parent whatever this says (2026-12-16), an Antigravity one's bridge token opening that alone.
 fn hosted(host_tools: bool, target: &Target) -> bool {
     host_tools && target.tools.is_none()
 }
