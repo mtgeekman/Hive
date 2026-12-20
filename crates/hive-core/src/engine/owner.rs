@@ -1611,7 +1611,12 @@ impl Owner {
             self.run_agent(session, request_id, id, call, Instant::now());
         }
         for (request_id, id, text) in wrote {
-            let outcome = match self.runs.get_mut(session) {
+            // A parent no longer in Hive reads no mailbox (review of 38556f3d, nit 2).
+            let parent_here = self
+                .runs
+                .get(session)
+                .is_some_and(|run| self.entries.contains_key(&run.parent));
+            let outcome = match self.runs.get_mut(session).filter(|_| parent_here) {
                 Some(run) => {
                     run.inbox.push(text);
                     Outcome::Text(crate::agent_tools::SENT.into())
@@ -6662,6 +6667,42 @@ mod agent_tests {
         assert!(
             said.contains("allowed once") && said.contains("Waiting on your word."),
             "{said}"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Review of 38556f3d, nit 2 (2026-12-20): a message for a parent no longer in Hive is
+    /// refused, not kept in a mailbox nobody reads.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_message_for_a_parent_gone_from_hive_is_refused() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.owner.config.host_tools = true;
+        r.owner.config.bridge = Some(super::super::Bridge {
+            program: "hive-app.exe".into(),
+            pipe: r"\\.\pipe\hive-test-mcp".into(),
+        });
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        let token = r
+            .owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| **s == agent)
+            .map(|(t, _)| t.clone())
+            .unwrap();
+        r.owner.entries.remove("parent");
+        r.owner
+            .command(Command::Bridge {
+                token,
+                server: crate::agent_tools::SERVER.into(),
+                conn: 3,
+                message: json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                    "params": {"name": "message_parent", "arguments": {"text": "Anyone there?"}}}),
+            })
+            .unwrap();
+        assert!(
+            r.owner.runs[&agent].inbox.unread.is_empty(),
+            "kept for a parent that is gone"
         );
         r.owner.stop(&agent, Instant::now());
     }
