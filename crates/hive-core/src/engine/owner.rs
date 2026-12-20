@@ -1975,13 +1975,17 @@ impl Owner {
     /// What a start's answer adds when the agent can write to its parent (2026-12-16): one on
     /// Codex or Antigravity, served `message_parent`.
     fn writes_note(&self, agent: &str) -> &'static str {
+        // As spawned: a Codex agent is given the tool with Hive's tools on, an Antigravity one
+        // only through a bridge token (phase-close review finding 6).
         let served = self.config.host_tools
-            && self.entries.get(agent).is_some_and(|e| {
-                matches!(
-                    e.target.engine,
-                    Some(Engine::Codex) | Some(Engine::Antigravity)
-                )
-            });
+            && self
+                .entries
+                .get(agent)
+                .is_some_and(|e| match e.target.engine {
+                    Some(Engine::Codex) => true,
+                    Some(Engine::Antigravity) => self.bridge_tokens.values().any(|s| s == agent),
+                    _ => false,
+                });
         if served {
             " It can leave you messages: agent_status reads them, and a wait returns with them."
         } else {
@@ -6263,6 +6267,23 @@ mod agent_tests {
         );
         assert_eq!(r.answer("a1"), None, "the call waits for the reply");
         assert_eq!(r.owner.runs[&agent].waiting.len(), 1);
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// Phase-close review finding 6 (2026-12-20): with no bridge, an Antigravity agent is served
+    /// nothing, so its start does not say it can leave messages.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv6_an_agy_agent_with_no_bridge_is_not_said_to_write() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.owner.config.host_tools = true;
+        r.owner.config.bridge = None;
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        assert_eq!(
+            r.owner.writes_note(&agent),
+            "",
+            "no bridge, no message_parent"
+        );
         r.owner.stop(&agent, Instant::now());
     }
 
