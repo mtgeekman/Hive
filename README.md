@@ -124,9 +124,9 @@ Launch is over its budget for now: the previous release, timed in the same run, 
 ### You'll need
 
 - Windows, with the WebView2 runtime. Hive is developed on Windows 11, which includes it, and hasn't been tried on Windows 10
-- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332 and 2.1.346, and shows a banner on any other version
-- For Codex sessions, OpenAI's Codex CLI, installed and logged in (optional). Hive is tested on Codex 0.167.2, 0.169.0 and 0.177.3
-- For Antigravity sessions, Google's Antigravity CLI (`agy`), installed and logged in (optional). Hive is tested on agy 1.5.18, 1.5.21, 1.5.23, 1.5.24 and 1.5.30
+- [Claude Code](https://claude.com/product/claude-code), installed and logged in. Hive is tested on versions 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332, 2.1.346 and 2.1.353, and shows a banner on any other version
+- For Codex sessions, OpenAI's Codex CLI, installed and logged in (optional). Hive is tested on Codex 0.167.2, 0.169.0, 0.177.3 and 0.179.0
+- For Antigravity sessions, Google's Antigravity CLI (`agy`), installed and logged in (optional). Hive is tested on agy 1.5.18, 1.5.21, 1.5.23, 1.5.24, 1.5.30 and 1.6.1
 
 ### Download
 
