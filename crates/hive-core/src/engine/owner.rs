@@ -1795,7 +1795,6 @@ impl Owner {
                 if let Some(run) = self.runs.get_mut(&agent) {
                     run.shown.extend(open);
                 }
-                let entry = self.entries.get(&agent);
                 view.map_or_else(
                     || format!("Agent {agent} is not known."),
                     |v| agent_runs::status_text(&v, reply, context, reply_chars) + &asks + &wrote,
@@ -6246,7 +6245,7 @@ mod agent_tests {
                 r#"{"jsonrpc":"2.0","id":"p1","method":"session/request_permission","params":{"sessionId":"s","toolCall":{"toolCallId":"c1","name":"run_command","title":"python m.py","status":"pending"},"options":[{"optionId":"allow","name":"Allow","kind":"allow_once"},{"optionId":"deny","name":"Deny","kind":"reject_once"}]}}"#,
             )),
         });
-        let wait = |key: &str| AgentRunCall::Message {
+        let wait = |_key: &str| AgentRunCall::Message {
             id: agent.clone(),
             text: "Go on.".into(),
             wait: Some(agent_runs::REPLY_CHARS),
