@@ -13,7 +13,7 @@ const HOLDER: Record<Holder, string> = {
   codex: "Codex sessions",
   antigravity: "Antigravity sessions",
   chat: "Chats",
-  agent: "Agents on Codex or Antigravity",
+  agent: "Agents",
 };
 
 const SWITCH: Record<ToolSwitch, string> = {

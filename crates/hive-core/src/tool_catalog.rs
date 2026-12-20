@@ -22,7 +22,7 @@ pub enum Holder {
     Antigravity,
     /// A chat: a Claude session in no project.
     Chat,
-    /// An agent a session started on Codex or Antigravity.
+    /// An agent a session started, on any engine.
     Agent,
 }
 
@@ -360,9 +360,9 @@ pub fn catalog() -> Vec<ToolServer> {
         },
         ToolServer {
             name: crate::agent_tools::SERVER.to_owned(),
-            about: "An agent's one tool, and the only one of Hive's it is served: a message for \
-                    the session that started it. A Claude agent on your model server is not \
-                    served it yet."
+            about: "An agent's own tool: a message for the session that started it. A Codex or \
+                    Antigravity agent is served no other of Hive's; a Claude agent on your model \
+                    server started with everything has the preview's and the project's too."
                 .to_owned(),
             tools: entries(
                 AGENT,

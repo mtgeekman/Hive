@@ -1,9 +1,10 @@
 //! The one tool an agent is served (the user's request of 2026-12-16): `message_parent`, which
 //! leaves a message for the session that started it, in a mailbox the owner keeps. Nothing starts
 //! on the parent's side: its `agent_status` reads the messages, and a wait on the agent returns
-//! with them. Served to an agent on Codex (as a dynamic tool) and on Antigravity (through the
-//! bridge), whatever its mode, since it writes nothing but the mailbox; a Claude agent on a
-//! local server waits on a probe of whether `--tools` hides an SDK server's tools.
+//! with them. Served to an agent whatever its mode, since it writes nothing but the mailbox: on
+//! Codex as a dynamic tool, on Antigravity through the bridge, and on Claude (a local server's)
+//! as an SDK server named in its initialize, which `--tools` leaves to the model (probe p56,
+//! 2.1.353, 2026-12-20).
 
 use serde_json::{Value, json};
 

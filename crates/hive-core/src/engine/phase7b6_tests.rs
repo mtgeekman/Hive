@@ -111,6 +111,43 @@ fn initialize_names_the_server_only_when_hive_serves_it() {
     assert_eq!(plain["request"].get("sdkMcpServers"), None);
 }
 
+/// 2026-12-20 (p56 on 2.1.353: `--tools` leaves an SDK server's tools to the model): a Claude
+/// agent names its message for its parent in initialize, whatever its tools, and its request for
+/// it asks no card; a session that is no agent names none and is asked as for any tool.
+#[test]
+fn a_claude_agent_is_served_its_message_for_its_parent() {
+    let now = Instant::now();
+    let mut s = LiveSession::new("a", now);
+    s.is_agent = true;
+    s.agent_server = true;
+    let sent = match s.spawned(7, false, now).as_slice() {
+        [Effect::Send(request @ Outbound::Request { .. })] => request.to_value(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        sent["request"]["sdkMcpServers"],
+        json!([crate::agent_tools::SERVER])
+    );
+    let ask_parent = |request_id: &str| {
+        parse(
+            &json!({"type": "control_request", "request_id": request_id, "request": {
+                "subtype": "can_use_tool", "tool_name": "mcp__hive-agent__message_parent",
+                "mcp_server": {"name": crate::agent_tools::SERVER, "source": "sdk"},
+                "display_name": "message_parent", "input": {"text": "hi"}, "tool_use_id": "toolu_9"}})
+            .to_string(),
+        )
+    };
+    match answered(&s.on_event(ask_parent("p1"), now)) {
+        (id, AnswerBody::Permission(PermissionAnswer::Allow { .. })) => assert_eq!(id, "p1"),
+        other => panic!("{other:?}"),
+    }
+    assert!(s.state.cards.is_empty());
+    let mut plain = LiveSession::new("s", now);
+    let _ = plain.spawned(7, false, now);
+    assert!(plain.on_event(ask_parent("p2"), now).is_empty());
+    assert_eq!(plain.state.cards.len(), 1, "no agent: asked as any tool");
+}
+
 #[test]
 fn the_handshake_and_the_tool_list_are_answered_at_once() {
     let now = Instant::now();

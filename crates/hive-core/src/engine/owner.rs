@@ -1097,6 +1097,8 @@ impl Owner {
         // An agent may start or drive none of its own (item 264).
         entry.live.is_agent = entry.target.agent_of.is_some();
         entry.live.state.agent_of = entry.target.agent_of.clone();
+        // An agent is served its message for its parent, whatever its tools (p56, 2026-12-20).
+        entry.live.agent_server = self.config.host_tools && entry.live.is_agent;
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
@@ -2012,11 +2014,12 @@ impl Owner {
         }
     }
 
-    /// What a start's answer adds when the agent can write to its parent (2026-12-16): one on
-    /// Codex or Antigravity, served `message_parent`.
+    /// What a start's answer adds when the agent can write to its parent (2026-12-16), served
+    /// `message_parent`: on Codex, Antigravity or, since p56 (2026-12-20), Claude.
     fn writes_note(&self, agent: &str) -> &'static str {
         // As spawned: a Codex agent is given the tool with Hive's tools on, an Antigravity one
-        // only through a bridge token (phase-close review finding 6).
+        // only through a bridge token (phase-close review finding 6), a Claude one in its
+        // initialize (p56).
         let served = self.config.host_tools
             && self
                 .entries
@@ -2024,7 +2027,7 @@ impl Owner {
                 .is_some_and(|e| match e.target.engine {
                     Some(Engine::Codex) => true,
                     Some(Engine::Antigravity) => self.bridge_tokens.values().any(|s| s == agent),
-                    _ => false,
+                    _ => e.live.agent_server,
                 });
         if served {
             " It can leave you messages: agent_status reads them, and a wait returns with them."
@@ -2105,7 +2108,9 @@ impl Owner {
                 return;
             }
             Ok(agent) => Outcome::Text(
-                agent_runs::started_text(&agent, &server, mode) + self.decides_note(&agent),
+                agent_runs::started_text(&agent, &server, mode)
+                    + self.decides_note(&agent)
+                    + self.writes_note(&agent),
             ),
             Err(why) => Outcome::Error(why),
         };
@@ -4643,6 +4648,29 @@ mod agent_tests {
         let full =
             agent_runs::codex_started_text("t", "m", AgentMode::Everything, Preset::FullAccess);
         assert!(full.contains("no sandbox"), "{full}");
+    }
+
+    /// 2026-12-20 (p56): a local agent, read only included, is served its message for its
+    /// parent with Hive's tools on, and its start says so.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_local_agent_is_served_its_message_and_its_start_says_so() {
+        let mut r = rig();
+        r.owner.config.host_tools = true;
+        r.call_start("s1", r.start(false)).await;
+        let text = r.answer("s1").unwrap();
+        let agent = r.agent();
+        assert!(r.owner.entries[&agent].live.agent_server);
+        assert!(text.contains("leave you messages"), "{text}");
+        r.owner.stop(&agent, Instant::now());
+        let mut off = rig();
+        off.owner.config.host_tools = false;
+        off.call_start("s1", off.start(false)).await;
+        let agent = off.agent();
+        assert!(
+            !off.owner.entries[&agent].live.agent_server,
+            "Hive's tools off"
+        );
+        off.owner.stop(&agent, Instant::now());
     }
 
     #[tokio::test(flavor = "multi_thread")]

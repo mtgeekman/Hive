@@ -169,6 +169,9 @@ pub(super) struct LiveSession {
     pub any_agent: bool,
     /// This session is an agent another started: it may start or drive none (item 264).
     pub is_agent: bool,
+    /// A Claude agent is served its message for its parent (`agent_tools`, 2026-12-20: p56
+    /// shows `--tools` leaves an SDK server's tools to the model).
+    pub agent_server: bool,
     /// Agent starts waiting on a card, by request id: the JSON-RPC id and the call.
     agent_waiting: HashMap<String, (Value, AgentRunCall)>,
     /// The JSON-RPC ids of the agent calls handed to the owner, so a cancel of one is passed on.
@@ -255,6 +258,7 @@ impl LiveSession {
             own_files: None,
             any_host: false,
             any_agent: false,
+            agent_server: false,
             is_agent: false,
             agent_waiting: HashMap::new(),
             agent_calls: HashSet::new(),
@@ -387,6 +391,9 @@ impl LiveSession {
             if self.notes_at.is_some() {
                 host_servers.push(project_tools::SERVER.to_owned());
             }
+        }
+        if self.agent_server {
+            host_servers.push(crate::agent_tools::SERVER.to_owned());
         }
         vec![self.ask(Request::Initialize { host_servers }, now)]
     }
@@ -1038,7 +1045,9 @@ impl LiveSession {
             // are their questions.
             CliRequestKind::CanUseTool(permission)
                 if permission.from_host_server(preview_tools::SERVER)
-                    || permission.from_host_server(project_tools::SERVER) =>
+                    || permission.from_host_server(project_tools::SERVER)
+                    || (self.is_agent
+                        && permission.from_host_server(crate::agent_tools::SERVER)) =>
             {
                 let answer = Answer::permission(&request, PermissionAnswer::allow(permission));
                 return vec![Effect::Send(Outbound::Answer(answer))];
