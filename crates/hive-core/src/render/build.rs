@@ -302,6 +302,11 @@ struct NoticeRec {
     retracted: Vec<u32>,
     /// On a task notification: the tool call whose background job it ended, and its status.
     task: Option<(u32, Box<str>)>,
+    /// On a task notification naming no tool call, only its tasks: those tasks (a subagent's id,
+    /// a shell's background task), and its status. A new CLI process writes one for the work the
+    /// process before it left behind (2.1.209 on; 2.1.346 in the user's LibrarianSimulator
+    /// session, 2026-12-19, whose subagent Hive showed running two days after).
+    orphans: Option<(Vec<u32>, Box<str>)>,
 }
 
 /// A subagent's report handed back (a peer's queued message).
@@ -367,6 +372,10 @@ pub struct Transcript {
     tool_owner: HashMap<u32, Key>,
     /// Tool-use id to the newest task notification that names it.
     endings: HashMap<u32, usize>,
+    /// A task's id to the newest task notification naming it with no tool call (`orphans`).
+    task_endings: HashMap<u32, usize>,
+    /// A background task's id to the tool call whose result names it (`ToolOutcome::task`).
+    task_calls: HashMap<u32, u32>,
     /// A Skill call's id to the earliest line holding the instructions it loaded.
     instructions: HashMap<u32, usize>,
     /// A subagent's id to the tool call that started it, and where that call's result is: the
@@ -824,6 +833,20 @@ impl Transcript {
                 self.touch_call(agent, touched);
             }
         }
+        if let RecBody::Notice(notice) = &self.recs[index].body
+            && let Some((tasks, _)) = &notice.orphans
+        {
+            for task in tasks.clone() {
+                if self.task_endings.get(&task) != Some(&index) {
+                    continue;
+                }
+                match self.newest_task_ending(task) {
+                    Some(n) => self.task_endings.insert(task, n),
+                    None => self.task_endings.remove(&task),
+                };
+                self.touch_task(task, touched);
+            }
+        }
         if let RecBody::Instructions(found) = &self.recs[index].body
             && self.instructions.get(&found.0) == Some(&index)
         {
@@ -904,6 +927,10 @@ impl Transcript {
                         calls.push(tool);
                     }
                 }
+                if let Some(task) = &outcome.task {
+                    let task = self.names.id(task);
+                    self.task_calls.insert(task, tool);
+                }
             }
             for (tool, j) in tools {
                 let earlier = self
@@ -935,6 +962,22 @@ impl Transcript {
                 }
                 if let Some(&agent) = self.resumed_by.get(&tool) {
                     self.touch_call(agent, touched);
+                }
+            }
+        }
+        // One naming its tasks only ends the job each started, the newest again winning.
+        if let RecBody::Notice(notice) = &self.recs[index].body
+            && let Some((tasks, _)) = &notice.orphans
+        {
+            let pos = self.recs[index].pos;
+            for task in tasks.clone() {
+                let newer = self
+                    .task_endings
+                    .get(&task)
+                    .is_some_and(|&n| self.recs[n].pos > pos);
+                if !newer {
+                    self.task_endings.insert(task, index);
+                    self.touch_task(task, touched);
                 }
             }
         }
@@ -1128,6 +1171,19 @@ impl Transcript {
             && let Some(&owner) = self.tool_owner.get(tool)
         {
             touched.keys.insert(owner);
+        }
+    }
+
+    /// Touches the reply holding the call that started task `task`: a subagent (its id is its
+    /// task's) or a background shell.
+    fn touch_task(&self, task: u32, touched: &mut Touched) {
+        let tool = self
+            .agent_calls
+            .get(&task)
+            .map(|&(tool, _)| tool)
+            .or_else(|| self.task_calls.get(&task).copied());
+        if let Some(owner) = tool.and_then(|t| self.tool_owner.get(&t)) {
+            touched.keys.insert(*owner);
         }
     }
 
@@ -1636,9 +1692,12 @@ impl Transcript {
     ) -> Option<(&'static str, &'static str)> {
         let launched = result.is_some_and(|o| o.launched);
         let (kind, detached) = job(&call.name, call.background || launched)?;
-        if let Some((resume, _)) = self.resumed(&call.id) {
+        let ending = self
+            .ending_index(&call.id, result)
+            .and_then(|n| self.ending_status(n));
+        if self.resumed(&call.id).is_some() {
             // Resumed: the newest resume's notice ends it, and until then it runs (item 245).
-            let state = match self.ending_of(resume) {
+            let state = match ending {
                 Some("completed") => "done",
                 Some("failed") => "failed",
                 Some(_) => "stopped",
@@ -1646,13 +1705,7 @@ impl Transcript {
             };
             return Some((kind, state));
         }
-        let ending = self
-            .ending(&call.id)
-            .and_then(|n| match &self.recs[n].body {
-                RecBody::Notice(notice) => notice.task.as_ref().map(|(_, status)| status),
-                _ => None,
-            });
-        let state = match (ending.map(|s| &**s), result) {
+        let state = match (ending, result) {
             (Some("completed"), _) => "done",
             (Some("failed"), _) => "failed",
             (Some(_), _) => "stopped",
@@ -1672,21 +1725,51 @@ impl Transcript {
         Some((newest, by.len() as u32))
     }
 
-    /// The status of the newest task notification that names tool call `tool`.
-    fn ending_of(&self, tool: u32) -> Option<&str> {
-        let &n = self.endings.get(&tool)?;
+    /// The status of task notification `n`.
+    fn ending_status(&self, n: usize) -> Option<&str> {
         match &self.recs[n].body {
-            RecBody::Notice(notice) => notice.task.as_ref().map(|(_, status)| &**status),
+            RecBody::Notice(notice) => notice
+                .task
+                .as_ref()
+                .map(|(_, status)| &**status)
+                .or_else(|| notice.orphans.as_ref().map(|(_, status)| &**status)),
             _ => None,
         }
     }
 
-    /// The newest task notification read that ends the job tool call `id` started.
-    fn ending(&self, id: &str) -> Option<usize> {
-        self.names
-            .get(id)
-            .and_then(|tool| self.endings.get(&tool))
-            .copied()
+    /// The newest task notification read that ends the job tool call `id` started: one naming
+    /// the call (once resumed, the newest resume's call, item 245), or one naming only its task
+    /// (its subagent, or the shell's background task) written since it started or was resumed.
+    fn ending_index(&self, id: &str, result: Option<&ToolOutcome>) -> Option<usize> {
+        let tool = self.names.get(id)?;
+        let agent = self.call_agents.get(&tool).copied();
+        let resume = agent
+            .and_then(|a| self.resumes.get(&a))
+            .and_then(|by| by.last_key_value());
+        let (by_call, since) = match resume {
+            Some((&pos, resume)) => (self.endings.get(resume).copied(), Some(pos)),
+            None => (self.endings.get(&tool).copied(), None),
+        };
+        let task = agent.or_else(|| {
+            result
+                .and_then(|o| o.task.as_deref())
+                .and_then(|t| self.names.get(t))
+        });
+        let by_task = task
+            .and_then(|t| self.task_endings.get(&t).copied())
+            .filter(|&n| since.is_none_or(|pos| self.recs[n].pos > pos));
+        match (by_call, by_task) {
+            (Some(a), Some(b)) if self.recs[b].pos > self.recs[a].pos => Some(b),
+            (a, b) => a.or(b),
+        }
+    }
+
+    /// The newest task notification still read that names task `task` only.
+    fn newest_task_ending(&self, task: u32) -> Option<usize> {
+        self.by_pos.values().rev().copied().find(|&n| {
+            matches!(&self.recs[n].body, RecBody::Notice(notice)
+                if notice.orphans.as_ref().is_some_and(|(tasks, _)| tasks.contains(&task)))
+        })
     }
 
     /// The newest task notification still read that names `tool`.
@@ -1982,10 +2065,7 @@ impl Transcript {
                     if let Some((kind, state)) = self.job(call, result) {
                         // Ended by its notification, else by its result; not yet when started.
                         let resumed = self.resumed(&call.id);
-                        let ending = match resumed {
-                            Some((resume, _)) => self.endings.get(&resume).copied(),
-                            None => self.ending(&call.id),
-                        };
+                        let ending = self.ending_index(&call.id, result);
                         let ended = match state {
                             "started" => None,
                             _ => ending
@@ -2615,15 +2695,32 @@ impl Transcript {
             return None;
         }
         let summary = tag(text, "summary").unwrap_or(text).to_owned();
+        let status = tag(text, "status");
         let task = tag(text, "tool-use-id")
-            .zip(tag(text, "status"))
+            .zip(status)
             .map(|(tool, status)| (self.names.id(tool), status.into()));
+        // Named by its tasks only: each `<task-id>` before the summary (the CLI's own scan marker
+        // among them, `__orphan_summary__:shell` since 2.1.295, names no call and ends nothing).
+        let orphans = match (&task, status) {
+            (None, Some(status)) => {
+                let head = &text[..text.find("<summary>").unwrap_or(text.len())];
+                let ids: Vec<u32> = head
+                    .split("<task-id>")
+                    .skip(1)
+                    .filter_map(|rest| rest.split_once("</task-id>"))
+                    .map(|(id, _)| self.names.id(id.trim()))
+                    .collect();
+                (!ids.is_empty()).then(|| (ids, status.into()))
+            }
+            _ => None,
+        };
         Some(RecBody::Notice(Box::new(NoticeRec {
             kind: "task".into(),
             level: None,
             text: summary,
             retracted: Vec::new(),
             task,
+            orphans,
         })))
     }
 
@@ -2673,6 +2770,7 @@ fn notice(kind: String, level: Option<String>, text: String, retracted: Vec<u32>
         text,
         retracted,
         task: None,
+        orphans: None,
     }))
 }
 

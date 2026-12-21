@@ -870,6 +870,153 @@ fn a_queued_task_notification_is_a_notice_that_ends_its_job() {
     );
 }
 
+/// A task notification naming its tasks only (`<task-id>`, no `<tool-use-id>`), as a new CLI
+/// process writes for the background work the one before it left behind (2.1.346, the user's
+/// LibrarianSimulator session, 2026-12-19; 2.1.209 to 2.1.311 grouped several in one).
+fn orphan_notice(uuid: &str, parent: &str, tasks: &[&str], status: Option<&str>) -> Value {
+    let ids: String = tasks
+        .iter()
+        .map(|t| format!("<task-id>{t}</task-id>\n"))
+        .collect();
+    let status = status
+        .map(|s| format!("<status>{s}</status>\n"))
+        .unwrap_or_default();
+    prompt(
+        uuid,
+        Some(parent),
+        &format!(
+            "<task-notification>\n{ids}{status}<summary>Background agent \"d\" didn't finish before the previous session ended</summary>\n</task-notification>"
+        ),
+    )
+}
+
+/// The job state of the tool call `id`, as its row and the right panel's list have it.
+fn job_states(t: &Transcript, id: &str) -> (String, String) {
+    let row = t
+        .items()
+        .iter()
+        .find_map(|item| match &item.body {
+            ItemBody::Reply(r) => r.blocks.iter().find_map(|b| match b {
+                ReplyBlock::Tool(call) if call.id == id => call.job_state.clone(),
+                _ => None,
+            }),
+            _ => None,
+        })
+        .unwrap();
+    let listed = t
+        .facts()
+        .jobs
+        .into_iter()
+        .find(|j| j.id == id)
+        .unwrap()
+        .state;
+    (row, listed)
+}
+
+#[test]
+fn a_stop_notice_naming_only_its_task_ends_the_subagent_it_started() {
+    let mut lines = vec![
+        prompt("p1", None, "go"),
+        reply("a1", "p1", "m1", json!([agent("t1", "shelver spot")])),
+        agent_result("r1", "a1", "t1", "ag1", true),
+        reply("a2", "r1", "m2", json!([text("started")])),
+        orphan_notice("n1", "a2", &["ag1"], Some("stopped")),
+        reply("a3", "n1", "m3", json!([text("noted")])),
+    ];
+    let text = |lines: &[Value]| -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| serde_json::to_string(l).unwrap())
+            .collect()
+    };
+    let stopped = ("stopped".to_owned(), "stopped".to_owned());
+    assert_eq!(job_states(&forward(&text(&lines)), "t1"), stopped);
+    // Read in two parts, the notice in the second: the call's row is told.
+    let t = read_in(&text(&lines), &[(0, 4), (4, 6)]);
+    assert_eq!(job_states(&t, "t1"), stopped);
+    // A later copy of the notice read first, then the history: the earlier copy takes over.
+    let mut copied = lines.clone();
+    copied.push(orphan_notice("n1", "a3", &["ag1"], Some("stopped")));
+    let t = read_in(&text(&copied), &[(6, 7), (0, 6)]);
+    assert_eq!(job_states(&t, "t1"), stopped);
+    // After a notice naming the call ("is waiting", completed), the newer one naming only its
+    // task wins.
+    let mut waited = lines.clone();
+    waited.insert(4, queued_notification("w1", "a2", "t1", "completed"));
+    waited[5] = orphan_notice("n1", "w1", &["ag1"], Some("stopped"));
+    assert_eq!(job_states(&forward(&text(&waited)), "t1"), stopped);
+    // A notice with no status ("is working again") ends nothing.
+    lines[4] = orphan_notice("n1", "a2", &["ag1"], None);
+    let started = ("started".to_owned(), "started".to_owned());
+    assert_eq!(job_states(&forward(&text(&lines)), "t1"), started);
+}
+
+#[test]
+fn a_subagent_resumed_after_a_stop_notice_naming_its_task_runs_again() {
+    let send = json!({"type": "tool_use", "id": "t9", "name": "SendMessage",
+                      "input": {"to": "ag1", "message": "carry on"}});
+    let mut lines: Vec<Value> = vec![
+        prompt("p1", None, "go"),
+        reply("a1", "p1", "m1", json!([agent("t1", "shelver spot")])),
+        agent_result("r1", "a1", "t1", "ag1", true),
+        orphan_notice("n1", "r1", &["ag1"], Some("stopped")),
+        reply("a2", "n1", "m2", json!([send])),
+        extend(
+            result("r2", "a2", "a2", "t9", "Agent resumed"),
+            json!({"toolUseResult": {"success": true, "resumedAgentId": "ag1"}}),
+        ),
+    ];
+    let text = |lines: &[Value]| -> Vec<String> {
+        lines
+            .iter()
+            .map(|l| serde_json::to_string(l).unwrap())
+            .collect()
+    };
+    let started = ("started".to_owned(), "started".to_owned());
+    assert_eq!(job_states(&forward(&text(&lines)), "t1"), started);
+    // Stopped again after the resume: that notice ends it.
+    lines.push(orphan_notice("n2", "r2", &["ag1"], Some("stopped")));
+    let stopped = ("stopped".to_owned(), "stopped".to_owned());
+    assert_eq!(job_states(&forward(&text(&lines)), "t1"), stopped);
+}
+
+#[test]
+fn a_grouped_stop_notice_ends_each_shell_it_names() {
+    let bash = |id: &str| {
+        json!({"type": "tool_use", "id": id, "name": "Bash",
+               "input": {"command": "cargo test", "run_in_background": true}})
+    };
+    let launched = |uuid: &str, parent: &str, tool: &str, task: &str| {
+        extend(
+            result(uuid, parent, parent, tool, "Command running in background"),
+            json!({"toolUseResult": {"backgroundTaskId": task}}),
+        )
+    };
+    let lines: Vec<String> = [
+        prompt("p1", None, "run them"),
+        reply("a1", "p1", "m1", json!([bash("t1"), bash("t2")])),
+        launched("r1", "a1", "t1", "b1"),
+        launched("r2", "r1", "t2", "b2"),
+        reply("a2", "r2", "m2", json!([text("started")])),
+        orphan_notice(
+            "n1",
+            "a2",
+            &["b1", "b2", "__orphan_summary__:shell"],
+            Some("stopped"),
+        ),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let t = forward(&lines);
+    let stopped = ("stopped".to_owned(), "stopped".to_owned());
+    assert_eq!(job_states(&t, "t1"), stopped);
+    assert_eq!(job_states(&t, "t2"), stopped);
+    // Read in two parts, the notice in the second: each shell's row is told.
+    let t = read_in(&lines, &[(0, 5), (5, 6)]);
+    assert_eq!(job_states(&t, "t2"), stopped);
+}
+
 #[test]
 fn a_sessions_calls_are_listed_slim_in_order_with_their_times_and_sizes() {
     let t = forward(&session());
