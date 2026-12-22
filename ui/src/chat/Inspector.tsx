@@ -14,7 +14,7 @@ import { duration, relativePath, span } from "./format";
 import { CodeBlock, Markdown } from "./Markdown";
 import { languageOfFile } from "./code";
 import { ShellOutput } from "./ShellOutput";
-import { PatchLines, utf8Bytes } from "./ToolRow";
+import { jobState, PatchLines, utf8Bytes } from "./ToolRow";
 import { Thumbnails } from "./Images";
 
 /** The most of one text the inspector shows, in characters; Copy takes the whole. */
@@ -320,6 +320,7 @@ function Facts({ session, call }: { session: string; call: ToolCall }) {
     return call.result === null && turn?.kind === "working" && stillRunning(call.time, turn.sinceMs);
   });
   const decision = useHive((s) => s.live[session]?.decisions.find((d) => d.toolUseId === call.id));
+  const job = useHive((s) => (call.job ? jobState(s, session, call) : null));
   const took = call.result ? tookNetOf(call.time, call.result.time, decision?.waitedMs ?? 0) : null;
   const facts: [string, string][] = [
     ["Status", status(call, running)],
@@ -329,7 +330,7 @@ function Facts({ session, call }: { session: string; call: ToolCall }) {
   if (decision?.waitedMs) facts.push(["Waited", `${span(decision.waitedMs / 1000)} on your answer`]);
   facts.push(["Request", `${call.input.fullLen.toLocaleString()} bytes`]);
   if (call.result) facts.push(["Response", `${call.result.text.fullLen.toLocaleString()} bytes`]);
-  if (call.job) facts.push(["Side job", `${call.job === "agent" ? "subagent" : "background shell"}, ${call.jobState ?? "started"}`]);
+  if (call.job) facts.push(["Side job", `${call.job === "agent" ? "subagent" : "background shell"}, ${job}`]);
   // Known only for a card answered while Hive ran this session.
   if (decision && decision.choice !== "answered") {
     const said =

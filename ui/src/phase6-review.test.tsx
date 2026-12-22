@@ -194,7 +194,7 @@ describe("phase 6 review", () => {
       session,
       revision: 99,
       textSeq: 0,
-      process: { kind: "live", pid: 7 },
+      process: { kind: "live", pid: 7, sinceMs: 0 },
       turn: { kind: "idle" },
       model: null,
       typedModel: null,

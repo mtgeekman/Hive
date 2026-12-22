@@ -1815,7 +1815,7 @@ async fn t659_a_restart_starts_the_new_process_after_the_old_one_exits_and_resum
         r.turns(P10) == 1 && r.says(P10, "ok") && r.state(P10).turn == Turn::Idle
     })
     .await;
-    let Process::Live { pid: old } = rig.state(P10).process else {
+    let Process::Live { pid: old, .. } = rig.state(P10).process else {
         panic!("the first process is live");
     };
 
@@ -1827,7 +1827,7 @@ async fn t659_a_restart_starts_the_new_process_after_the_old_one_exits_and_resum
             rig.engine.started_pids().len() <= 1,
             "two processes on one session"
         );
-        if matches!(rig.states.get(P10).map(|s| s.process), Some(Process::Live { pid }) if pid != old)
+        if matches!(rig.states.get(P10).map(|s| s.process), Some(Process::Live { pid, .. }) if pid != old)
         {
             break;
         }

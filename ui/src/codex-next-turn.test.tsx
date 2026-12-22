@@ -32,7 +32,7 @@ function live(turn: Turn): LiveState {
     session: "t1",
     revision: 1,
     textSeq: 0,
-    process: { kind: "live", pid: 1 },
+    process: { kind: "live", pid: 1, sinceMs: 0 },
     turn,
     model: null,
     typedModel: null,

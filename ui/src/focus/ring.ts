@@ -28,6 +28,17 @@ export function processUp(summary: SessionSummary, live: LiveState | undefined):
   return kind === "live" || kind === "starting" || summary.live === "busy" || summary.live === "idle";
 }
 
+/**
+ * Whether a side job begun at `began` ended with an earlier process than the one running the
+ * session now (7b.50): the CLI writes no end for every one, so the transcript may still have it
+ * started. False when either time is unknown, as for a process outside Hive.
+ */
+export function leftBehind(began: string | null, live: LiveState | undefined): boolean {
+  const process = live?.process;
+  if (process?.kind === "starting") return true;
+  return process?.kind === "live" && began !== null && Date.parse(began) < process.sinceMs;
+}
+
 /** Whether the session's turn runs now, in Hive or elsewhere. */
 export function turnRuns(summary: SessionSummary, live: LiveState | undefined): boolean {
   return live?.turn.kind === "working" || summary.live === "busy";

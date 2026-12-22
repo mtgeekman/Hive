@@ -381,7 +381,10 @@ impl LiveSession {
     /// The process is up: initialize it, naming the tool servers Hive serves it: the preview's,
     /// and the project's when the session has a project's notes (p37: the CLI takes both).
     pub fn spawned(&mut self, pid: u32, hosted: bool, now: Instant) -> Vec<Effect> {
-        self.state.process = Process::Live { pid };
+        self.state.process = Process::Live {
+            pid,
+            since_ms: now_ms(),
+        };
         self.changed = true;
         let mut host_servers = Vec::new();
         if hosted {
@@ -2608,7 +2611,12 @@ mod tests {
     fn a_late_request_fails_with_a_notice_and_its_reply_is_then_ignored() {
         let start = Instant::now();
         let mut s = LiveSession::new("s", start);
+        let before = now_ms();
         let effects = s.spawned(7, false, start);
+        // When it came up, which tells the side jobs an earlier process left (7b.50).
+        assert!(
+            matches!(s.state.process, Process::Live { pid: 7, since_ms } if since_ms >= before && since_ms <= now_ms())
+        );
         let Effect::Send(Outbound::Request { request_id, .. }) = &effects[0] else {
             panic!("{effects:?}")
         };

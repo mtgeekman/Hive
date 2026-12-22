@@ -59,7 +59,7 @@ function liveState(patch: Partial<LiveState>): LiveState {
     session: "s",
     revision: 1,
     textSeq: 0,
-    process: { kind: "live", pid: 1 },
+    process: { kind: "live", pid: 1, sinceMs: 0 },
     turn: { kind: "idle" },
     model: null,
     typedModel: null,

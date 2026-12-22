@@ -11,6 +11,7 @@ import { Tip } from "../chrome/Tip";
 import { FilePane } from "./FilePane";
 import { useNow } from "../clock";
 import type { LiveJob, LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
+import { leftBehind } from "../focus/ring";
 import { ago } from "../hive/fade";
 import { processRuns, useHive } from "../store";
 import { relativePath, samePath } from "./format";
@@ -48,7 +49,7 @@ function processText(s: SessionSummary | undefined, live: LiveState | undefined)
  * The side jobs to list: the history's, with a job's state from the task lines when they know
  * more, and jobs started this run whose rows are not written yet first. With `up` false no process
  * runs the session, so a job the history never saw end was stopped with it (item 126), as the
- * Focus view reads it through `jobState`.
+ * Focus view reads it through `jobState`; one an earlier process left was stopped too (7b.50).
  */
 export function sideJobs(history: SideJob[], live: LiveState | undefined, up = true): SideJob[] {
   const jobs = withTaskLines(history, live);
@@ -57,7 +58,7 @@ export function sideJobs(history: SideJob[], live: LiveState | undefined, up = t
 }
 
 function withTaskLines(history: SideJob[], live: LiveState | undefined): SideJob[] {
-  if (!live || live.jobs.length === 0) return history;
+  if (!live) return history;
   const byCall = new Map(live.jobs.filter((j) => j.toolUseId).map((j) => [j.toolUseId!, j]));
   // A subagent's task lines are its own id's; a resume reports them under the SendMessage call,
   // which a process started after the launch never saw (the user's report, 2026-12-15).
@@ -66,7 +67,7 @@ function withTaskLines(history: SideJob[], live: LiveState | undefined): SideJob
   const merged = history.map((job) => {
     const now = byCall.get(job.id) ?? (job.agent ? byAgent.get(job.agent) : undefined);
     if (now) matched.add(now);
-    if (!now) return job;
+    if (!now) return job.kind !== "skill" && job.state === "started" && leftBehind(job.started, live) ? { ...job, state: "stopped" } : job;
     const task = job.task ?? (job.kind === "shell" ? now.taskId : null);
     if (job.state === "started") return { ...job, state: now.state, ended: job.ended ?? at(now.endedMs), task };
     // A task started again after the history's end: a SendMessage resumed the agent, and the

@@ -66,6 +66,38 @@ describe("side jobs", () => {
     });
   });
 
+  // 7b.50: the CLI writes no end for some shells, so once the session had a new process they read
+  // as running for good (56 of 518 background shells in the user's transcripts, 2026-12-22).
+  describe("a job begun before the process that runs the session", () => {
+    const began = Date.parse("2026-10-21T10:00:00.000Z");
+    const since = (sinceMs: number, jobs: LiveJob[] = []) => ({ ...live(jobs), process: { kind: "live", pid: 1, sinceMs } }) as LiveState;
+    const shell = { ...history("t1", "started"), kind: "shell" };
+
+    test("reads stopped, a shell or an agent", () => {
+      expect(sideJobs([shell, history("t2", "started")], since(began + 1)).map((j) => j.state)).toEqual(["stopped", "stopped"]);
+      expect(sideJobs([shell], since(began + 1, [task("b", "t9", "started", null)]))[1]?.state).toBe("stopped");
+    });
+
+    test("and one begun since runs, as does any whose start or process's start is unknown", () => {
+      expect(sideJobs([shell], since(began))[0]?.state).toBe("started");
+      expect(sideJobs([{ ...shell, started: null }], since(began + 1))[0]?.state).toBe("started");
+      expect(sideJobs([shell], live([]))[0]?.state).toBe("started");
+    });
+
+    test("while a process starts, none has begun in it", () => {
+      expect(sideJobs([shell], { ...live([]), process: { kind: "starting" } })[0]?.state).toBe("stopped");
+    });
+
+    test("an agent resumed in this process runs, by its task line", () => {
+      const jobs = sideJobs([{ ...history("t1", "started"), agent: "a1" }], since(began + 1, [{ ...task("a1", "t9", "started", null), kind: "agent" }]));
+      expect(jobs.map((j) => j.state)).toEqual(["started"]);
+    });
+
+    test("a skill's end is its turn's, and an end read is kept", () => {
+      expect(sideJobs([{ ...shell, kind: "skill" }, history("t2", "done")], since(began + 1)).map((j) => j.state)).toEqual(["started", "done"]);
+    });
+  });
+
   describe("processRuns", () => {
     const tile = (id: string, state: SessionLive) => ({ sessions: [{ id, live: state }] });
     const store = (tiles: unknown[], kind?: string) =>

@@ -697,8 +697,12 @@ pub enum Process {
     Asleep,
     /// Being checked or started; messages sent now go once it is up.
     Starting,
+    #[serde(rename_all = "camelCase")]
     Live {
         pid: u32,
+        /// When it came up, in milliseconds since the Unix epoch: a side job begun before it ended
+        /// with an earlier process, whether or not the transcript says so (7b.50).
+        since_ms: u64,
     },
 }
 

@@ -8,7 +8,8 @@
 import { createContext, memo, type ReactNode, useContext } from "react";
 import { Tip } from "../chrome/Tip";
 import type { Finding, SideJob, ToolCall, ToolDetail } from "../generated/core";
-import { processRuns, rowKey, skillKey, sourceKey, useHive } from "../store";
+import { leftBehind } from "../focus/ring";
+import { type HiveStore, processRuns, rowKey, skillKey, sourceKey, useHive } from "../store";
 import { stillRunning } from "./calls";
 import { duration, headLines, relativePath, toolMeta } from "./format";
 import { Thumbnails } from "./Images";
@@ -33,12 +34,16 @@ export function utf8Bytes(text: string): number {
  * A side job's state as core gives it; when the transcript has no end for it, the task lines'
  * state (`live`) is used, as the right panel does, so a job whose process ended reads stopped
  * (third round T5). With no process running the session and no line to say, it was stopped with
- * its process (item 126).
+ * its process (item 126), and so was one begun before the process running now (7b.50), unless its
+ * agent was resumed in this one: that task line names the resuming call, so it is found by agent.
  */
-function jobState(call: ToolCall, live: string | undefined, up: boolean): string {
+export function jobState(s: Pick<HiveStore, "live" | "facts" | "overview">, session: string, call: ToolCall): string {
   const told = call.jobState ?? "started";
   if (told !== "started") return told;
-  return live ?? (up ? told : "stopped");
+  const live = s.live[session];
+  const agent = call.job === "agent" ? s.facts[session]?.jobs.find((j) => j.id === call.id)?.agent : undefined;
+  const line = live?.jobs.find((j) => j.toolUseId === call.id) ?? (agent ? live?.jobs.find((j) => j.kind === "agent" && j.taskId === agent) : undefined);
+  return line?.state ?? (processRuns(s, session) && !leftBehind(call.time, live) ? told : "stopped");
 }
 
 /**
@@ -145,10 +150,8 @@ function useOpenJob(session: string): (job: SideJob, callName: string) => void {
 
 function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const agent = call.job === "agent";
-  const live = useHive((s) => s.live[session]?.jobs.find((j) => j.toolUseId === call.id)?.state);
-  const up = useHive((s) => processRuns(s, session));
+  const state = useHive((s) => jobState(s, session, call));
   const openJob = useOpenJob(session);
-  const state = jobState(call, live, up);
   const failed = state === "failed";
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>

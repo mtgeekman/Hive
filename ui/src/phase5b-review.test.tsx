@@ -113,7 +113,7 @@ describe("phase 5b review", () => {
     fireEvent.change(message(), { target: { value: "already sent" } });
     fireEvent.keyDown(message(), { key: "Enter" });
     await waitFor(() => expect(message().value).toBe(""));
-    act(() => fake.live.emitState(refusedState(session, { revision: 920, process: { kind: "live", pid: 7 } })));
+    act(() => fake.live.emitState(refusedState(session, { revision: 920, process: { kind: "live", pid: 7, sinceMs: 0 } })));
     // Later the process ends, and a focus's pre-warm is refused.
     act(() =>
       fake.live.emitState(refusedState(session, { revision: 921, notice: "Live status is unknown.", refused: { kind: "unknown" } })),
@@ -168,7 +168,7 @@ describe("phase 5b review", () => {
     expect(useHive.getState().live[session]?.process.kind ?? "none").not.toBe("live");
     expect(await stateOfRow()).toBe("stopped");
     // A process up: it may still be running.
-    act(() => fake.live.emitState(refusedState(session, { revision: 931, process: { kind: "live", pid: 1 } })));
+    act(() => fake.live.emitState(refusedState(session, { revision: 931, process: { kind: "live", pid: 1, sinceMs: 0 } })));
     await waitFor(async () => expect(await stateOfRow()).toBe("started"));
   });
 });

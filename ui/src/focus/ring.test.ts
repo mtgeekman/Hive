@@ -65,7 +65,7 @@ describe("a session's state", () => {
     expect(sessionState(summary("notLive"), liveState({ proposals: [{}] as LiveState["proposals"] })).tone).toBe("waiting");
     expect(sessionState(summary("notLive"), liveState({ turn: { kind: "working", sinceMs: 0 } })).tone).toBe("running");
     expect(sessionState(summary("busy"), undefined)).toEqual({ tone: "running", label: "Running elsewhere" });
-    expect(sessionState(summary("notLive"), liveState({ process: { kind: "live", pid: 1 } })).tone).toBe("idle");
+    expect(sessionState(summary("notLive"), liveState({ process: { kind: "live", pid: 1, sinceMs: 0 } })).tone).toBe("idle");
     expect(sessionState(summary("idle"), undefined).label).toBe("Idle elsewhere");
     expect(sessionState(summary("notLive"), undefined).tone).toBe("asleep");
   });

@@ -343,7 +343,10 @@ impl CodexSession {
 
     /// The process is up: initialize it.
     pub(super) fn spawned(&mut self, live: &mut LiveSession, pid: u32) -> Vec<CodexEffect> {
-        live.state.process = Process::Live { pid };
+        live.state.process = Process::Live {
+            pid,
+            since_ms: now_ms(),
+        };
         live.changed = true;
         let version = env!("CARGO_PKG_VERSION");
         vec![self.request(Pending::Initialize, |id| Outbound::initialize(id, version))]

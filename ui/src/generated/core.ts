@@ -1495,7 +1495,12 @@ suggestion?: string,
  */
 autoCompacted?: { [key in string]: number }, };
 
-export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, };
+export type Process = { "kind": "asleep" } | { "kind": "starting" } | { "kind": "live", pid: number, 
+/**
+ * When it came up, in milliseconds since the Unix epoch: a side job begun before it ended
+ * with an earlier process, whether or not the transcript says so (7b.50).
+ */
+sinceMs: number, };
 
 export type Refusal = { "kind": "elsewhere" } | { "kind": "unknown" } | { "kind": "failed" };
 

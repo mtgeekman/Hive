@@ -253,7 +253,7 @@ export function createFakeLive(options: LiveOptions): FakeLive {
   function up(target: Target) {
     const current = state(target.session);
     if (current.process.kind === "live") return;
-    current.process = { kind: "live", pid: 4242 };
+    current.process = { kind: "live", pid: 4242, sinceMs: Date.now() };
     current.notice = null;
     if (target.engine === "codex") {
       // As core: Codex's default model when none is chosen, the default preset when no preset.

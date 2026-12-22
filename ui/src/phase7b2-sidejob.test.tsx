@@ -3,11 +3,11 @@
 // report, which the CLI files as a queued message from a peer, sits in the row behind Expand. A
 // report whose call is not read shows on its own, never as the user's message.
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
-import type { Item, ReplyBlock, Report, SessionPage, ToolCall } from "./generated/core";
+import type { Item, LiveJob, LiveState, ReplyBlock, Report, SessionPage, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -81,6 +81,37 @@ async function openWith(items: Item[]) {
   return screen.findByRole("region", { name: "Conversation" });
 }
 
+/** The session's live state with a process up since `sinceMs`. */
+const running = (sinceMs: number, jobs: LiveJob[]): LiveState => ({
+  session: "atlas-s0",
+  revision: 1,
+  textSeq: 0,
+  process: { kind: "live", pid: 1, sinceMs },
+  turn: { kind: "idle" },
+  model: null,
+  typedModel: null,
+  mode: null,
+  effort: null,
+  cards: [],
+  decisions: [],
+  sent: [],
+  spendUsd: 0,
+  local: null,
+  agentCards: [],
+  agents: [],
+  agentOf: null,
+  turns: 0,
+  jobs,
+  foreground: [],
+  overlay: null,
+  notice: null,
+  refused: null,
+  info: null,
+  sites: [],
+  proposals: [],
+  elicitations: [],
+});
+
 const rowOf = (conversation: HTMLElement, subject: string) =>
   within(conversation).getByText(subject).closest(".job-row") as HTMLElement;
 
@@ -104,6 +135,31 @@ describe("a side job's row", () => {
     fireEvent.click(within(conversation).getByRole("button", { name: /^Started a background shell as a side job/ }));
     expect(await screen.findByRole("region", { name: "background shell cargo test --watch" })).toBeDefined();
     await waitFor(() => expect(fake.calls).toContain("taskOutput atlas-s0 b7 end"));
+  });
+
+  // 7b.50: as the panel reads it (side-jobs.test.ts).
+  test("a job begun before the session's process reads stopped, unless this process resumed it", async () => {
+    const conversation = await openWith([
+      reply("reply:j", 0, [
+        tool("t2", "Bash", { subject: "npm run dev", background: true, job: "shell", jobState: "started", result: result("Command running in background", { launched: true, task: "b7" }) }),
+        explore({ jobState: "started", background: true, result: result("launched", { launched: true }) }),
+      ]),
+    ]);
+    const began = Date.parse("2026-10-19T10:00:00.000Z");
+    const shown = (subject: string) => rowOf(conversation, subject).querySelector(".job-state")?.textContent;
+    const put = (sinceMs: number, jobs: LiveJob[]) =>
+      act(() =>
+        useHive.setState((s) => ({
+          live: { ...s.live, "atlas-s0": running(sinceMs, jobs) },
+          facts: { ...s.facts, "atlas-s0": { ...s.facts["atlas-s0"]!, jobs: [{ id: "t1", kind: "agent", name: "Explore", detail: null, state: "started", started: null, ended: null, task: null, agent: "ag1" }] } },
+        })),
+      );
+    put(began, []);
+    expect([shown("npm run dev"), shown("map callers")]).toEqual(["started", "started"]);
+    put(began + 1, []);
+    expect([shown("npm run dev"), shown("map callers")]).toEqual(["stopped", "stopped"]);
+    put(began + 1, [{ taskId: "ag1", toolUseId: "t9", kind: "agent", description: null, state: "started", startedMs: began + 5, endedMs: null }]);
+    expect([shown("npm run dev"), shown("map callers")]).toEqual(["stopped", "started"]);
   });
 
   test("a subagent's report is in its row behind Expand, as Markdown, and nowhere else", async () => {

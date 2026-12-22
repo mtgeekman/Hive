@@ -101,7 +101,7 @@ describe("item 54: a refused resume does not lose the message", () => {
     await asleep();
     await sendWithFile();
     await away();
-    say({ process: { kind: "live", pid: 1 } }, 200);
+    say({ process: { kind: "live", pid: 1, sinceMs: 0 } }, 200);
     say({ process: { kind: "asleep" }, refused: { kind: "elsewhere" } }, 201);
     await back();
     await waitFor(() => expect(useHive.getState().live[session]?.refused).not.toBeNull());

@@ -163,7 +163,7 @@ describe("item 259: the model picker's Local section", () => {
     withServers([QWEN]);
     const session = useHive.getState().newSession("E:/p", "E:/p");
     await fake.live.warm({ session, cwd: "E:/p", start: { kind: "new" }, model: null, effort: null, mode: null, resumeUnknown: false, local: "qwen" });
-    act(() => useHive.setState({ live: { [session]: { ...fake.live.liveState(session)!, process: { kind: "live", pid: 7 }, local: "qwen" } } }));
+    act(() => useHive.setState({ live: { [session]: { ...fake.live.liveState(session)!, process: { kind: "live", pid: 7, sinceMs: 0 }, local: "qwen" } } }));
     act(() => useHive.getState().setModel(session, "opus"));
     // Review finding 4: the next start takes it, on the login; the server's process never hears it.
     expect(fake.calls.some((c) => c.startsWith("setModel"))).toBe(false);
@@ -295,7 +295,7 @@ describe("item 262: continue on another model through a handoff", () => {
     render(<HandoffDialog />);
     await act(() => useHive.getState().askHandoff(from));
     const asked = useHive.getState().handoff!;
-    const base = { ...fake.live.liveState(from)!, process: { kind: "live" as const, pid: 7 }, turn: { kind: "idle" as const } };
+    const base = { ...fake.live.liveState(from)!, process: { kind: "live" as const, pid: 7, sinceMs: 0 }, turn: { kind: "idle" as const } };
     const items = (more: Item[]) => ({ [from]: { items: [prompt(asked.uuid, HANDOFF_PROMPT), ...more], more: false, complete: true, loading: false, waiting: false, error: null } });
     // Review finding 6: the turn ended (an API error, a Stop) and wrote no text.
     act(() => useHive.setState({ live: { [from]: { ...base, turns: base.turns + 1 } }, sessions: items([reply("r1")]) }));
@@ -306,7 +306,7 @@ describe("item 262: continue on another model through a handoff", () => {
 
   test("asked while a turn runs, that turn's end is not taken for the handoff's", async () => {
     const from = useHive.getState().newSession("E:/p", "E:/p");
-    const base = { ...fake.live.liveState(from)!, process: { kind: "live" as const, pid: 7 } };
+    const base = { ...fake.live.liveState(from)!, process: { kind: "live" as const, pid: 7, sinceMs: 0 } };
     act(() => useHive.setState({ live: { [from]: { ...base, turns: 3, turn: { kind: "working" as const, sinceMs: 0 } } } }));
     render(<HandoffDialog />);
     await act(() => useHive.getState().askHandoff(from));
