@@ -14,7 +14,8 @@ import { imageLabel, Thumbnail } from "./Images";
 import { Markdown } from "./Markdown";
 import { RowTime } from "./RowTime";
 import { ReplyMenu } from "./ChatHandoff";
-import { HandbackRow, ToolRow, utf8Bytes } from "./ToolRow";
+import { HandbackRow, ToolRow } from "./ToolRow";
+import { utf8Bytes } from "./whole";
 
 type Props = { session: string; item: Item; root: string | null };
 

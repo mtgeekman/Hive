@@ -16,6 +16,8 @@ import { Thumbnails } from "./Images";
 import { CodeBlock, Markdown } from "./Markdown";
 import { inputLine } from "./rows";
 import { RowTime } from "./RowTime";
+import { InWords, isCommand, useWords, WordsButton } from "./Words";
+import { utf8Bytes } from "./whole";
 
 /** Output lines a closed-up result shows when opened, before "Show all". */
 const OUTPUT_LINES = 8;
@@ -23,12 +25,6 @@ const OUTPUT_LINES = 8;
 const SHOWN_MAX = 100_000;
 
 type Props = { session: string; call: ToolCall; root: string | null };
-
-const encoder = new TextEncoder();
-
-export function utf8Bytes(text: string): number {
-  return encoder.encode(text).length;
-}
 
 /**
  * A side job's state as core gives it; when the transcript has no end for it, the task lines'
@@ -153,6 +149,8 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
   const state = useHive((s) => jobState(s, session, call));
   const openJob = useOpenJob(session);
   const failed = state === "failed";
+  const [inWords, toggleWords] = useOpen(session, `${call.id}#words`, false);
+  const words = useWords(session, call, inWords);
   return (
     <div className={`job-row${failed ? " failed" : ""}`}>
       <div className="tool-line">
@@ -161,14 +159,16 @@ function SideJobRow({ session, call }: { session: string; call: ToolCall }) {
           <span>
             Started <strong>{agent ? (call.agent ?? call.name) : "a background shell"}</strong> as a side job
           </span>{" "}
-          {call.subject && <span className="job-detail">{call.subject} </span>}
+          {(words.line ?? call.subject) && <span className="job-detail">{words.line ?? call.subject} </span>}
           <span className="job-state mono">{stateLabel(call, state)}</span>
         </button>
         {/* An agent's Open goes to the job, which reaches its call (item 185); a shell's, to the
             call that started it (review RV6). */}
         <RowTime time={call.time} />
+        {isCommand(call.name) && <WordsButton on={inWords} onClick={toggleWords} />}
         {agent ? <OpenJob session={session} call={call} job={jobOf(call, state)} tip="See this side job" label={`See what ${call.agent ?? call.name} did`} /> : <OpenCall session={session} call={call} />}
       </div>
+      {inWords && isCommand(call.name) && <InWords words={words} />}
       {/* As a plain row shows them (7b.3 review RV8). */}
       {call.result && call.result.images.length > 0 && <Thumbnails session={session} images={call.result.images} />}
       {call.reports.length > 0 ? (
@@ -583,6 +583,10 @@ function PlainRow({ session, call, root }: Props) {
     return result === null && turn?.kind === "working" && stillRunning(call.time, turn.sinceMs);
   });
   const [open, toggle] = useOpen(session, call.id, result?.isError ?? false);
+  // A command's row can show what it does in words, in place of the command (7b.50).
+  const command = isCommand(call.name);
+  const [inWords, toggleWords] = useOpen(session, `${call.id}#words`, false);
+  const words = useWords(session, call, command && inWords);
   const subject = call.subject ? relativePath(call.subject, root) : inputLine(call.input.text);
   const meta = toolMeta(call);
   const took = result ? duration(call.time, result.time) : null;
@@ -591,19 +595,21 @@ function PlainRow({ session, call, root }: Props) {
       <div className="tool-line">
         <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
           <span className="tool-name">{call.name}</span>{" "}
-          <span className="tool-subject">{subject}</span>{" "}
+          <span className={words.line === null ? "tool-subject" : "tool-subject in-words"}>{words.line ?? subject}</span>{" "}
           {meta && <span className="tool-meta">{meta} </span>}
           {result === null && <span className="tool-meta">{running ? "running…" : "no result"}</span>}
           {result?.isError && <span className="tool-failed mono">failed </span>}
           {took && <span className="tool-meta">{took}</span>}
         </button>
         <RowTime time={call.time} />
+        {command && <WordsButton on={inWords} onClick={toggleWords} />}
         {call.name === "Skill" ? (
           <OpenJob session={session} call={call} job={jobOf(call, call.result?.isError ? "failed" : "started")} tip="See what this skill did" label={`See what ${call.subject ?? "the skill"} did`} />
         ) : (
           <OpenCall session={session} call={call} />
         )}
       </div>
+      {command && inWords && <InWords words={words} />}
       {result && result.images.length > 0 && <Thumbnails session={session} images={result.images} />}
       {open && (
         <div className="tool-body">

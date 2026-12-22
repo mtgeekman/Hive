@@ -147,6 +147,8 @@ export type Fake = Ipc & {
   localKeys: Record<string, string>;
   /** What a Test of each server answers: its reply, or an Error it fails with. */
   localTests: Record<string, string | Error>;
+  /** What a local model says of a command (7b.50), or fails with. */
+  explanations: Record<string, string | Error | Promise<string | Error>>;
   state: Overview;
   /** Hive's settings as the shell would have them on disk. */
   settingsState: Settings;
@@ -874,6 +876,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       previewTabs: {},
       previewTabCap: null,
       localServers: [],
+      explainServer: null,
       localSessions: {},
       agentSessions: [],
       agentParents: {},
@@ -1928,7 +1931,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     async removeLocalServer(id) {
       fake.calls.push(`removeLocalServer ${id}`);
       delete fake.localKeys[id];
-      fake.settingsState = { ...fake.settingsState, localServers: fake.settingsState.localServers.filter((s) => s.id !== id) };
+      fake.settingsState = { ...fake.settingsState, localServers: fake.settingsState.localServers.filter((s) => s.id !== id), explainServer: fake.settingsState.explainServer === id ? null : fake.settingsState.explainServer };
       return fake.settingsState;
     },
     async localKeySaved(id) {
@@ -1939,6 +1942,21 @@ export function createFake(options: FakeOptions = {}): Fake {
       const answer = fake.localTests[id] ?? "ok";
       if (answer instanceof Error) throw answer.message;
       return answer;
+    },
+    explanations: {},
+    async setExplainServer(id) {
+      fake.calls.push(`setExplainServer ${id}`);
+      fake.settingsState = { ...fake.settingsState, explainServer: id };
+      return fake.settingsState;
+    },
+    async explainCommand(ask, shell, command) {
+      fake.calls.push(`explainCommand ${ask} ${shell} ${command}`);
+      const answer = await (fake.explanations[command] ?? "Lists the files here.\n- Reads the folder.\nChanges: nothing, it only reads.");
+      if (answer instanceof Error) throw answer.message;
+      return answer;
+    },
+    async cancelExplain(ask) {
+      fake.calls.push(`cancelExplain ${ask}`);
     },
     async hiveVersion() {
       return "0.9.0";

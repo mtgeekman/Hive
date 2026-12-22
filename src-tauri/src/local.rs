@@ -3,7 +3,9 @@
 //! 2026-11-11) and core keeps the rest. The key comes in from the Settings field and never goes
 //! back out: the UI is told only whether one is saved.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use hive_core::local::LocalServer;
 use hive_core::settings::Settings;
@@ -11,6 +13,86 @@ use hive_core::settings::Settings;
 use crate::hive::Hive;
 
 type Hold<'a> = tauri::State<'a, Arc<Hive>>;
+
+/// The explanations asked for and not yet answered (7b.50), by the number the page gave each, with
+/// what cancels it; one runs at a time, since a user's server slows as more do.
+#[derive(Default)]
+pub struct Explaining {
+    asked: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+    turn: tokio::sync::Mutex<()>,
+}
+
+impl Explaining {
+    fn asked(&self) -> std::sync::MutexGuard<'_, HashMap<u32, Arc<AtomicBool>>> {
+        self.asked.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Has the server Settings picked explain `command`, on the user's click (`local::explain_command`).
+#[tauri::command]
+pub async fn explain_command(
+    hive: Hold<'_>,
+    explaining: tauri::State<'_, Explaining>,
+    ask: u32,
+    shell: Option<String>,
+    command: String,
+) -> Result<String, String> {
+    let cancelled = Arc::new(AtomicBool::new(false));
+    explaining.asked().insert(ask, cancelled.clone());
+    let answer = explain(&hive, &explaining, shell, command, cancelled).await;
+    explaining.asked().remove(&ask);
+    answer
+}
+
+async fn explain(
+    hive: &Hold<'_>,
+    explaining: &Explaining,
+    shell: Option<String>,
+    command: String,
+    cancelled: Arc<AtomicBool>,
+) -> Result<String, String> {
+    let _turn = explaining.turn.lock().await;
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(hive_core::local::CANCELLED.into());
+    }
+    let server = hive
+        .with_state(|state| {
+            let id = state.settings().explain_server?;
+            state.local_server(&id)
+        })
+        .await?
+        .ok_or("Pick a local model to explain commands in Settings.")?;
+    let program = crate::hive::program();
+    tokio::task::spawn_blocking(move || {
+        let key = hive_platform::read_key(&server.id)
+            .map_err(|e| format!("Windows could not read the server's key: {e}"))?;
+        hive_core::local::explain_command(
+            &program,
+            &server,
+            key,
+            shell.as_deref(),
+            &command,
+            &cancelled,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ends the explanation the page numbered `ask`, or takes it out of the line.
+#[tauri::command]
+pub fn cancel_explain(explaining: tauri::State<'_, Explaining>, ask: u32) {
+    if let Some(cancelled) = explaining.asked().get(&ask) {
+        cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Picks the server that explains commands, or none.
+#[tauri::command]
+pub async fn set_explain_server(hive: Hold<'_>, id: Option<String>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_explain_server(id))
+        .await?
+}
 
 /// What Save does with a server's key: keeps the one saved, replaces it, or removes it.
 #[derive(Debug, serde::Deserialize)]

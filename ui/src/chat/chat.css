@@ -814,7 +814,8 @@
   min-width: 0;
 }
 
-.tool-open {
+.tool-open,
+.tool-words {
   flex: none;
   padding: 0 12px;
   background: transparent;
@@ -824,9 +825,63 @@
   color: var(--text-faint);
 }
 
-.tool-open:hover {
+.tool-open:hover,
+.tool-words:hover {
   background: var(--hover-ground);
   color: var(--blue-text);
+}
+
+/* A command in words (7b.50): its row's subject, whose words they are, and a model's answer. */
+.tool-subject.in-words {
+  font-family: inherit;
+  color: var(--text);
+}
+
+.in-words-body,
+.explained {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.in-words-body {
+  padding: 8px 12px 10px;
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+}
+
+.in-words-body p,
+.explained p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.in-words-from {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.explain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.explained .explained-step {
+  padding-left: 14px;
+  text-indent: -10px;
+}
+
+.explained .explained-step::before {
+  content: "\2022";
+  display: inline-block;
+  width: 10px;
+  text-indent: 0;
+}
+
+.explained .explained-changes {
+  font-weight: 600;
 }
 
 /* The inspector: one tool call whole. */

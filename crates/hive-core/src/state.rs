@@ -926,10 +926,26 @@ impl State {
     /// such a session is then refused, never resumed on the user's own login; a fork of it goes on
     /// with another model. Settings gives no new server a recorded id (re-review RR3).
     pub fn remove_local_server(&mut self, id: &str) -> Result<Settings, String> {
-        let saved = self
-            .settings
-            .change(|s| s.local_servers.retain(|k| k.id != id));
+        let saved = self.settings.change(|s| {
+            s.local_servers.retain(|k| k.id != id);
+            if s.explain_server.as_deref() == Some(id) {
+                s.explain_server = None;
+            }
+        });
         saved.map_err(|e| format!("the change holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Picks the local server that explains commands (7b.50), or none.
+    pub fn set_explain_server(&mut self, id: Option<String>) -> Result<Settings, String> {
+        if let Some(id) = &id
+            && self.local_server(id).is_none()
+        {
+            return Err(format!("Settings has no local server \"{id}\"."));
+        }
+        let saved = self.settings.change(|s| s.explain_server = id);
+        saved
+            .map_err(|e| format!("the setting holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 

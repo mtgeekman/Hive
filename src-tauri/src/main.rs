@@ -45,6 +45,7 @@ fn main() -> std::process::ExitCode {
     tauri::Builder::default()
         .plugin(main_guard::plugin())
         .manage(preview::Pages::default())
+        .manage(local::Explaining::default())
         .setup(move |app| {
             bench::moment("setup");
             // Below the others before the size: sent after it, the window kept its first size
@@ -163,6 +164,9 @@ fn main() -> std::process::ExitCode {
                 local::remove_local_server,
                 local::local_key_saved,
                 local::test_local_server,
+                local::explain_command,
+                local::cancel_explain,
+                local::set_explain_server,
                 links::hive_links_program,
                 links::hive_version,
                 commands::skill_findings,

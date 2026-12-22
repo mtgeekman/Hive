@@ -47,6 +47,31 @@ function formOf(server: LocalServer): Form {
   };
 }
 
+/** Which server's model explains a command, on Explain's click (7b.50). */
+function ExplainServer({ servers }: { servers: LocalServer[] }) {
+  const picked = useHive((s) => s.settings?.explainServer ?? null);
+  const pick = useHive((s) => s.setExplainServer);
+  return (
+    <>
+      <label className="settings-row">
+        <span>Commands are explained by</span>
+        <select value={picked ?? ""} onChange={(e) => void pick(e.target.value === "" ? null : e.target.value)}>
+          <option value="">None</option>
+          {servers.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <p className="settings-note">
+        A command's row has Describe, which shows its agent's own description; Explain there, and on a permission card, asks this model what the command does. The command's
+        text goes to that server, only when you click. Answers are kept until Hive closes. A larger model takes longer and is wrong less often.
+      </p>
+    </>
+  );
+}
+
 export function LocalServers() {
   const servers = useHive((s) => s.settings?.localServers) ?? NO_SERVERS;
   const recorded = useHive((s) => s.settings?.localSessions) ?? NO_RECORDS;
@@ -176,6 +201,7 @@ export function LocalServers() {
           })}
         </ul>
       )}
+      {servers.length > 0 && <ExplainServer servers={servers} />}
       {form === null ? (
         <div className="settings-row">
           <span>Local model servers</span>

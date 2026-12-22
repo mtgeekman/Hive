@@ -321,7 +321,16 @@ fn local_sessions_are_left_out_of_the_projects_spend_and_the_limits() {
 
     // With the server gone a session is placed by its record only: the one recorded is still
     // left out, and the one its model named is counted as any other.
-    window.with(|s| s.remove_local_server("qwen")).unwrap();
+    // 7b.50: only a server kept here explains commands, and its removal takes the pick with it.
+    assert!(
+        window
+            .with(|s| s.set_explain_server(Some("gone".into())))
+            .is_err()
+    );
+    let picked = window.with(|s| s.set_explain_server(Some("qwen".into())));
+    assert_eq!(picked.unwrap().explain_server.as_deref(), Some("qwen"));
+    let left = window.with(|s| s.remove_local_server("qwen")).unwrap();
+    assert_eq!(left.explain_server, None);
     let after = window.project_spend(&key);
     assert_eq!(after.spend.micros, 3_000_000, "{after:?}");
 }

@@ -65,6 +65,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     previewTabs: {},
     previewTabCap: null,
     localServers: [],
+    explainServer: null,
     localSessions: {},
     agentSessions: [],
     agentParents: {},

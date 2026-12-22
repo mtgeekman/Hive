@@ -694,6 +694,11 @@ hiveLinks: boolean,
  */
 localServers: Array<LocalServer>, 
 /**
+ * Since version 38 (7b.50, the user's request of 2026-12-22): the local server whose model
+ * explains a command on the user's click, by its id. None until the user picks one.
+ */
+explainServer: string | null, 
+/**
  * Since version 20 (item 260): the server each local session Hive started runs on, by
  * session id, so it resumes there.
  */

@@ -28,6 +28,7 @@ import { giveBack } from "./Composer";
 import { RowTime } from "./RowTime";
 import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
+import { commandIn, Explain } from "./Words";
 
 /** What Skip tells the model: a question card is skipped with a deny carrying this. */
 export const SKIPPED = "The user chose not to answer these questions.";
@@ -727,6 +728,7 @@ function PermissionRow({ session, card }: { session: string; card: PermissionCar
   const artifact = artifactCard(card.tool, card.input);
   const title = artifact?.title ?? cardTitle(card.tool, engine);
   const subject = artifact?.subject ?? cardSubject(card.input);
+  const command = commandIn(card.tool, card.input);
   return (
     <section className="permission-card" aria-label={title}>
       <div className="card-head">
@@ -735,6 +737,8 @@ function PermissionRow({ session, card }: { session: string; card: PermissionCar
       </div>
       <pre className="card-subject mono">{subject}</pre>
       {card.description && <div className="card-description">{card.description}</div>}
+      {/* Only of a command the card holds whole: words on part of one could hide the rest (7b.50). */}
+      {command && <Explain shell={command.shell} command={command.command} />}
       <div className="card-why mono">
         {/* Allow rules are Claude Code's; Codex and Antigravity keep none (7b.39, task t517). */}
         {card.title ?? card.tool}

@@ -212,6 +212,7 @@ const NO_SETTINGS: Settings = {
   previewTabs: {},
   previewTabCap: null,
   localServers: [],
+  explainServer: null,
   localSessions: {},
   agentSessions: [],
   agentParents: {},
@@ -248,6 +249,14 @@ export type SessionSearch = {
 /** What `gitRepos` keeps a repository by: the project's folder, or that and another worktree's (7b.50). */
 export function gitKey(root: string, worktree: string | null): string {
   return worktree === null ? root : `${root}\n${worktree}`;
+}
+
+/** What a local model said of a command (7b.50), or how the asking stands; `by` is the server's name. */
+export type Explained = { state: "working"; ask: number; by: string } | { state: "done"; text: string; by: string } | { state: "failed"; why: string };
+
+/** What an explanation is kept by: the command itself, and the shell it is written for. */
+export function explainKey(shell: string | null, command: string): string {
+  return `${shell ?? ""}\n${command}`;
 }
 
 /** The key a Skill call's fork's findings are kept under (item 196). */
@@ -893,6 +902,12 @@ export type HiveStore = {
   /** Saves a local model server from Settings (item 258); rejects with why it was not. */
   saveLocalServer(server: LocalServer, key: KeyChange): Promise<void>;
   removeLocalServer(id: string): Promise<void>;
+  /** The commands explained since Hive started (7b.50), by `explainKey`; kept nowhere else. */
+  explained: Record<string, Explained>;
+  /** Has the picked local server explain a command: on the user's click only. */
+  explain(shell: string | null, command: string): Promise<void>;
+  cancelExplain(key: string): void;
+  setExplainServer(id: string | null): Promise<void>;
   openLinkMenu(url: string, x: number, y: number): void;
   closeLinkMenu(): void;
   /** Whether `url` can open in the preview pane now: a session shows and it is http or https. */
@@ -1419,6 +1434,9 @@ export const useHive = create<HiveStore>()((set, get) => {
   let runs = 0;
   /** Jumps to a message, counted, so the same message can be jumped to twice. */
   let jumps = 0;
+  /** The last explanation's number, and what each one asked again had before it (7b.50). */
+  let explainAsks = 0;
+  const explainedBefore = new Map<number, Explained>();
   /** Each repository's read running, and the one asked after it started (see `readGit`). */
   const gitReading = new Map<string, { now: Promise<string | null>; next: Promise<string | null> | null }>();
 
@@ -2325,6 +2343,49 @@ export const useHive = create<HiveStore>()((set, get) => {
           .then((settings) => set({ settings }))
           .catch(() => {});
         throw errorText(e);
+      }
+    },
+    explained: {},
+    async explain(shell, command) {
+      const key = explainKey(shell, command);
+      const before = get().explained[key];
+      const settings = get().settings;
+      const server = settings?.localServers.find((s) => s.id === settings.explainServer);
+      if (before?.state === "working" || !server) return;
+      const ask = ++explainAsks;
+      const by = server.name;
+      set({ explained: { ...get().explained, [key]: { state: "working", ask, by } } });
+      // A cancelled one is put back at the click; its answer, if one still comes, is dropped.
+      const settle = (now: Explained) => {
+        const held = get().explained[key];
+        if (held?.state === "working" && held.ask === ask) set({ explained: { ...get().explained, [key]: now } });
+      };
+      if (before?.state === "done") explainedBefore.set(ask, before);
+      try {
+        settle({ state: "done", text: await ipc().explainCommand(ask, shell, command), by });
+      } catch (e) {
+        settle({ state: "failed", why: errorText(e) });
+      } finally {
+        explainedBefore.delete(ask);
+      }
+    },
+    cancelExplain(key) {
+      const held = get().explained[key];
+      if (held?.state !== "working") return;
+      const explained = { ...get().explained };
+      const before = explainedBefore.get(held.ask);
+      if (before) explained[key] = before;
+      else delete explained[key];
+      set({ explained });
+      ipc()
+        .cancelExplain(held.ask)
+        .catch(() => undefined);
+    },
+    async setExplainServer(id) {
+      try {
+        set({ settings: await ipc().setExplainServer(id) });
+      } catch (e) {
+        set({ error: errorText(e) });
       }
     },
     async removeLocalServer(id) {

@@ -6,7 +6,7 @@
 
 import { type ReactNode, useEffect, useState } from "react";
 import { CopyButton } from "../chrome/CopyButton";
-import type { Preview, Streams, ToolCall } from "../generated/core";
+import type { Streams, ToolCall } from "../generated/core";
 import { errorText, ipc } from "../ipc";
 import { sourceKey, useHive } from "../store";
 import { frontMatter, type Layout, layoutOf, mcpName, shapeOf, stillRunning } from "./calls";
@@ -14,7 +14,8 @@ import { duration, relativePath, span } from "./format";
 import { CodeBlock, Markdown } from "./Markdown";
 import { languageOfFile } from "./code";
 import { ShellOutput } from "./ShellOutput";
-import { jobState, PatchLines, utf8Bytes } from "./ToolRow";
+import { jobState, PatchLines } from "./ToolRow";
+import { useWhole } from "./whole";
 import { Thumbnails } from "./Images";
 
 /** The most of one text the inspector shows, in characters; Copy takes the whole. */
@@ -26,22 +27,6 @@ const INLINE_MAX = 120;
 export function callName(name: string): string {
   const mcp = mcpName(name);
   return mcp ? `${mcp.server} · ${mcp.tool}` : name;
-}
-
-/** A preview's whole text: the preview itself when it was not cut, else read from disk. */
-export function useWhole(session: string, preview: Preview | null): { text: string | null; problem: string | null } {
-  const key = preview ? sourceKey(session, preview.source) : "";
-  const whole = useHive((s) => (preview ? s.payloads[key] : undefined));
-  const load = useHive((s) => s.loadPayload);
-  const cut = preview !== null && preview.fullLen > utf8Bytes(preview.text);
-  useEffect(() => {
-    if (preview && cut && whole === undefined) load(session, preview.source);
-  }, [session, preview, cut, whole, load]);
-  if (!preview) return { text: null, problem: null };
-  if (!cut) return { text: preview.text, problem: null };
-  if (whole?.state === "done") return { text: whole.value.kind === "text" ? whole.value.text : null, problem: null };
-  if (whole?.state === "failed") return { text: null, problem: whole.error };
-  return { text: null, problem: null };
 }
 
 /** Text as it is, cut past `SHOWN_MAX` characters with a note. */

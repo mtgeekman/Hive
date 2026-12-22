@@ -12,12 +12,13 @@ import { processRuns, type Sheet as Shown, type SkillShown, sourceKey, useHive }
 import { CopyButton } from "../chrome/CopyButton";
 import { relativePath, samePath } from "./format";
 import { SourceFile } from "./FilePane";
-import { callName, Inspector, useWhole } from "./Inspector";
+import { callName, Inspector } from "./Inspector";
 import { jobKind, sideJobs } from "./RightPanel";
 import { Markdown } from "./Markdown";
 import { FOLLOW_MS, ShellOutput } from "./ShellOutput";
 import { Calls } from "./ToolCalls";
-import { EditsOfFile, RowsOfJob, ToolRow, utf8Bytes } from "./ToolRow";
+import { EditsOfFile, RowsOfJob, ToolRow } from "./ToolRow";
+import { useWhole, utf8Bytes } from "./whole";
 import { Transcript } from "./Transcript";
 
 

@@ -521,6 +521,11 @@ export interface Ipc {
   localKeySaved(id: string): Promise<boolean>;
   /** Asks a saved server one question through Claude Code: its reply, or rejects with why not. */
   testLocalServer(id: string): Promise<string>;
+  /** Picks the local server that explains commands (7b.50), or none. */
+  setExplainServer(id: string | null): Promise<Settings>;
+  /** Has that server explain `command`; `ask` is the page's own number for it, which cancels it. */
+  explainCommand(ask: number, shell: string | null, command: string): Promise<string>;
+  cancelExplain(ask: number): Promise<void>;
   /** A process Hive runs reported the plan's usage limits. */
   onPlanUsage(handler: (usage: PlanUsage) => void): Promise<Unsubscribe>;
   /** Codex's limits on the ChatGPT plan, as a Codex process reported them (7b.30). */
@@ -777,6 +782,9 @@ export const tauriIpc: Ipc = {
   removeLocalServer: (id) => invoke("remove_local_server", { id }),
   localKeySaved: (id) => invoke("local_key_saved", { id }),
   testLocalServer: (id) => invoke("test_local_server", { id }),
+  setExplainServer: (id) => invoke("set_explain_server", { id }),
+  explainCommand: (ask, shell, command) => invoke("explain_command", { ask, shell, command }),
+  cancelExplain: (ask) => invoke("cancel_explain", { ask }),
 };
 
 let current: Ipc = tauriIpc;
