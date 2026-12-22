@@ -31,11 +31,11 @@ use ts_rs::TS;
 use crate::overview::same_path;
 
 use super::{
-    Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, ERROR_CHARS,
-    Finding, Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES, PREVIEW_BYTES,
-    PayloadRef, Preview, Prompt, RECENT_CALLS, Reply, ReplyBlock, Report, SUBJECT_BYTES,
-    SessionFacts, SideJob, Skill, SkillTurn, SkillWaiting, ToolCall, ToolDetail, ToolOutcome,
-    Unreadable,
+    Answered, AttachmentRef, Background, CallRecord, Change, ChangedFile, Command, Compaction,
+    ERROR_CHARS, Finding, Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES,
+    PREVIEW_BYTES, PayloadRef, Preview, Prompt, RECENT_CALLS, Reply, ReplyBlock, Report,
+    SUBJECT_BYTES, SessionFacts, SideJob, Skill, SkillTurn, SkillWaiting, ToolCall, ToolDetail,
+    ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -258,6 +258,8 @@ enum RecBody {
     Summary(Box<str>),
     Notice(Box<NoticeRec>),
     Handback(Box<HandbackRec>),
+    /// A message of the parent session's, copied in as background.
+    Background(Box<str>),
     /// A skill's instructions, hidden like any injected line: the Skill call they follow, and
     /// where they are.
     Instructions(Box<(u32, Preview)>),
@@ -897,7 +899,9 @@ impl Transcript {
             RecBody::Notice(notice) if notice.kind == "api_error" => {
                 Some(Key::Retries(rec.parent.unwrap_or(rec.uuid)))
             }
-            RecBody::Notice(_) | RecBody::Handback(_) => Some(Key::Line(rec.uuid)),
+            RecBody::Notice(_) | RecBody::Handback(_) | RecBody::Background(_) => {
+                Some(Key::Line(rec.uuid))
+            }
             RecBody::ToolResults(_) | RecBody::Instructions(_) | RecBody::Hidden => None,
         };
         // The subagents the results name, filed once the line is.
@@ -1584,6 +1588,9 @@ impl Transcript {
                         name: handback.name.clone(),
                         report: handback.report.clone(),
                         call: handback.agent.and_then(|a| self.call_of(a)),
+                    }),
+                    RecBody::Background(text) => ItemBody::Background(Background {
+                        text: text.to_string(),
                     }),
                     _ => ItemBody::Unreadable(Unreadable {
                         reason: "a line filed under the wrong item".into(),
@@ -2412,6 +2419,10 @@ impl Transcript {
                             name: handback.name,
                             report: handback.report,
                         }))
+                    }
+                    // Before the rest: a copied task notice ends no job of this session's.
+                    ("queued_command", Some(prompt), None) if att.forwarded => {
+                        RecBody::Background(text_of(&prompt).into_boxed_str())
                     }
                     ("queued_command", Some(prompt), None) => match att.from_other {
                         // Another session's message, or the parent's: not one the user typed.

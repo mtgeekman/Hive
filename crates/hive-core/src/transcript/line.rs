@@ -258,6 +258,9 @@ pub struct Attachment {
     pub handback: Option<Handback>,
     /// On a `queued_command` another session or the parent session sent: who, and its words.
     pub from_other: Option<FromOther>,
+    /// On a `queued_command` with a `forwardedIntent`: a copy of one of the parent session's
+    /// messages, which the CLI puts in a subagent's transcript as background (2.1.353 on).
+    pub forwarded: bool,
     /// On a `poll_events`: the events delivered to a Code Mode session, each an `<event>` element
     /// as text; a script's output is a `repl-eval` one (7b.33).
     pub events: Vec<String>,
@@ -630,6 +633,7 @@ impl RawMessage {
                     source_uuid: attachment.source_uuid,
                     handback: attachment.origin.as_ref().and_then(handback),
                     from_other: attachment.origin.as_ref().and_then(from_other),
+                    forwarded: attachment.forwarded_intent.is_some(),
                     events: attachment.envelopes,
                 })
             }
@@ -686,6 +690,9 @@ struct AttachmentBody {
     /// one and each is a few kilobytes.
     #[serde(default)]
     origin: Option<Value>,
+    /// Only whether it is there is read, so its shape does not matter.
+    #[serde(default, rename = "forwardedIntent")]
+    forwarded_intent: Option<IgnoredAny>,
     /// A `poll_events` attachment's events; a list of another shape reads as none.
     #[serde(default, deserialize_with = "texts_or_none")]
     envelopes: Vec<String>,
@@ -1019,6 +1026,7 @@ mod tests {
                 source_uuid: Some("u-sent".into()),
                 handback: None,
                 from_other: None,
+                forwarded: false,
                 events: Vec::new(),
             })
         );

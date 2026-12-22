@@ -23,10 +23,11 @@ use crate::overview::{
 };
 use crate::preview_tabs::{TabView, TabsView};
 use crate::render::{
-    Answered, AttachmentRef, CallRecord, Change, ChangedFile, Command, Compaction, Diagnostics,
-    Finding, Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt, RECENT_CALLS,
-    RENDER_MODEL_VERSION, Reply, ReplyBlock, Report, SEARCH_HITS_MAX, Script, Search, SearchHit,
-    SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable, UserMessage,
+    Answered, AttachmentRef, Background, CallRecord, Change, ChangedFile, Command, Compaction,
+    Diagnostics, Finding, Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt,
+    RECENT_CALLS, RENDER_MODEL_VERSION, Reply, ReplyBlock, Report, SEARCH_HITS_MAX, Script, Search,
+    SearchHit, SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
+    UserMessage,
 };
 use crate::settings::{
     CHAT_WIDTHS, COMMANDS_FOLD, COMPACT_AT_DEFAULT, COMPACT_ATS, COMPOSER_HEIGHTS,
@@ -67,6 +68,7 @@ pub fn typescript() -> String {
         Compaction::decl(&cfg),
         Notice::decl(&cfg),
         Handback::decl(&cfg),
+        Background::decl(&cfg),
         Unreadable::decl(&cfg),
         Change::decl(&cfg),
         SessionFacts::decl(&cfg),

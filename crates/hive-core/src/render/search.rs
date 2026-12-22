@@ -160,6 +160,7 @@ fn texts(item: &Item) -> Vec<Cow<'_, str>> {
             out.extend(compaction.summary.as_deref().map(Cow::Borrowed));
         }
         ItemBody::Notice(notice) => out.push(Cow::Borrowed(&notice.text)),
+        ItemBody::Background(background) => out.push(Cow::Borrowed(&background.text)),
         // Filed under its call, the report shows in the call's row and is found there.
         ItemBody::Handback(handback) if handback.call.is_none() => {
             out.push(Cow::Borrowed(&handback.report));

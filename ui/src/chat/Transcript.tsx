@@ -10,7 +10,7 @@
 import { type Rect, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type Place, rowKey, sourceKey, useHive } from "../store";
-import { ItemRow } from "./ItemRow";
+import { BackgroundRow, ItemRow } from "./ItemRow";
 import { chatLook } from "./look";
 import { CardRow, ElicitationRow, ProposalRow, SentRow, SiteRow, AgentCardRow, StreamingRow } from "./LiveRows";
 import { liveRows, type Row, rows } from "./rows";
@@ -48,16 +48,16 @@ function keyOf(line: Row): string {
   return line.kind === "item" ? line.item.id : line.id;
 }
 
-/** Where a row is in the file: its item's offset, an earlier attempt's first; a live row is last. */
+/** Where a row is in the file: its item's offset, a folded run's first; a live row is last. */
 function posOf(line: Row): number {
   if (line.kind === "item") return line.item.pos;
-  if (line.kind === "abandoned") return line.items[0]?.pos ?? Number.MAX_SAFE_INTEGER;
+  if ("items" in line) return line.items[0]?.pos ?? Number.MAX_SAFE_INTEGER;
   return Number.MAX_SAFE_INTEGER;
 }
 
-/** The items a row shows: its own, or an earlier attempt's. */
+/** The items a row shows: its own, or a folded run's. */
 function itemsOf(line: Row): string[] {
-  return line.kind === "item" ? [line.item.id] : line.kind === "abandoned" ? line.items.map((i) => i.id) : [];
+  return line.kind === "item" ? [line.item.id] : "items" in line ? line.items.map((i) => i.id) : [];
 }
 
 /** The highlights of a search's words in the rows drawn (the CSS Custom Highlight API). */
@@ -110,6 +110,8 @@ const LineView = memo(function LineView({ session, line, root }: { session: stri
       return <ItemRow session={session} item={line.item} root={root} />;
     case "abandoned":
       return <Abandoned session={session} line={line} root={root} />;
+    case "background":
+      return <BackgroundRow session={session} id={line.id} items={line.items} />;
     case "sent":
       return <SentRow session={session} prompt={line.prompt} />;
     case "streaming":
@@ -251,7 +253,7 @@ export function Transcript({
   }, [virtualizer]);
 
   // A search's current match: its page loaded if it is above the items shown, then its row
-  // scrolled to the middle once it is there (an earlier attempt holding it opened), once each.
+  // scrolled to the middle once it is there (a folded run holding it opened), once each.
   const hits = search?.hits;
   const hit = search && search.current >= 0 ? search.hits[search.current] : undefined;
   const hitKey = hit && search ? `${search.query}|${search.current}|${hit.item}` : null;
@@ -276,7 +278,7 @@ export function Transcript({
     if (index < 0) return;
     jumped.current = hitKey;
     const line = lines[index]!;
-    if (line.kind === "abandoned") setExpanded(rowKey(rowSession, line.id), true);
+    if ("items" in line) setExpanded(rowKey(rowSession, line.id), true);
     virtualizer.scrollToIndex(index, { align: "center" });
   }, [hitKey, hitItem, lines, virtualizer, setExpanded, rowSession]);
   const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);

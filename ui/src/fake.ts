@@ -277,6 +277,7 @@ function searchTexts(item: Item): string[] {
     case "compaction":
       return body.summary ? [body.summary] : [];
     case "notice":
+    case "background":
       return [body.text];
     case "handback":
       return body.call === null ? [body.report] : [];

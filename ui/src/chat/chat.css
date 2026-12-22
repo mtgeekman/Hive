@@ -1621,6 +1621,7 @@
 
 .thinking-head,
 .compaction-head,
+.background-head,
 .abandoned-head {
   padding: 0;
   background: transparent;
@@ -1631,12 +1632,14 @@
 
 .thinking-head::before,
 .compaction-head::before,
+.background-head::before,
 .abandoned-head::before {
   content: "▸ ";
 }
 
 .thinking-head[aria-expanded="true"]::before,
 .compaction-head[aria-expanded="true"]::before,
+.background-head[aria-expanded="true"]::before,
 .abandoned-head[aria-expanded="true"]::before {
   content: "▾ ";
 }
@@ -1654,6 +1657,7 @@
   border-bottom: 1px dashed var(--edge-strong);
 }
 
+.background,
 .abandoned {
   padding: 8px 12px;
   border: 1px dashed var(--edge-strong);
@@ -1666,6 +1670,31 @@
   gap: 14px;
   margin-top: 10px;
   opacity: 0.8;
+}
+
+.background-items {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.background-item {
+  display: flex;
+  gap: 6px;
+}
+
+.background-item .row-time {
+  align-self: flex-start;
+  padding-top: 3px;
+}
+
+.background-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  color: var(--text-muted);
 }
 
 .note-row {

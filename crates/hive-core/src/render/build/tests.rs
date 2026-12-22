@@ -257,6 +257,7 @@ fn summary(t: &Transcript) -> Vec<String> {
                 ItemBody::Compaction(c) => format!("compaction {:?} {:?}", c.trigger, c.summary),
                 ItemBody::Notice(n) => format!("notice {} {:?} x{}", n.subtype, n.text, n.count),
                 ItemBody::Handback(h) => format!("handback {:?} -> {:?}", h.agent, h.call),
+                ItemBody::Background(b) => format!("background {:?}", b.text),
                 ItemBody::Unreadable(u) => {
                     format!("unreadable {}", u.reason.split(':').next().unwrap())
                 }
@@ -1608,4 +1609,58 @@ fn a_subagents_job_says_the_model_its_call_asked_for() {
     let model = |id: &str| jobs.iter().find(|j| j.id == id).unwrap().model.clone();
     assert_eq!(model("t1"), None);
     assert_eq!(model("t2").as_deref(), Some("haiku"));
+}
+
+/// A copy of one of the parent session's messages, as the CLI writes them at the top of a subagent's
+/// transcript and beside a later message of the parent's (2.1.353 and 2.1.354, 202 lines of the
+/// user's transcripts, 2026-12-21); `marker` is its `forwardedIntent`.
+fn forwarded(uuid: &str, parent: &str, words: &str, marker: Value) -> Value {
+    attachment(
+        uuid,
+        parent,
+        json!({"type": "queued_command", "isMeta": true, "prompt": words,
+               "source_uuid": format!("src-{uuid}"), "origin": {"kind": "unclassified"},
+               "forwardedIntent": marker, "reminderId": "0a"}),
+    )
+}
+
+#[test]
+fn a_message_copied_from_the_parent_session_is_background_and_not_a_message_sent() {
+    let marker = json!({"lineage": "x:older-turns-cut", "source": "unattributed"});
+    let stop = "<task-notification>\n<task-id>ag1</task-id>\n<tool-use-id>t1</tool-use-id>\n<status>stopped</status>\n<summary>s</summary>\n</task-notification>";
+    let lines: Vec<String> = [
+        prompt("p0", None, "the task"),
+        forwarded("f1", "p0", "yes please.", marker.clone()),
+        // No marker: a message queued, as before.
+        forwarded("q1", "f1", "queued words", Value::Null),
+        reply("a1", "q1", "m1", json!([agent("t1", "d")])),
+        agent_result("r1", "a1", "t1", "ag1", true),
+        // A copy of a notice is background too: it ends no job here.
+        forwarded("f2", "r1", stop, marker),
+    ]
+    .iter()
+    .map(|l| serde_json::to_string(l).unwrap())
+    .collect();
+    let t = forward(&lines);
+    let bodies: Vec<Value> = t
+        .items()
+        .iter()
+        .map(|item| serde_json::to_value(&item.body).unwrap())
+        .collect();
+    let kinds: Vec<&str> = bodies.iter().map(|b| b["kind"].as_str().unwrap()).collect();
+    assert_eq!(
+        kinds,
+        ["prompt", "background", "prompt", "reply", "background"]
+    );
+    assert_eq!(bodies[1]["text"], "yes please.");
+    assert_eq!(bodies[2]["queued"], true);
+    assert_eq!(
+        job_states(&t, "t1"),
+        ("started".to_owned(), "started".to_owned())
+    );
+    let sent: Vec<String> = t.user_messages().into_iter().map(|m| m.line).collect();
+    assert_eq!(sent, ["the task", "queued words"]);
+    // The task, the queued message and the reply.
+    assert_eq!(t.messages(), 3);
+    assert_eq!(t.search("YES PLEASE", true).total, 1);
 }

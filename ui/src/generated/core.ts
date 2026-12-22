@@ -57,7 +57,7 @@ time: string | null,
  */
 abandoned: boolean, body: ItemBody, };
 
-export type ItemBody = { "kind": "prompt" } & Prompt | { "kind": "reply" } & Reply | { "kind": "command" } & Command | { "kind": "compaction" } & Compaction | { "kind": "notice" } & Notice | { "kind": "handback" } & Handback | { "kind": "unreadable" } & Unreadable;
+export type ItemBody = { "kind": "prompt" } & Prompt | { "kind": "reply" } & Reply | { "kind": "command" } & Command | { "kind": "compaction" } & Compaction | { "kind": "notice" } & Notice | { "kind": "handback" } & Handback | { "kind": "background" } & Background | { "kind": "unreadable" } & Unreadable;
 
 export type Prompt = { text: string, attachments: Array<AttachmentRef>, queued: boolean, 
 /**
@@ -301,6 +301,8 @@ report: string,
  * [`ToolCall::reports`]), so the chat shows no row of this one's.
  */
 call: string | null, };
+
+export type Background = { text: string, };
 
 export type Unreadable = { reason: string, len: number, };
 

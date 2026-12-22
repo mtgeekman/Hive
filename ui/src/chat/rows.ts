@@ -1,6 +1,7 @@
 // How the chat groups items: a run of abandoned items (a rewind, an edited prompt, a retried
 // reply) folds into one "earlier attempt" row, as the user decided for the render model in
-// Phase 3. After the items read from the transcript come the live rows (Phase 5b): messages on
+// Phase 3, and so does a run of the parent session's messages the CLI copied into a subagent's
+// transcript (Phase 7b.50). After the items read from the transcript come the live rows (Phase 5b): messages on
 // their way, the reply being written, permission cards, preview site cards (Phase 7b.6) and
 // proposals to change the project's notes (Phase 7b.7).
 
@@ -21,6 +22,7 @@ import { onTheirWay, unlanded } from "./live";
 export type Row =
   | { kind: "item"; item: Item }
   | { kind: "abandoned"; id: string; items: Item[] }
+  | { kind: "background"; id: string; items: Item[] }
   | { kind: "sent"; id: string; prompt: SentPrompt }
   | { kind: "streaming"; id: string; blocks: OverlayBlock[] }
   | { kind: "card"; id: string; card: PermissionCard }
@@ -48,9 +50,10 @@ export function rows(items: Item[]): Row[] {
     // A subagent's report shows on the row of the call that started it, once that is read.
     if (item.body.kind === "handback" && item.body.call !== null) continue;
     const last = out[out.length - 1];
-    if (!item.abandoned) out.push({ kind: "item", item });
-    else if (last?.kind === "abandoned") last.items.push(item);
-    else out.push({ kind: "abandoned", id: `abandoned:${item.id}`, items: [item] });
+    const fold = item.abandoned ? "abandoned" : item.body.kind === "background" ? "background" : null;
+    if (fold === null) out.push({ kind: "item", item });
+    else if (last?.kind === fold) last.items.push(item);
+    else out.push({ kind: fold, id: `${fold}:${item.id}`, items: [item] });
   }
   return out;
 }

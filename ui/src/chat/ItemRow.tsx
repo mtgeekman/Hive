@@ -200,6 +200,9 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
     case "handback":
       // One whose call is read has no row of its own (see `rows`); its call's row shows it.
       return <HandbackRow session={session} id={item.id} name={body.name} report={body.report} />;
+    case "background":
+      // Only inside an earlier attempt: elsewhere a run of them is one row (see `rows`).
+      return <BackgroundRow session={session} id={`background:${item.id}`} items={[item]} />;
     case "unreadable":
       return (
         <div className="note-row failed">
@@ -208,6 +211,33 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
       );
   }
 });
+
+/** Messages of the parent session's the CLI copied into a subagent's transcript, closed until asked for. */
+export function BackgroundRow({ session, id, items }: { session: string; id: string; items: Item[] }) {
+  const key = rowKey(session, id);
+  const open = useHive((s) => s.expanded[key] ?? false);
+  const setExpanded = useHive((s) => s.setExpanded);
+  return (
+    <div className="background">
+      <button type="button" className="background-head" aria-expanded={open} onClick={() => setExpanded(key, !open)}>
+        Background from the parent session ({items.length} {items.length === 1 ? "message" : "messages"})
+      </button>
+      {open && (
+        <div className="background-items">
+          {items.map(
+            (item) =>
+              item.body.kind === "background" && (
+                <div key={item.id} className="background-item">
+                  <RowTime time={item.time} />
+                  <div className="background-text">{item.body.text}</div>
+                </div>
+              ),
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 /** A command's output, and the whole of it on request when the row holds only its start. */
 function CommandOutput({ session, preview, failed }: { session: string; preview: Preview; failed: boolean }) {

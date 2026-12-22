@@ -84,6 +84,9 @@ pub enum ItemBody {
     /// A subagent's report handed back to the session, which the CLI files as a queued message
     /// from a peer: never the user's message.
     Handback(Handback),
+    /// A message of the parent session's, copied into a subagent's transcript by the CLI as
+    /// background (2.1.353 on): the subagent is told it is context, and nobody sent it here.
+    Background(Background),
     /// A line Hive could not read; never dropped silently.
     Unreadable(Unreadable),
 }
@@ -112,6 +115,12 @@ pub struct Handback {
     /// The tool call that started the subagent, once read: its row shows the report (in
     /// [`ToolCall::reports`]), so the chat shows no row of this one's.
     pub call: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Background {
+    pub text: String,
 }
 
 /// An image or document sent with a prompt; its data stays on disk until asked for.
