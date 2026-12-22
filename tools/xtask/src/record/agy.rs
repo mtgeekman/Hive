@@ -14,7 +14,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Child, Command};
 use std::time::Instant;
 
 use regex::Regex;
@@ -85,14 +85,7 @@ pub fn run(args: &Args) -> Result<(), String> {
             Some(serve) => {
                 let file = serve["file"].as_str().unwrap_or_default();
                 let port = serve["port"].as_u64().unwrap_or(47811).to_string();
-                let child = Command::new("node")
-                    .arg(sandbox.join(file))
-                    .arg(&port)
-                    .current_dir(&sandbox)
-                    .spawn()
-                    .map_err(|e| format!("{probe}: cannot start node {file}: {e}"))?;
-                std::thread::sleep(std::time::Duration::from_secs(1));
-                Some(child)
+                Some(serve_with("node", &cwd, file, &port).map_err(|e| format!("{probe}: {e}"))?)
             }
             None => None,
         };
@@ -184,6 +177,27 @@ fn version_of(text: &str) -> Option<&str> {
 fn plain_path(path: &Path) -> String {
     let s = path.display().to_string();
     s.strip_prefix(r"\\?\").map(str::to_owned).unwrap_or(s)
+}
+
+/// Starts `file` in `cwd` with `program`, a server that must still run a second later: one that
+/// ended would leave the probe recording a session without it (a10 on 1.6.1, 7b.49). `cwd` is the
+/// plain path, since node refuses the `\\?\` form `fs::canonicalize` gives.
+fn serve_with(program: &str, cwd: &str, file: &str, port: &str) -> Result<Child, String> {
+    let mut child = Command::new(program)
+        .arg(file)
+        .arg(port)
+        .current_dir(cwd)
+        .spawn()
+        .map_err(|e| format!("cannot start {program} {file}: {e}"))?;
+    std::thread::sleep(std::time::Duration::from_secs(1));
+    match child.try_wait() {
+        Ok(None) => Ok(child),
+        Ok(Some(status)) => Err(format!("{program} {file} ended at once ({status})")),
+        Err(e) => {
+            let _ = child.kill();
+            Err(format!("cannot tell whether {program} {file} runs: {e}"))
+        }
+    }
 }
 
 /// `step` with each `"$cwd"` string replaced by the sandbox's path, and `"$cwd/<file>"` by that
@@ -328,6 +342,16 @@ mod tests {
             ["someone@gmail.com"]
         );
         assert!(emails_in(r#"{"ok":true}"#).is_empty());
+    }
+
+    /// cargo stands in for node: no toolchain image of the CI has node beside it.
+    #[test]
+    fn a_server_that_ends_at_once_fails_the_probe() {
+        let dir = tempfile::tempdir().unwrap();
+        let cwd = dir.path().to_str().unwrap();
+        let ended = serve_with("cargo", cwd, "--version", "-q").unwrap_err();
+        assert!(ended.contains("ended at once"), "{ended}");
+        assert!(serve_with("hive-no-such-program", cwd, "x", "1").is_err());
     }
 
     #[test]
