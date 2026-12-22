@@ -245,6 +245,11 @@ export type SessionSearch = {
 };
 
 /** The project a view shows, if it shows one. */
+/** What `gitRepos` keeps a repository by: the project's folder, or that and another worktree's (7b.50). */
+export function gitKey(root: string, worktree: string | null): string {
+  return worktree === null ? root : `${root}\n${worktree}`;
+}
+
 /** The key a Skill call's fork's findings are kept under (item 196). */
 export function skillKey(session: string, job: string): string {
   return `${session}\n${job}`;
@@ -580,7 +585,7 @@ export type HiveStore = {
    * asked while one runs waits for a read that starts after it, so it sees what was done before it
    * was asked (a commit, a pull); asks that come together share that one.
    */
-  readGit(root: string): Promise<string | null>;
+  readGit(root: string, worktree?: string | null): Promise<string | null>;
   /** Opens or closes the task list's pane beside the shown project's chat (7b.33). */
   setTasksOpen(open: boolean): void;
   /** Each project's task list read this run (7b.33), by key. */
@@ -2214,13 +2219,14 @@ export const useHive = create<HiveStore>()((set, get) => {
     },
     gitCommitPending: null,
     gitRepos: {},
-    readGit(root) {
+    readGit(root, worktree = null) {
+      const key = gitKey(root, worktree);
       const start = (): Promise<string | null> =>
         ipc()
-          .gitStatus(root)
+          .gitStatus(root, worktree)
           .then(
             (status) => {
-              set({ gitRepos: { ...get().gitRepos, [root]: { status } } });
+              set({ gitRepos: { ...get().gitRepos, [key]: { status } } });
               return null;
             },
             (e: unknown) => errorText(e),
@@ -2228,14 +2234,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       // The read that runs now; gone from the map when it ends with none asked after it.
       const begin = (): Promise<string | null> => {
         const now = start();
-        gitReading.set(root, { now, next: null });
+        gitReading.set(key, { now, next: null });
         void now.then(() => {
-          const held = gitReading.get(root);
-          if (held?.now === now && held.next === null) gitReading.delete(root);
+          const held = gitReading.get(key);
+          if (held?.now === now && held.next === null) gitReading.delete(key);
         });
         return now;
       };
-      const going = gitReading.get(root);
+      const going = gitReading.get(key);
       if (!going) return begin();
       // One more read, after the one running: every ask made meanwhile shares it.
       going.next ??= going.now.then(begin);

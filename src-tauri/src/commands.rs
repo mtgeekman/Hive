@@ -772,17 +772,22 @@ async fn git_repo(hive: &Hold<'_>, root: String) -> Result<Option<hive_core::git
         .map_err(|e| e.to_string())?
 }
 
+/// `work` in the repository, or in the one of its worktrees the pane shows.
 async fn in_repo<T: Send + 'static>(
     hive: &Hold<'_>,
     root: String,
+    worktree: Option<String>,
     work: impl FnOnce(&hive_core::git::Repo) -> Result<T, String> + Send + 'static,
 ) -> Result<T, String> {
     let repo = git_repo(hive, root)
         .await?
         .ok_or("The project's folder is not in a git repository.")?;
-    tauri::async_runtime::spawn_blocking(move || work(&repo))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || match worktree {
+        Some(path) => work(&repo.worktree(&path)?),
+        None => work(&repo),
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The repository's status; none when the project's folder is in no repository.
@@ -790,14 +795,18 @@ async fn in_repo<T: Send + 'static>(
 pub async fn git_status(
     hive: Hold<'_>,
     root: String,
+    worktree: Option<String>,
 ) -> Result<Option<hive_core::git::GitStatus>, String> {
     let Some(repo) = git_repo(&hive, root).await? else {
         return Ok(None);
     };
-    tauri::async_runtime::spawn_blocking(move || repo.status())
-        .await
-        .map_err(|e| e.to_string())?
-        .map(Some)
+    tauri::async_runtime::spawn_blocking(move || match worktree {
+        Some(path) => repo.worktree(&path)?.status(),
+        None => repo.status(),
+    })
+    .await
+    .map_err(|e| e.to_string())?
+    .map(Some)
 }
 
 /// A changed file's diff: the working tree's, the staged one, or an untracked file whole.
@@ -806,12 +815,13 @@ pub async fn git_status(
 pub async fn git_diff(
     hive: Hold<'_>,
     root: String,
+    worktree: Option<String>,
     path: String,
     old_path: Option<String>,
     staged: bool,
     untracked: bool,
 ) -> Result<hive_core::git::GitDiff, String> {
-    in_repo(&hive, root, move |r| {
+    in_repo(&hive, root, worktree, move |r| {
         r.diff(&path, old_path.as_deref(), staged, untracked)
     })
     .await
@@ -821,38 +831,76 @@ pub async fn git_diff(
 pub async fn git_log(
     hive: Hold<'_>,
     root: String,
+    worktree: Option<String>,
 ) -> Result<Vec<hive_core::git::GitCommit>, String> {
-    in_repo(&hive, root, |r| r.log()).await
+    in_repo(&hive, root, worktree, |r| r.log()).await
 }
 
 #[tauri::command]
 pub async fn git_commit_detail(
     hive: Hold<'_>,
     root: String,
+    worktree: Option<String>,
     sha: String,
 ) -> Result<hive_core::git::GitCommitDetail, String> {
-    in_repo(&hive, root, move |r| r.commit_detail(&sha)).await
+    in_repo(&hive, root, worktree, move |r| r.commit_detail(&sha)).await
 }
 
 #[tauri::command]
 pub async fn git_commit_diff(
     hive: Hold<'_>,
     root: String,
+    worktree: Option<String>,
     sha: String,
     path: String,
 ) -> Result<hive_core::git::GitDiff, String> {
-    in_repo(&hive, root, move |r| r.commit_diff(&sha, &path)).await
+    in_repo(&hive, root, worktree, move |r| r.commit_diff(&sha, &path)).await
 }
 
 #[tauri::command]
-pub async fn git_branches(hive: Hold<'_>, root: String) -> Result<Vec<String>, String> {
-    in_repo(&hive, root, |r| r.branches()).await
+pub async fn git_branches(
+    hive: Hold<'_>,
+    root: String,
+) -> Result<Vec<hive_core::git::GitBranch>, String> {
+    in_repo(&hive, root, None, |r| r.branches()).await
 }
 
 /// The tags, newest first (the Tags tab, 2026-11-11).
 #[tauri::command]
 pub async fn git_tags(hive: Hold<'_>, root: String) -> Result<Vec<hive_core::git::GitTag>, String> {
-    in_repo(&hive, root, |r| r.tags()).await
+    in_repo(&hive, root, None, |r| r.tags()).await
+}
+
+/// The repository's worktrees (7b.50), with how much changed in each.
+#[tauri::command]
+pub async fn git_worktrees(
+    hive: Hold<'_>,
+    root: String,
+) -> Result<Vec<hive_core::git::GitWorktree>, String> {
+    in_repo(&hive, root, None, |r| r.worktrees()).await
+}
+
+/// What removing the worktree at `path` deletes and how many sessions run in it, for the
+/// confirmation; or why it may not go.
+#[tauri::command]
+pub async fn git_removal(
+    hive: Hold<'_>,
+    root: String,
+    path: String,
+) -> Result<hive_core::git::GitRemoval, String> {
+    let folder = path.clone();
+    let mut removal = in_repo(&hive, root, None, move |r| r.removal(&path)).await?;
+    let awake: Vec<String> = hive
+        .engine()
+        .states()
+        .into_iter()
+        .filter(|s| !matches!(s.process, Process::Asleep))
+        .map(|s| s.session)
+        .collect();
+    removal.running = hive
+        .with_state(move |state| state.running_in(&folder, &awake))
+        .await?;
+    Ok(removal)
 }
 
 /// What the user clicked in the pane; answers what git said.
@@ -860,9 +908,10 @@ pub async fn git_tags(hive: Hold<'_>, root: String) -> Result<Vec<hive_core::git
 pub async fn git_act(
     hive: Hold<'_>,
     root: String,
+    worktree: Option<String>,
     act: hive_core::git::GitAct,
 ) -> Result<String, String> {
-    in_repo(&hive, root, move |r| r.act(&act)).await
+    in_repo(&hive, root, worktree, move |r| r.act(&act)).await
 }
 
 /// Makes a folder in the project; answers its path.

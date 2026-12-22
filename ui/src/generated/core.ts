@@ -2015,7 +2015,54 @@ subject: string,
  */
 timeMs: number, };
 
-export type GitAct = { "kind": "stage", paths: Array<string>, } | { "kind": "unstage", paths: Array<string>, } | { "kind": "stageAll" } | { "kind": "unstageAll" } | { "kind": "commit", message: string, } | { "kind": "switch", branch: string, } | { "kind": "createBranch", name: string, } | { "kind": "fetch" } | { "kind": "pull" } | { "kind": "push" } | { "kind": "tag", name: string, message: string | null, } | { "kind": "pushTag", name: string, };
+export type GitAct = { "kind": "stage", paths: Array<string>, } | { "kind": "unstage", paths: Array<string>, } | { "kind": "stageAll" } | { "kind": "unstageAll" } | { "kind": "commit", message: string, } | { "kind": "switch", branch: string, } | { "kind": "createBranch", name: string, } | { "kind": "fetch" } | { "kind": "pull" } | { "kind": "push" } | { "kind": "tag", name: string, message: string | null, } | { "kind": "pushTag", name: string, } | { "kind": "removeWorktree", path: string, ignored: Array<string>, } | { "kind": "pruneWorktrees" };
+
+export type GitBranch = { name: string, 
+/**
+ * The folder of another worktree that has it checked out; git refuses to switch to it here.
+ */
+worktree: string | null, };
+
+export type GitWorktree = { 
+/**
+ * Its folder, as git names it.
+ */
+path: string, 
+/**
+ * The branch checked out; none when the HEAD is detached.
+ */
+branch: string | null, 
+/**
+ * The commit checked out, shortened.
+ */
+head: string | null, 
+/**
+ * The repository's own, which git never removes.
+ */
+main: boolean, 
+/**
+ * The one holding the project's folder.
+ */
+here: boolean, locked: boolean, 
+/**
+ * Its folder is gone; only git's entry of it is left.
+ */
+missing: boolean, 
+/**
+ * How many files changed there; none when it could not be read.
+ */
+changes: number | null, };
+
+export type GitRemoval = { 
+/**
+ * The ignored files and folders in it, which git deletes without a word; a folder that is
+ * ignored whole is named once, with a `/` at its end.
+ */
+ignored: Array<string>, 
+/**
+ * The sessions running in its folder; none when Hive cannot tell.
+ */
+running: number | null, };
 
 export type Overlay = { messageId: string | null, blocks: Array<OverlayBlock>, };
 

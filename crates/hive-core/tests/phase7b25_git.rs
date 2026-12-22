@@ -196,7 +196,8 @@ fn branches_switch_and_make() {
     })
     .unwrap();
     assert_eq!(r.status().unwrap().branch.as_deref(), Some("feature/x"));
-    assert_eq!(r.branches().unwrap(), ["feature/x", "main"]);
+    let names: Vec<String> = r.branches().unwrap().into_iter().map(|b| b.name).collect();
+    assert_eq!(names, ["feature/x", "main"]);
     r.act(&GitAct::Switch {
         branch: "main".into(),
     })

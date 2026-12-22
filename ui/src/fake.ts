@@ -19,6 +19,8 @@ import type {
   GitFile,
   GitStatus,
   GitTag,
+  GitRemoval,
+  GitWorktree,
   Followed,
   LinePlace,
   PeriodSpend,
@@ -216,7 +218,18 @@ export type Fake = Ipc & {
   /** The programs on PATH pathPrograms answers (item 232). */
   programs: string[];
   /** The git pane's repository (item 255): its status, history and branches; null for a folder in none. */
-  git: { status: GitStatus | null; log: GitCommit[]; details: Record<string, GitCommitDetail>; branches: string[]; tags: GitTag[]; fail: string | null };
+  git: {
+    status: GitStatus | null;
+    log: GitCommit[];
+    details: Record<string, GitCommitDetail>;
+    branches: string[];
+    tags: GitTag[];
+    fail: string | null;
+    /** The repository's worktrees (7b.50), what is in each but the project's, and what removing one says. */
+    worktrees: GitWorktree[];
+    trees: Record<string, { status: GitStatus; log: GitCommit[] }>;
+    removals: Record<string, GitRemoval>;
+  };
   /** The two CLAUDE.md files by which they are; a missing one has `version` null. */
   claudeMd: Record<ClaudeMdKind, ClaudeMd>;
   /** The user accepted a session's change to a CLAUDE.md, as the shell says so. */
@@ -776,6 +789,14 @@ export function createFake(options: FakeOptions = {}): Fake {
     };
   }
 
+  const inTree = (worktree?: string | null) => (worktree ? ` in ${worktree}` : "");
+  /** The repository's own state, or that of one of its other worktrees (7b.50). */
+  const treeOf = (worktree?: string | null): { status: GitStatus | null; log: GitCommit[] } => {
+    if (!worktree) return fake.git;
+    const tree = fake.git.trees[worktree];
+    if (!tree) throw `${worktree} is not a worktree of this repository`;
+    return tree;
+  };
   const fake: Fake = {
     spends: {},
     periodSpend: { points: [], lastTotals: {} },
@@ -1245,12 +1266,13 @@ export function createFake(options: FakeOptions = {}): Fake {
         ended: end >= 0,
       };
     },
-    async gitStatus(root) {
-      fake.calls.push(`gitStatus ${root}`);
-      return fake.git.status ? structuredClone(fake.git.status) : null;
+    async gitStatus(root, worktree) {
+      fake.calls.push(`gitStatus ${root}${inTree(worktree)}`);
+      const status = treeOf(worktree).status;
+      return status ? structuredClone(status) : null;
     },
-    async gitDiff(_root, path, staged, untracked, oldPath) {
-      fake.calls.push(`gitDiff ${path} ${staged} ${untracked}${oldPath ? ` from ${oldPath}` : ""}`);
+    async gitDiff(_root, path, staged, untracked, oldPath, worktree) {
+      fake.calls.push(`gitDiff ${path} ${staged} ${untracked}${oldPath ? ` from ${oldPath}` : ""}${inTree(worktree)}`);
       return {
         lines: [
           { kind: "hunk", old: null, new: null, text: "@@ -1,2 +1,3 @@" },
@@ -1262,18 +1284,18 @@ export function createFake(options: FakeOptions = {}): Fake {
         cut: false,
       };
     },
-    async gitLog(root) {
-      fake.calls.push(`gitLog ${root}`);
-      return structuredClone(fake.git.log);
+    async gitLog(root, worktree) {
+      fake.calls.push(`gitLog ${root}${inTree(worktree)}`);
+      return structuredClone(treeOf(worktree).log);
     },
-    async gitCommitDetail(_root, sha) {
-      fake.calls.push(`gitCommitDetail ${sha}`);
+    async gitCommitDetail(_root, sha, worktree) {
+      fake.calls.push(`gitCommitDetail ${sha}${inTree(worktree)}`);
       const detail = fake.git.details[sha];
       if (!detail) throw `${sha} is not a commit id`;
       return structuredClone(detail);
     },
-    async gitCommitDiff(_root, sha, path) {
-      fake.calls.push(`gitCommitDiff ${sha} ${path}`);
+    async gitCommitDiff(_root, sha, path, worktree) {
+      fake.calls.push(`gitCommitDiff ${sha} ${path}${inTree(worktree)}`);
       return { lines: [{ kind: "add", old: null, new: 1, text: `in ${sha}` }], binary: false, cut: false };
     },
     async gitTags() {
@@ -1282,12 +1304,22 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async gitBranches(root) {
       fake.calls.push(`gitBranches ${root}`);
-      return [...fake.git.branches];
+      return fake.git.branches.map((name) => ({ name, worktree: fake.git.worktrees.find((t) => !t.here && t.branch === name)?.path ?? null }));
     },
-    async gitAct(_root, act) {
-      fake.calls.push(`gitAct ${act.kind}${"paths" in act ? " " + act.paths.join(",") : ""}${"message" in act ? " " + act.message : ""}${"branch" in act ? " " + act.branch : ""}${"name" in act ? " " + act.name : ""}`);
+    async gitWorktrees(root) {
+      fake.calls.push(`gitWorktrees ${root}`);
+      return structuredClone(fake.git.worktrees);
+    },
+    async gitRemoval(_root, path) {
+      fake.calls.push(`gitRemoval ${path}`);
+      const tree = fake.git.worktrees.find((t) => t.path === path);
+      if (tree?.changes) throw `The worktree has ${tree.changes} uncommitted changes. Commit or discard first.`;
+      return structuredClone(fake.git.removals[path] ?? { ignored: [], running: 0 });
+    },
+    async gitAct(_root, act, worktree) {
+      fake.calls.push(`gitAct ${act.kind}${"paths" in act ? " " + act.paths.join(",") : ""}${"message" in act ? " " + act.message : ""}${"branch" in act ? " " + act.branch : ""}${"name" in act ? " " + act.name : ""}${"path" in act ? " " + act.path : ""}${"ignored" in act ? " " + act.ignored.join(",") : ""}${inTree(worktree)}`);
       if (fake.git.fail) throw fake.git.fail;
-      const st = fake.git.status;
+      const { status: st, log } = treeOf(worktree);
       if (!st) throw "The project's folder is not in a git repository.";
       const move = (from: GitFile[], to: GitFile[], paths: string[] | null) => {
         for (const f of from.filter((f) => paths === null || paths.includes(f.path))) {
@@ -1310,9 +1342,9 @@ export function createFake(options: FakeOptions = {}): Fake {
           return "";
         case "commit": {
           if (st.staged.length === 0) throw "nothing added to commit";
-          const sha = `c${fake.git.log.length.toString().padStart(6, "0")}`;
+          const sha = `c${log.length.toString().padStart(6, "0")}`;
           const commit: GitCommit = { sha, short: sha.slice(0, 7), author: "Fake", timeMs: now, subject: act.message.split("\n")[0]!, refs: "" };
-          fake.git.log.unshift(commit);
+          log.unshift(commit);
           fake.git.details[sha] = { commit, message: act.message, files: st.staged };
           st.staged = [];
           st.ahead += 1;
@@ -1325,6 +1357,12 @@ export function createFake(options: FakeOptions = {}): Fake {
           st.branch = name;
           return `Switched to branch '${name}'`;
         }
+        case "removeWorktree":
+          fake.git.worktrees = fake.git.worktrees.filter((t) => t.path !== act.path);
+          return `Removed the worktree at ${act.path}.`;
+        case "pruneWorktrees":
+          fake.git.worktrees = fake.git.worktrees.filter((t) => !t.missing);
+          return "";
         case "fetch":
           st.fetchedMs = now;
           return "";
@@ -2359,7 +2397,24 @@ function fakeGit(now: number): Fake["git"] {
     },
     log,
     details,
-    branches: ["feature/git-pane", "main"],
+    branches: ["feature/git-pane", "main", "side"],
+    worktrees: [
+      { path: "E:/dev/cinder", branch: "main", head: "57942b5", main: true, here: true, locked: false, missing: false, changes: 3 },
+      { path: "E:/dev/cinder-side", branch: "side", head: "70ca688", main: false, here: false, locked: false, missing: false, changes: 1 },
+      { path: "E:/dev/cinder/.trees/done", branch: null, head: "70ca688", main: false, here: false, locked: false, missing: false, changes: 0 },
+      { path: "C:/tmp/gone", branch: "old", head: "70ca688", main: false, here: false, locked: false, missing: true, changes: null },
+    ],
+    trees: {
+      "E:/dev/cinder-side": {
+        status: { root: "E:/dev/cinder-side", branch: "side", head: "70ca688", upstream: null, ahead: 0, behind: 0, fetchedMs: null, staged: [], changed: [file("src/side.rs", "M", 2, 2)], conflicted: [] },
+        log: [{ ...log[1]!, subject: "side work" }],
+      },
+      "E:/dev/cinder/.trees/done": {
+        status: { root: "E:/dev/cinder/.trees/done", branch: null, head: "70ca688", upstream: null, ahead: 0, behind: 0, fetchedMs: null, staged: [], changed: [], conflicted: [] },
+        log: [log[1]!],
+      },
+    },
+    removals: { "E:/dev/cinder/.trees/done": { ignored: [".env", "target/"], running: 1 } },
     tags: [
       { name: "v0.10.2", commit: "57942b5", annotated: true, subject: "Hive 0.10.2 gives each project its own side pane", timeMs: now - 3_600_000 },
       { name: "v0.10.1", commit: "67e0469", annotated: true, subject: "Hive 0.10.1 fixes two things", timeMs: now - 86_400_000 },

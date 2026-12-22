@@ -8,6 +8,10 @@
 //! reach origin on the user's click. Pull is fast-forward only, Push makes a branch's upstream on
 //! origin when it has none, and Commit takes only what is staged (decided 2026-11-11).
 //!
+//! Pillar 1's amendment of 2026-12-22 (7b.50) adds the repository's other worktrees: stage,
+//! unstage and commit in one ([`Repo::worktree`]), remove a clean one, and clear the entries of
+//! those whose folder is gone. Never with force, and Hive makes none.
+//!
 //! Each run: no terminal prompt (`GIT_TERMINAL_PROMPT=0`; git's credential manager still signs in
 //! in its own window), no stdin (a hook that waits for input ends), no optional index lock (a
 //! read writes nothing, `GIT_OPTIONAL_LOCKS=0`), literal pathspecs (a file's name is never a
@@ -31,6 +35,52 @@ pub const LOG_MAX: usize = 200;
 pub struct Repo {
     root: PathBuf,
     git_dir: PathBuf,
+    /// The Claude data directory, which no act may reach.
+    data: PathBuf,
+    /// Another worktree than the one holding the project's folder: only stage, unstage and
+    /// commit act there (amendment 2026-12-22).
+    other: bool,
+}
+
+/// A local branch, as the branch menu lists it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitBranch {
+    pub name: String,
+    /// The folder of another worktree that has it checked out; git refuses to switch to it here.
+    pub worktree: Option<String>,
+}
+
+/// One of the repository's worktrees (7b.50).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitWorktree {
+    /// Its folder, as git names it.
+    pub path: String,
+    /// The branch checked out; none when the HEAD is detached.
+    pub branch: Option<String>,
+    /// The commit checked out, shortened.
+    pub head: Option<String>,
+    /// The repository's own, which git never removes.
+    pub main: bool,
+    /// The one holding the project's folder.
+    pub here: bool,
+    pub locked: bool,
+    /// Its folder is gone; only git's entry of it is left.
+    pub missing: bool,
+    /// How many files changed there; none when it could not be read.
+    pub changes: Option<u32>,
+}
+
+/// What removing a worktree deletes, for the confirmation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRemoval {
+    /// The ignored files and folders in it, which git deletes without a word; a folder that is
+    /// ignored whole is named once, with a `/` at its end.
+    pub ignored: Vec<String>,
+    /// The sessions running in its folder; none when Hive cannot tell.
+    pub running: Option<u32>,
 }
 
 /// A file the status, a commit or a diff names.
@@ -159,6 +209,14 @@ pub enum GitAct {
     PushTag {
         name: String,
     },
+    /// Removes a worktree, folder and all; its branch stays. `ignored` is what the confirmation
+    /// listed ([`GitRemoval`]): anything ignored since is not deleted unseen.
+    RemoveWorktree {
+        path: String,
+        ignored: Vec<String>,
+    },
+    /// Clears git's entries of the worktrees whose folder is gone.
+    PruneWorktrees,
 }
 
 /// A run of `git`, as it ended.
@@ -310,7 +368,187 @@ impl Repo {
                 root.display()
             ));
         }
-        Ok(Some(Self { root, git_dir }))
+        Ok(Some(Self {
+            root,
+            git_dir,
+            data: data.to_path_buf(),
+            other: false,
+        }))
+    }
+
+    /// The repository's worktree at `path`, one git itself lists: what the pane shows and acts on
+    /// when the user picked it. The Claude data directory's rule holds for it too.
+    pub fn worktree(&self, path: &str) -> Result<Self, String> {
+        let listed = self.listed(path)?;
+        if listed.here {
+            return Ok(self.clone());
+        }
+        if listed.missing {
+            return Err(format!("The worktree's folder is gone: {path}"));
+        }
+        let mut repo = self.sharing(path)?;
+        repo.other = true;
+        Ok(repo)
+    }
+
+    /// The worktree whose folder is `path`, once it is this same repository still: a folder that
+    /// lost its `.git` file is only a folder in whatever repository is above it, and one used
+    /// again may hold a repository of its own.
+    fn sharing(&self, path: &str) -> Result<Self, String> {
+        let folder = Path::new(path);
+        let common = |repo: &Self| {
+            repo.read(&["rev-parse", "--path-format=absolute", "--git-common-dir"])
+                .map(|dir| resolved(Path::new(dir.trim())))
+        };
+        match Self::holding(folder, &self.data)? {
+            Some(repo) if same_folder(&repo.root, folder) && common(&repo)? == common(self)? => {
+                Ok(repo)
+            }
+            _ => Err(format!(
+                "{path} is not a worktree of this repository any more"
+            )),
+        }
+    }
+
+    /// Every worktree git lists, the main one first, with how much changed in each.
+    pub fn worktrees(&self) -> Result<Vec<GitWorktree>, String> {
+        let mut all = self.list()?;
+        // One `git status` each, side by side: a repository may have many worktrees.
+        std::thread::scope(|scope| {
+            for tree in all.iter_mut().filter(|t| !t.missing) {
+                scope.spawn(move || {
+                    let count = self.sharing(&tree.path).and_then(|r| r.changes());
+                    tree.changes = count.ok().map(|c| c as u32);
+                });
+            }
+        });
+        Ok(all)
+    }
+
+    fn list(&self) -> Result<Vec<GitWorktree>, String> {
+        let mut all = parse_worktrees(&self.read(&["worktree", "list", "--porcelain", "-z"])?);
+        for tree in &mut all {
+            let path = Path::new(&tree.path);
+            tree.missing = tree.missing || !path.exists();
+            tree.here = !tree.missing && same_folder(path, &self.root);
+        }
+        Ok(all)
+    }
+
+    fn listed(&self, path: &str) -> Result<GitWorktree, String> {
+        self.list()?
+            .into_iter()
+            .find(|t| t.path == path)
+            .ok_or_else(|| format!("{path} is not a worktree of this repository"))
+    }
+
+    /// How many files are staged, changed, untracked or in conflict, whatever the user's
+    /// settings say of untracked files.
+    fn changes(&self) -> Result<usize, String> {
+        let text = self.read(&[
+            "status",
+            "--porcelain",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+        ])?;
+        Ok(text.split('\0').filter(|r| !r.is_empty()).count())
+    }
+
+    /// What removing the worktree at `path` would delete, or why it may not go. git's own rules
+    /// (the main one, a locked one, one with changes) are told here first, so the user reads why;
+    /// git still checks them. Two are Hive's, since git deletes both without a word: another
+    /// worktree inside an ignored folder of it, and commits no branch or tag holds.
+    pub fn removal(&self, path: &str) -> Result<GitRemoval, String> {
+        let all = self.list()?;
+        let tree = all
+            .iter()
+            .find(|t| t.path == path)
+            .ok_or_else(|| format!("{path} is not a worktree of this repository"))?;
+        if tree.main {
+            return Err("This is the repository's main worktree, which can't be removed.".into());
+        }
+        if tree.here {
+            return Err(
+                "The project's own folder is this worktree, so it can't be removed.".into(),
+            );
+        }
+        if tree.locked {
+            return Err("The worktree is locked. Unlock it in a terminal to remove it.".into());
+        }
+        let repo = self.worktree(path)?;
+        let folder = resolved(Path::new(path));
+        if all.iter().any(|t| {
+            t.path != path && !t.missing && resolved(Path::new(&t.path)).starts_with(&folder)
+        }) {
+            return Err(
+                "Another worktree is inside this one's folder. Remove that one first.".into(),
+            );
+        }
+        let changes = repo.changes()?;
+        if changes > 0 {
+            return Err(format!(
+                "The worktree has {changes} uncommitted {}. Commit or discard first.",
+                if changes == 1 { "change" } else { "changes" }
+            ));
+        }
+        if tree.branch.is_none() {
+            let head = repo.read(&["rev-parse", "HEAD"])?;
+            let held = repo.read(&[
+                "for-each-ref",
+                "--count=1",
+                "--contains",
+                head.trim(),
+                "refs/heads",
+                "refs/tags",
+                "refs/remotes",
+            ])?;
+            if held.trim().is_empty() {
+                return Err(
+                    "The worktree has commits on no branch, which removing it would lose. Make a branch there first."
+                        .into(),
+                );
+            }
+        }
+        let ignored = repo.read(&[
+            "ls-files",
+            "--others",
+            "--ignored",
+            "--exclude-standard",
+            "--directory",
+            "-z",
+        ])?;
+        Ok(GitRemoval {
+            ignored: ignored
+                .split('\0')
+                .filter(|p| !p.is_empty())
+                .map(str::to_owned)
+                .collect(),
+            running: None,
+        })
+    }
+
+    fn remove(&self, path: &str, seen: &[String]) -> Result<String, String> {
+        let branch = self.listed(path)?.branch;
+        let found = self.removal(path)?;
+        if let Some(new) = found.ignored.iter().find(|p| !seen.contains(p)) {
+            return Err(format!(
+                "Nothing was removed: {new} came into the worktree after the list you saw."
+            ));
+        }
+        let done = self.run(&["worktree", "remove", "--", path])?;
+        if !done.ok {
+            return Err(done.said());
+        }
+        let mut said = format!("Removed the worktree at {path}.");
+        if let Some(branch) = branch {
+            said.push_str(&format!(" The branch {branch} is kept."));
+        }
+        // git leaves a link to another folder where it is, and so the folder holding it.
+        if Path::new(path).exists() {
+            said.push_str(" git left something in the folder, so it is still there.");
+        }
+        Ok(said)
     }
 
     pub fn root(&self) -> &Path {
@@ -489,12 +727,22 @@ impl Repo {
     }
 
     /// The local branches, by name.
-    pub fn branches(&self) -> Result<Vec<String>, String> {
-        Ok(self
-            .read(&["for-each-ref", "--format=%(refname:short)", "refs/heads"])?
+    pub fn branches(&self) -> Result<Vec<GitBranch>, String> {
+        let text = self.read(&[
+            "for-each-ref",
+            "--format=%(refname:short)%1f%(worktreepath)",
+            "refs/heads",
+        ])?;
+        Ok(text
             .lines()
-            .map(str::to_owned)
-            .filter(|b| !b.is_empty())
+            .filter_map(|line| {
+                let (name, at) = line.split_once('\u{1f}').unwrap_or((line, ""));
+                let elsewhere = !at.is_empty() && !same_folder(Path::new(at), &self.root);
+                (!name.is_empty()).then(|| GitBranch {
+                    name: name.to_owned(),
+                    worktree: elsewhere.then(|| at.to_owned()),
+                })
+            })
             .collect())
     }
 
@@ -531,7 +779,25 @@ impl Repo {
 
     /// Does what the user clicked; answers what git said.
     pub fn act(&self, act: &GitAct) -> Result<String, String> {
+        if self.other
+            && !matches!(
+                act,
+                GitAct::Stage { .. }
+                    | GitAct::Unstage { .. }
+                    | GitAct::StageAll
+                    | GitAct::UnstageAll
+                    | GitAct::Commit { .. }
+            )
+        {
+            return Err(
+                "In another worktree the git pane only stages, unstages and commits.".into(),
+            );
+        }
         let done = match act {
+            GitAct::RemoveWorktree { path, ignored } => return self.remove(path, ignored),
+            GitAct::PruneWorktrees => {
+                self.run(&["worktree", "prune", "--verbose", "--expire", "now"])?
+            }
             GitAct::Stage { paths } => {
                 let paths = checked_paths(paths)?;
                 let mut args = vec!["add", "--"];
@@ -613,6 +879,57 @@ impl Repo {
         args.extend(paths);
         self.run(&args)
     }
+}
+
+/// `path` as Windows resolves it, or as it is when it cannot be.
+fn resolved(path: &Path) -> PathBuf {
+    path.canonicalize().unwrap_or_else(|_| path.to_path_buf())
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    resolved(a) == resolved(b)
+}
+
+/// `git worktree list --porcelain -z`: a record's lines end in a NUL each, the record in one more.
+/// The first is the main worktree; a bare repository's has no files, so it is left out.
+fn parse_worktrees(text: &str) -> Vec<GitWorktree> {
+    let mut all = Vec::new();
+    for (i, record) in text.split("\0\0").enumerate() {
+        let mut tree = GitWorktree {
+            path: String::new(),
+            branch: None,
+            head: None,
+            main: i == 0,
+            here: false,
+            locked: false,
+            missing: false,
+            changes: None,
+        };
+        let mut bare = false;
+        for line in record.split('\0') {
+            let (key, value) = line.split_once(' ').unwrap_or((line, ""));
+            match key {
+                "worktree" => tree.path = value.to_owned(),
+                "HEAD" => tree.head = Some(value.chars().take(7).collect()),
+                "branch" => {
+                    tree.branch = Some(
+                        value
+                            .strip_prefix("refs/heads/")
+                            .unwrap_or(value)
+                            .to_owned(),
+                    );
+                }
+                "bare" => bare = true,
+                "locked" => tree.locked = true,
+                "prunable" => tree.missing = true,
+                _ => {}
+            }
+        }
+        if !tree.path.is_empty() && !bare {
+            all.push(tree);
+        }
+    }
+    all
 }
 
 /// A path the pane names: relative to the repository and inside it, never an option. `..` and a
@@ -967,6 +1284,19 @@ mod tests {
     fn a_detached_head_or_no_commit_yet_names_no_branch_or_head() {
         let s = parse_status("# branch.oid (initial)\0# branch.head (detached)\0");
         assert_eq!((s.branch, s.head), (None, None));
+    }
+
+    #[test]
+    fn worktrees_read_their_branch_and_state_and_a_bare_repository_is_none() {
+        let text = "worktree C:/r\0bare\0\0worktree C:/w one\0HEAD 1234567890\0branch refs/heads/feature/x\0locked why\0\0worktree C:/gone\0HEAD abcdef0123\0detached\0prunable gone\0\0";
+        let got = parse_worktrees(text);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0].path, "C:/w one");
+        assert_eq!(got[0].branch.as_deref(), Some("feature/x"));
+        assert_eq!(got[0].head.as_deref(), Some("1234567"));
+        assert!(got[0].locked && !got[0].missing && !got[0].main);
+        assert!(got[1].branch.is_none() && got[1].missing && !got[1].locked);
+        assert!(parse_worktrees("worktree C:/r\0HEAD 12\0branch refs/heads/main\0\0")[0].main);
     }
 
     #[test]

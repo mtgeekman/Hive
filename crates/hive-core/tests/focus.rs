@@ -148,6 +148,32 @@ fn a_live_session_beyond_the_newest_shows() {
     assert_eq!(focus.older.len(), 1);
 }
 
+/// 7b.50: what a worktree's removal warns of, whoever started the session.
+#[test]
+fn sessions_running_in_a_folder_are_counted_once_and_unknown_is_not_none_running() {
+    let r = Root::new(2);
+    let mut state = r.open();
+    let awake = |ids: &[&str]| ids.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(state.running_in(KEY, &awake(&[])), None);
+    assert_eq!(state.running_in(KEY, &awake(&["s00"])), Some(1));
+    let agent = |id: &str, cwd: String| Agent {
+        pid: 9,
+        session_id: id.into(),
+        status: "idle".into(),
+        kind: None,
+        cwd: Some(cwd),
+        name: None,
+        started_at_ms: None,
+    };
+    state.set_live(Live::Listed(vec![
+        agent("s00", KEY.into()),
+        agent("deep", format!("{KEY}/sub").to_uppercase()),
+        agent("beside", format!("{KEY}-2")),
+    ]));
+    assert_eq!(state.running_in(KEY, &awake(&["s00"])), Some(2));
+    assert_eq!(state.running_in("Q:/nowhere", &awake(&["s00"])), Some(0));
+}
+
 #[test]
 fn cells_are_saved_and_a_swap_survives_a_restart() {
     let r = Root::new(3);

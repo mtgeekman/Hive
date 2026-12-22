@@ -398,6 +398,133 @@
   cursor: default;
 }
 
+/* The worktrees (7b.50): the menu spans the pane, since a worktree's folder is a long path. */
+.git-head {
+  position: relative;
+}
+
+.git-trees {
+  top: 100%;
+  left: 8px;
+  right: 8px;
+  max-height: 60vh;
+  overflow: auto;
+}
+
+.git-trees ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.git-trees li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.git-tree {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 2px 8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.git-tree:hover:not(:disabled) {
+  background: var(--hover-ground);
+}
+
+.git-tree:disabled {
+  cursor: default;
+}
+
+.git-tree[aria-current="true"] {
+  background: var(--hover-ground);
+}
+
+.git-tree-name {
+  overflow-wrap: anywhere;
+}
+
+.git-tree-path {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.git-tree-changed {
+  color: var(--accent);
+}
+
+.git-branch-menu > .git-tree-clear {
+  margin-top: 4px;
+  border-top: 1px solid var(--edge);
+  border-radius: 0 0 5px 5px;
+}
+
+.git-tree-remove {
+  gap: 8px;
+  padding: 10px;
+}
+
+.git-tree-remove p,
+.git-tree-note {
+  margin: 0;
+}
+
+.git-tree-remove .git-path,
+.git-tree-note .git-path {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.git-tree-warn {
+  color: var(--coral);
+}
+
+.git-trees .git-tree-ignored {
+  max-height: 160px;
+  overflow: auto;
+  padding: 6px 8px;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  font-size: 12px;
+}
+
+.git-tree-ignored li {
+  overflow-wrap: anywhere;
+}
+
+.git-tree-buttons {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.git-tree-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--edge);
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.git-tree-note .button {
+  flex: none;
+}
+
 .git-new-branch {
   display: flex;
   gap: 6px;

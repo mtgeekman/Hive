@@ -9,15 +9,20 @@
 // Fetch, Pull and Push reach origin only on the user's click (pillar 3 amendment 2026-11-11); the
 // acts write the repository only on the user's click (pillar 1 amendment 2026-11-11). Pull is
 // fast-forward only, Push makes a new branch's upstream on origin, Commit takes only what is staged.
+//
+// Since 7b.50 the Worktrees menu shows the repository's other worktrees, and picking one has the
+// pane show that one, to stage, unstage and commit in; the chat and the terminal stay in the
+// project's folder (pillar 1 amendment 2026-12-22).
 
 import { openRowMenu } from "../chat/RowMenu";
-import { type CSSProperties, useCallback, useEffect, useState } from "react";
+import { type CSSProperties, useCallback, useEffect, useRef, useState } from "react";
 import { GitGrip } from "../chat/PreviewGrip";
 import { useNow } from "../clock";
+import { useQuickMenu } from "../chrome/quickMenu";
 import { Tip } from "../chrome/Tip";
-import { type GitAct, type GitCommit, type GitCommitDetail, type GitDiff, type GitFile, type GitStatus, type GitTag, PREVIEW_WIDTH_DEFAULT } from "../generated/core";
+import { type GitAct, type GitBranch, type GitCommit, type GitCommitDetail, type GitDiff, type GitFile, type GitRemoval, type GitStatus, type GitTag, type GitWorktree, PREVIEW_WIDTH_DEFAULT } from "../generated/core";
 import { errorText, ipc } from "../ipc";
-import { useHive } from "../store";
+import { gitKey, useHive } from "../store";
 
 /** What the pane shows: the changes, the history, or a file's diff opened from either. */
 type Shown =
@@ -64,7 +69,55 @@ function Counts({ file }: { file: GitFile }) {
   );
 }
 
+/** What git said of the last act, or why it failed. */
+type Said = { text: string; failed: boolean };
+
 export function GitPane({ root }: { root: string }) {
+  // The other worktree shown, if any; the project's own folder otherwise.
+  const [worktree, setWorktree] = useState<string | null>(null);
+  // Here, not in the repository's pane, so what git said of a removal outlives the pane removed.
+  const [said, setSaid] = useState<Said | null>(null);
+  // Each one's unsent commit message, so a look at another worktree loses none.
+  const [messages, setMessages] = useState<Record<string, string>>({});
+  // Commit… in the header's Git menu means the project's own folder.
+  const commitAsked = useHive((s) => s.gitCommitPending !== null);
+  if (commitAsked && worktree !== null) {
+    setWorktree(null);
+    setSaid(null);
+  }
+  const at = worktree ?? "";
+  return (
+    <RepoPane
+      key={at}
+      root={root}
+      worktree={worktree}
+      onWorktree={setWorktree}
+      said={said}
+      setSaid={setSaid}
+      message={messages[at] ?? ""}
+      setMessage={(m) => setMessages((all) => ({ ...all, [at]: m }))}
+    />
+  );
+}
+
+function RepoPane({
+  root,
+  worktree,
+  onWorktree,
+  said,
+  setSaid,
+  message,
+  setMessage,
+}: {
+  root: string;
+  worktree: string | null;
+  onWorktree: (path: string | null) => void;
+  said: Said | null;
+  setSaid: (said: Said | null) => void;
+  message: string;
+  setMessage: (m: string) => void;
+}) {
+  const key = gitKey(root, worktree);
   // The room's width, which the preview and the agents pane keep too: they take turns there.
   const [dragged, setDragged] = useState<number | null>(null);
   const keptWidth = useHive((s) => s.settings?.previewWidth ?? null);
@@ -73,7 +126,7 @@ export function GitPane({ root }: { root: string }) {
   const now = useNow();
   // The repository as last read, by this pane, the Git button's menu or the dock (7b.36): one
   // read for all three. None until a first read ends.
-  const repo = useHive((s) => s.gitRepos[root]);
+  const repo = useHive((s) => s.gitRepos[key]);
   const status = repo?.status;
   const readGit = useHive((s) => s.readGit);
   const [shown, setShown] = useState<Shown>({ kind: "changes" });
@@ -90,8 +143,6 @@ export function GitPane({ root }: { root: string }) {
     gitCommitTaken();
   }, [commitAsked, status, shown, gitCommitTaken]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [said, setSaid] = useState<{ text: string; failed: boolean } | null>(null);
-  const [message, setMessage] = useState("");
   const [branchMenu, setBranchMenu] = useState(false);
   // This pane's own reads of the repository (as it shows, at a focus, after an act, on its
   // refresh) that moved none of `logKey`'s parts. With those parts, it is what the History tab reads
@@ -101,16 +152,16 @@ export function GitPane({ root }: { root: string }) {
   const [reads, setReads] = useState(0);
 
   const read = useCallback(async () => {
-    const was = logKey(useHive.getState().gitRepos[root]?.status);
-    const why = await readGit(root);
+    const was = logKey(useHive.getState().gitRepos[key]?.status);
+    const why = await readGit(root, worktree);
     if (why === null) {
-      if (logKey(useHive.getState().gitRepos[root]?.status) === was) setReads((n) => n + 1);
+      if (logKey(useHive.getState().gitRepos[key]?.status) === was) setReads((n) => n + 1);
       return;
     }
     setSaid({ text: why, failed: true });
     // The commit box will not come: a Commit… ask goes (re-review RR1).
     if (useHive.getState().gitCommitPending !== null) useHive.getState().gitCommitTaken();
-  }, [root, readGit]);
+  }, [root, worktree, key, readGit, setSaid]);
 
   // An ask reaching a pane with no repository read (its last read failed) reads again now, so it
   // is taken or dropped at once, not at the window's next focus (third round T1).
@@ -135,14 +186,17 @@ export function GitPane({ root }: { root: string }) {
     setSaid(null);
     let ok = true;
     try {
-      const text = await ipc().gitAct(root, what);
+      // A worktree is removed, and the gone ones cleared, from the project's own.
+      const own = what.kind === "removeWorktree" || what.kind === "pruneWorktrees";
+      const text = await ipc().gitAct(root, what, own ? null : worktree);
       if (text.trim()) setSaid({ text: text.trim(), failed: false });
     } catch (e) {
       ok = false;
       setSaid({ text: errorText(e), failed: true });
     }
     setBusy(null);
-    await read();
+    if (ok && what.kind === "removeWorktree" && what.path === worktree) onWorktree(null);
+    else await read();
     return ok;
   };
 
@@ -156,7 +210,9 @@ export function GitPane({ root }: { root: string }) {
       <GitGrip width={width} onDrag={setDragged} />
       <aside className="git-pane" aria-label="Git">
         <header className="git-head">
-          {status ? (
+          {status && worktree !== null ? (
+            <span className="git-title">{status.branch ?? `detached at ${status.head ?? "?"}`}</span>
+          ) : status ? (
             <>
               <span className="git-branch-wrap">
                 <button type="button" className="git-branch" aria-haspopup="menu" aria-expanded={branchMenu} disabled={busy !== null} onClick={() => setBranchMenu(!branchMenu)}>
@@ -200,6 +256,18 @@ export function GitPane({ root }: { root: string }) {
           ) : (
             <span className="git-title">Git</span>
           )}
+          {status !== null && (
+            <WorktreesMenu
+              root={root}
+              shown={worktree}
+              busy={busy !== null}
+              onShow={(path) => {
+                setSaid(null);
+                onWorktree(path);
+              }}
+              onAct={act}
+            />
+          )}
           <span className="git-head-end">
             <Tip text="Read the repository again">
               <button type="button" className="git-icon" aria-label="Read the repository again" disabled={busy !== null} onClick={() => void read()}>
@@ -213,6 +281,24 @@ export function GitPane({ root }: { root: string }) {
             </Tip>
           </span>
         </header>
+        {worktree !== null && (
+          <p className="git-tree-note">
+            <span>
+              Showing the worktree at <span className="git-path">{worktree}</span>. The chat and the terminal stay in the project's folder.
+            </span>
+            <button
+              type="button"
+              className="button"
+              disabled={busy !== null}
+              onClick={() => {
+                setSaid(null);
+                onWorktree(null);
+              }}
+            >
+              Back to the project
+            </button>
+          </p>
+        )}
         {(busy || said) && (
           <p className={`git-said${said?.failed ? " failed" : ""}`} role={said?.failed ? "alert" : "status"}>
             {busy ?? said?.text}
@@ -225,6 +311,7 @@ export function GitPane({ root }: { root: string }) {
         ) : shown.kind === "diff" || shown.kind === "commitDiff" ? (
           <DiffView
             root={root}
+            worktree={worktree}
             shown={shown}
             busy={busy !== null}
             onBack={() => setShown({ kind: shown.kind === "diff" ? "changes" : "history" })}
@@ -242,9 +329,11 @@ export function GitPane({ root }: { root: string }) {
               <button type="button" role="tab" aria-selected={shown.kind === "history"} onClick={() => setShown({ kind: "history" })}>
                 History
               </button>
-              <button type="button" role="tab" aria-selected={shown.kind === "tags"} onClick={() => setShown({ kind: "tags" })}>
-                Tags
-              </button>
+              {worktree === null && (
+                <button type="button" role="tab" aria-selected={shown.kind === "tags"} onClick={() => setShown({ kind: "tags" })}>
+                  Tags
+                </button>
+              )}
             </div>
             {shown.kind === "changes" ? (
               <Changes
@@ -258,7 +347,7 @@ export function GitPane({ root }: { root: string }) {
             ) : shown.kind === "tags" ? (
               <Tags root={root} head={status.head} busy={busy !== null} onAct={act} paneReads={`${reads} ${logKey(status)}`} />
             ) : (
-              <History root={root} reads={`${reads} ${logKey(status)}`} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
+              <History root={root} worktree={worktree} reads={`${reads} ${logKey(status)}`} onOpen={(sha, file) => setShown({ kind: "commitDiff", sha, file })} />
             )}
           </>
         )}
@@ -327,7 +416,7 @@ function BranchMenu({
   onMake: (name: string) => void;
   onClose: () => void;
 }) {
-  const [branches, setBranches] = useState<string[] | null>(null);
+  const [branches, setBranches] = useState<GitBranch[] | null>(null);
   const [name, setName] = useState("");
   useEffect(() => {
     ipc()
@@ -337,8 +426,9 @@ function BranchMenu({
   return (
     <div className="git-branch-menu" role="menu" aria-label="Branches" onKeyDown={(e) => e.key === "Escape" && (e.stopPropagation(), onClose())}>
       {(branches ?? []).map((b) => (
-        <button key={b} type="button" role="menuitemradio" aria-checked={b === current} disabled={b === current} onClick={() => onPick(b)}>
-          {b}
+        <button key={b.name} type="button" role="menuitemradio" aria-checked={b.name === current} disabled={b.name === current || b.worktree !== null} title={b.worktree ?? undefined} onClick={() => onPick(b.name)}>
+          {b.name}
+          {b.worktree !== null && <span className="git-note"> · open in another worktree</span>}
         </button>
       ))}
       <form
@@ -353,6 +443,202 @@ function BranchMenu({
           Make
         </button>
       </form>
+    </div>
+  );
+}
+
+/** A worktree's name for the menu: its branch, or the commit a detached one is at. */
+function treeName(tree: GitWorktree): string {
+  return tree.branch ?? `detached at ${tree.head ?? "?"}`;
+}
+
+function treeState(tree: GitWorktree): string {
+  if (tree.missing) return "folder gone";
+  if (tree.changes === null) return "not readable";
+  return tree.changes === 0 ? "clean" : `${tree.changes} changed`;
+}
+
+/**
+ * The repository's worktrees (7b.50): pick one to have the pane show it, remove a clean one after
+ * a confirmation that lists what git deletes with it, and clear those whose folder is gone. Read
+ * each time it opens, since a session makes and removes them too.
+ */
+function WorktreesMenu({ root, shown, busy, onShow, onAct }: { root: string; shown: string | null; busy: boolean; onShow: (path: string | null) => void; onAct: (act: GitAct, doing: string) => Promise<boolean> }) {
+  const [open, setOpen] = useState(false);
+  const [trees, setTrees] = useState<GitWorktree[] | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [removing, setRemoving] = useState<GitWorktree | null>(null);
+  const box = useRef<HTMLSpanElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const close = (refocus: boolean) => {
+    setOpen(false);
+    setRemoving(null);
+    if (refocus) button.current?.focus();
+  };
+  // Esc goes back from the confirmation to the list, then closes the menu.
+  useQuickMenu(open, box, close, () => {
+    if (removing === null) return false;
+    setRemoving(null);
+    button.current?.focus();
+    return true;
+  });
+  useEffect(() => {
+    if (!open) return;
+    let current = true;
+    ipc()
+      .gitWorktrees(root)
+      .then(
+        (t) => current && (setTrees(t), setProblem(null)),
+        (e: unknown) => current && setProblem(errorText(e)),
+      );
+    return () => {
+      current = false;
+    };
+  }, [open, root]);
+  const gone = trees?.filter((t) => t.missing && !t.locked).length ?? 0;
+  return (
+    <span ref={box}>
+      <Tip text="The repository's worktrees: see, commit in or remove another one">
+        <button ref={button} type="button" className="git-branch" aria-haspopup="menu" aria-expanded={open} disabled={busy} onClick={() => (open ? close(false) : setOpen(true))}>
+          Worktrees
+        </button>
+      </Tip>
+      {open && removing ? (
+        <RemoveWorktree
+          root={root}
+          tree={removing}
+          onKeep={() => {
+            setRemoving(null);
+            button.current?.focus();
+          }}
+          onRemove={(ignored) => {
+            close(false);
+            void onAct({ kind: "removeWorktree", path: removing.path, ignored }, `Removing ${treeName(removing)}…`);
+          }}
+        />
+      ) : (
+        open && (
+          <div className="git-branch-menu git-trees" role="group" aria-label="Worktrees">
+            {problem ? (
+              <p className="git-empty" role="alert">{problem}</p>
+            ) : !trees ? (
+              <p className="git-empty">Reading the worktrees…</p>
+            ) : (
+              <ul>
+                {trees.map((t) => {
+                  const on = t.here ? shown === null : t.path === shown;
+                  return (
+                    <li key={t.path}>
+                      <button
+                        type="button"
+                        className="git-tree"
+                        aria-current={on}
+                        disabled={on || t.missing || t.changes === null}
+                        onClick={() => {
+                          close(false);
+                          onShow(t.here ? null : t.path);
+                        }}
+                      >
+                        <span className="git-tree-name">
+                          {treeName(t)}
+                          <span className="git-note">
+                            {t.here ? " · this project" : ""}
+                            {t.locked ? " · locked" : ""}
+                          </span>
+                        </span>
+                        <span className={t.changes ? "git-tree-changed" : "git-note"}>{treeState(t)}</span>
+                        <span className="git-tree-path" title={t.path}>
+                          {t.path}
+                        </span>
+                      </button>
+                      {!t.main && !t.here && !t.missing && !t.locked && (
+                        <button type="button" className="button" aria-label={`Remove the worktree ${treeName(t)}`} onClick={() => setRemoving(t)}>
+                          Remove…
+                        </button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+            {gone > 0 && (
+              <button
+                type="button"
+                className="git-tree-clear"
+                onClick={() => {
+                  close(false);
+                  void onAct({ kind: "pruneWorktrees" }, "Clearing…");
+                }}
+              >
+                Clear {gone} whose folder is gone
+              </button>
+            )}
+          </div>
+        )
+      )}
+    </span>
+  );
+}
+
+/** Asks before a worktree is removed, naming what git deletes without a word; or says why it may not go. */
+function RemoveWorktree({ root, tree, onKeep, onRemove }: { root: string; tree: GitWorktree; onKeep: () => void; onRemove: (ignored: string[]) => void }) {
+  const [removal, setRemoval] = useState<GitRemoval | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    ipc()
+      .gitRemoval(root, tree.path)
+      .then(
+        (r) => current && setRemoval(r),
+        (e: unknown) => current && setProblem(errorText(e)),
+      );
+    return () => {
+      current = false;
+    };
+  }, [root, tree.path]);
+  return (
+    <div className="git-branch-menu git-trees git-tree-remove" role="alertdialog" aria-label="Remove a worktree">
+      <p>
+        Remove the worktree at <span className="git-path">{tree.path}</span>?
+      </p>
+      {problem ? (
+        <p role="alert" className="git-tree-warn">
+          {problem}
+        </p>
+      ) : !removal ? (
+        <p className="git-note">Looking at what is in it…</p>
+      ) : (
+        <>
+          <p className="git-note">The folder is deleted for good, not to the Recycle Bin.{tree.branch ? ` The branch ${tree.branch} is kept.` : ""}</p>
+          {removal.running !== 0 && (
+            <p className="git-tree-warn">
+              {removal.running === null
+                ? "Hive can't tell whether a session is running in this folder."
+                : `${removal.running} ${removal.running === 1 ? "session is" : "sessions are"} running in this folder.`}
+            </p>
+          )}
+          {removal.ignored.length > 0 && (
+            <>
+              <p>These ignored files are deleted with it:</p>
+              <ul className="git-tree-ignored" aria-label="Ignored files deleted with it">
+                {removal.ignored.map((path) => (
+                  <li key={path}>{path}</li>
+                ))}
+              </ul>
+            </>
+          )}
+        </>
+      )}
+      <div className="git-tree-buttons">
+        <button type="button" className="button" autoFocus onClick={onKeep}>
+          {problem ? "Back" : "Keep it"}
+        </button>
+        {!problem && (
+          <button type="button" className="button danger" disabled={!removal} onClick={() => removal && onRemove(removal.ignored)}>
+            Remove
+          </button>
+        )}
+      </div>
     </div>
   );
 }
@@ -473,7 +759,7 @@ function logKey(status: GitStatus | null | undefined): string {
  * moves what `logKey` holds (`reads` holds both): a branch switch, a pull or a commit changes it
  * (review finding 7), the Git button's menu's acts included (7b.36 re-review RR1).
  */
-function History({ root, reads, onOpen }: { root: string; reads: string; onOpen: (sha: string, file: GitFile) => void }) {
+function History({ root, worktree, reads, onOpen }: { root: string; worktree: string | null; reads: string; onOpen: (sha: string, file: GitFile) => void }) {
   const [log, setLog] = useState<GitCommit[] | null>(null);
   const [picked, setPicked] = useState<string | null>(null);
   const [detail, setDetail] = useState<GitCommitDetail | null>(null);
@@ -485,7 +771,7 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
   useEffect(() => {
     let current = true;
     ipc()
-      .gitLog(root)
+      .gitLog(root, worktree)
       .then(
         (l) => {
           if (!current) return;
@@ -499,7 +785,7 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
     return () => {
       current = false;
     };
-  }, [root, reads]);
+  }, [root, worktree, reads]);
   // Another commit picked shows none of the last one's failure (7b.40 review finding 8).
   const [shownFor, setShownFor] = useState(picked);
   if (shownFor !== picked) {
@@ -511,7 +797,7 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
     if (!picked) return;
     let current = true;
     ipc()
-      .gitCommitDetail(root, picked)
+      .gitCommitDetail(root, picked, worktree)
       .then(
         (d) => {
           if (!current) return;
@@ -523,7 +809,7 @@ function History({ root, reads, onOpen }: { root: string; reads: string; onOpen:
     return () => {
       current = false;
     };
-  }, [root, picked, reads]);
+  }, [root, worktree, picked, reads]);
   if (problem) return <p className="git-empty" role="alert">{problem}</p>;
   if (!log) return <p className="git-empty">Reading the history…</p>;
   if (log.length === 0) return <p className="git-empty">No commits yet.</p>;
@@ -671,12 +957,14 @@ function renamedFrom(file: GitFile): string | null {
 
 function DiffView({
   root,
+  worktree,
   shown,
   busy,
   onBack,
   onStage,
 }: {
   root: string;
+  worktree: string | null;
   shown: Extract<Shown, { kind: "diff" } | { kind: "commitDiff" }>;
   busy: boolean;
   onBack: () => void;
@@ -689,8 +977,8 @@ function DiffView({
     let current = true;
     const asked =
       shown.kind === "diff"
-        ? ipc().gitDiff(root, file.path, shown.staged, file.kind === "?", shown.staged ? renamedFrom(file) : null)
-        : ipc().gitCommitDiff(root, shown.sha, file.path);
+        ? ipc().gitDiff(root, file.path, shown.staged, file.kind === "?", shown.staged ? renamedFrom(file) : null, worktree)
+        : ipc().gitCommitDiff(root, shown.sha, file.path, worktree);
     asked.then(
       (d) => current && setDiff(d),
       (e: unknown) => current && setProblem(errorText(e)),
@@ -698,7 +986,7 @@ function DiffView({
     return () => {
       current = false;
     };
-  }, [root, shown, file]);
+  }, [root, worktree, shown, file]);
   return (
     <div className="git-diff-view">
       <header className="git-diff-head">

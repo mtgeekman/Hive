@@ -1994,6 +1994,32 @@ impl State {
         Ok((PathBuf::from(root), self.root.dir().to_path_buf()))
     }
 
+    /// How many sessions run in `folder` or below it: those `claude agents --json` lists, and of
+    /// Hive's own `awake` ones those started there, whatever their CLI. None when the listing is
+    /// not known, unless some of Hive's own are there (7b.50).
+    pub fn running_in(&self, folder: &str, awake: &[String]) -> Option<u32> {
+        let folder = format!("{}\\", overview::same_path(folder));
+        let inside = |cwd: Option<&str>| {
+            cwd.is_some_and(|cwd| format!("{}\\", overview::same_path(cwd)).starts_with(&folder))
+        };
+        let mut found: HashSet<&str> = awake
+            .iter()
+            .filter(|id| {
+                overview::session_of(&self.index, id).is_some_and(|s| inside(s.cwd.as_deref()))
+            })
+            .map(String::as_str)
+            .collect();
+        let known = match &self.live {
+            Some(crate::live::Live::Listed(agents)) => {
+                let there = agents.iter().filter(|a| inside(a.cwd.as_deref()));
+                found.extend(there.map(|a| a.session_id.as_str()));
+                true
+            }
+            _ => false,
+        };
+        (known || !found.is_empty()).then_some(found.len() as u32)
+    }
+
     /// The key of the project whose folder is `path` (a session's folder), or `path` itself when
     /// no project read so far has it (a new project's first session): what the preview pages are
     /// kept by (Phase 7b.6).

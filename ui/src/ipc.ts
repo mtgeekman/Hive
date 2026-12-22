@@ -14,11 +14,14 @@ import type {
   CodexModels,
   ModelChoice,
   GitAct,
+  GitBranch,
   GitCommit,
   GitCommitDetail,
   GitDiff,
+  GitRemoval,
   GitStatus,
   GitTag,
+  GitWorktree,
   CallRecord,
   Cell,
   Change,
@@ -158,17 +161,21 @@ export interface Ipc {
   taskOutput(session: string, task: string, from: number | null): Promise<TaskOutput>;
   /** The programs on PATH, lowercase without their endings (item 232); `missed` lists PATH again, at most once a minute. */
   pathPrograms(missed: boolean): Promise<string[]>;
-  /** The git pane (item 255): each a run of the user's own git in the repository holding project folder `root`. */
-  gitStatus(root: string): Promise<GitStatus | null>;
+  /** The git pane (item 255): each a run of the user's own git in the repository holding project folder `root`, or in `worktree`, another of its worktrees (7b.50). */
+  gitStatus(root: string, worktree?: string | null): Promise<GitStatus | null>;
   /** `oldPath` is a rename's old path, without which git shows the file as added whole. */
-  gitDiff(root: string, path: string, staged: boolean, untracked: boolean, oldPath: string | null): Promise<GitDiff>;
-  gitLog(root: string): Promise<GitCommit[]>;
-  gitCommitDetail(root: string, sha: string): Promise<GitCommitDetail>;
-  gitCommitDiff(root: string, sha: string, path: string): Promise<GitDiff>;
-  gitBranches(root: string): Promise<string[]>;
+  gitDiff(root: string, path: string, staged: boolean, untracked: boolean, oldPath: string | null, worktree?: string | null): Promise<GitDiff>;
+  gitLog(root: string, worktree?: string | null): Promise<GitCommit[]>;
+  gitCommitDetail(root: string, sha: string, worktree?: string | null): Promise<GitCommitDetail>;
+  gitCommitDiff(root: string, sha: string, path: string, worktree?: string | null): Promise<GitDiff>;
+  gitBranches(root: string): Promise<GitBranch[]>;
+  /** The repository's worktrees, with how much changed in each. */
+  gitWorktrees(root: string): Promise<GitWorktree[]>;
+  /** What removing the worktree at `path` deletes; rejects with why it may not go. */
+  gitRemoval(root: string, path: string): Promise<GitRemoval>;
   gitTags(root: string): Promise<GitTag[]>;
   /** What the user clicked; answers what git said. */
-  gitAct(root: string, act: GitAct): Promise<string>;
+  gitAct(root: string, act: GitAct, worktree?: string | null): Promise<string>;
   /** What Hive remembers across restarts. */
   settings(): Promise<Settings>;
   /** Remembers the tool calls timeline's zoom, in pixels a second. */
@@ -569,14 +576,16 @@ export const tauriIpc: Ipc = {
   skillFindings: (session, job) => invoke("skill_findings", { session, job }),
   taskOutput: (session, task, from) => invoke("task_output", { session, task, from }),
   pathPrograms: (missed) => invoke("path_programs", { missed }),
-  gitStatus: (root) => invoke("git_status", { root }),
-  gitDiff: (root, path, staged, untracked, oldPath) => invoke("git_diff", { root, path, oldPath, staged, untracked }),
-  gitLog: (root) => invoke("git_log", { root }),
-  gitCommitDetail: (root, sha) => invoke("git_commit_detail", { root, sha }),
-  gitCommitDiff: (root, sha, path) => invoke("git_commit_diff", { root, sha, path }),
+  gitStatus: (root, worktree = null) => invoke("git_status", { root, worktree }),
+  gitDiff: (root, path, staged, untracked, oldPath, worktree = null) => invoke("git_diff", { root, worktree, path, oldPath, staged, untracked }),
+  gitLog: (root, worktree = null) => invoke("git_log", { root, worktree }),
+  gitCommitDetail: (root, sha, worktree = null) => invoke("git_commit_detail", { root, worktree, sha }),
+  gitCommitDiff: (root, sha, path, worktree = null) => invoke("git_commit_diff", { root, worktree, sha, path }),
   gitBranches: (root) => invoke("git_branches", { root }),
+  gitWorktrees: (root) => invoke("git_worktrees", { root }),
+  gitRemoval: (root, path) => invoke("git_removal", { root, path }),
   gitTags: (root) => invoke("git_tags", { root }),
-  gitAct: (root, act) => invoke("git_act", { root, act }),
+  gitAct: (root, act, worktree = null) => invoke("git_act", { root, worktree, act }),
   settings: () => invoke("settings"),
   setTimelineZoom: (px) => invoke("set_timeline_zoom", { px }),
   setRailOpen: (open) => invoke("set_rail_open", { open }),
