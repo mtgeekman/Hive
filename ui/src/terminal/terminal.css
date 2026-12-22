@@ -338,7 +338,13 @@
   flex-wrap: wrap;
 }
 
+/* A narrow pane wraps the fetched time to the buttons' line, not Worktrees. */
+.git-head .git-fetched {
+  order: 1;
+}
+
 .git-head-end {
+  order: 2;
   margin-left: auto;
   display: flex;
   gap: 2px;
@@ -463,7 +469,7 @@
 }
 
 .git-tree-changed {
-  color: var(--accent);
+  color: var(--honey);
 }
 
 .git-branch-menu > .git-tree-clear {
