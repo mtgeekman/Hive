@@ -1,7 +1,7 @@
 //! The tools Hive serves its sessions, as Settings lists them for the user (the user's request of
-//! 2026-12-19): each tool's server, a plain line of what it does, the description the model reads
-//! (from the same lists the sessions are served), who is served it, when, and whether it asks the
-//! user. A test holds the plain lines to the tools served, so a tool added without one, or one
+//! 2026-12-19), grouped by what they are for (7b.50): who is served a group and when, and each
+//! tool's plain line of what it does, its server, the description the model reads (from the same
+//! lists the sessions are served) and whether it asks the user. A test holds the plain lines to the tools served, so a tool added without one, or one
 //! gone, fails it.
 
 use serde::Serialize;
@@ -40,6 +40,15 @@ pub enum ToolSwitch {
     Tasks,
 }
 
+/// How often a tool asks the user.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Asks {
+    Never,
+    Sometimes,
+    Always,
+}
+
 /// One tool, as Settings lists it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -49,24 +58,31 @@ pub struct ToolEntry {
     pub plain: String,
     /// The description the model reads.
     pub model: String,
+    /// The server it is on, as a log or a permission rule names it.
+    pub server: String,
     /// Who is served it.
     pub holders: Vec<Holder>,
-    /// The switch it is served under, if any.
-    #[ts(optional = nullable)]
-    pub switch: Option<ToolSwitch>,
-    /// What else it is served only while, in words, if anything.
-    #[ts(optional = nullable)]
-    pub only_while: Option<String>,
-    /// Whether, and when, it asks the user.
-    pub asks: String,
+    pub asks: Asks,
+    /// When it asks the user, in words.
+    pub asks_when: String,
 }
 
-/// One of Hive's tool servers, as Settings lists it.
+/// Hive's tools for one purpose, as Settings lists them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
-pub struct ToolServer {
+pub struct ToolGroup {
     pub name: String,
-    pub about: String,
+    /// Who is served its tools: every holder of any of them.
+    pub holders: Vec<Holder>,
+    /// The switch its tools are served under, if any.
+    #[ts(optional = nullable)]
+    pub switch: Option<ToolSwitch>,
+    /// What else they are served only while, in words, if anything.
+    #[ts(optional = nullable)]
+    pub only_while: Option<String>,
+    /// What else there is to say of them, if anything.
+    #[ts(optional = nullable)]
+    pub note: Option<String>,
     pub tools: Vec<ToolEntry>,
 }
 
@@ -79,15 +95,24 @@ const SESSIONS_AND_CHATS: &[Holder] = &[
 ];
 const AGENTS: &[Holder] = &[Holder::Agent];
 
-const NEVER: &str = "Never.";
-const CARD: &str = "Always, on a card; nothing changes before you accept.";
-const SITE: &str = "Only for a site off this machine, or a file outside the project, on a card.";
+/// How often a tool asks, and when, in words.
+type Ask = (Asks, &'static str);
+
+const NEVER: Ask = (Asks::Never, "Never.");
+const CARD: Ask = (
+    Asks::Always,
+    "Always, on a card; nothing changes before you accept.",
+);
+const SITE: Ask = (
+    Asks::Sometimes,
+    "Only for a site off this machine, or a file outside the project, on a card.",
+);
 
 const AGENTS_WHILE: &str = "a model server is set up in Local models, or Codex or Antigravity is \
                             installed";
 
 /// The preview's tools: (name, plain line, asks).
-const PREVIEW: &[(&str, &str, &str)] = &[
+const PREVIEW: &[(&str, &str, Ask)] = &[
     (
         "navigate",
         "Opens a web address or a file in the project's preview pane.",
@@ -101,12 +126,12 @@ const PREVIEW: &[(&str, &str, &str)] = &[
     (
         "click",
         "Clicks something on the preview page.",
-        "Never, on a page the session may open.",
+        (Asks::Never, "Never, on a page the session may open."),
     ),
     (
         "type",
         "Types into a field on the preview page.",
-        "Never, on a page the session may open.",
+        (Asks::Never, "Never, on a page the session may open."),
     ),
     ("screenshot", "Takes a picture of the preview page.", NEVER),
     (
@@ -122,7 +147,10 @@ const PREVIEW: &[(&str, &str, &str)] = &[
     (
         "run_script",
         "Runs JavaScript in the preview page.",
-        "Never; refused on any page not on this machine.",
+        (
+            Asks::Never,
+            "Never; refused on any page not on this machine.",
+        ),
     ),
     ("list_tabs", "Lists the project's preview tabs.", NEVER),
     (
@@ -139,7 +167,7 @@ const PREVIEW: &[(&str, &str, &str)] = &[
 ];
 
 /// The project's tools: (name, plain line, asks).
-const PROJECT: &[(&str, &str, &str)] = &[
+const PROJECT: &[(&str, &str, Ask)] = &[
     (
         "read_notes",
         "Reads the project's notes and its wiki link.",
@@ -218,7 +246,10 @@ const PROJECT: &[(&str, &str, &str)] = &[
     (
         "start_agent",
         "Starts an agent on another model, in a session of its own you see in a tab.",
-        "The first start in a session, on a card; Always allow there lets the rest go.",
+        (
+            Asks::Sometimes,
+            "The first start in a session, on a card; Always allow there lets the rest go.",
+        ),
     ),
     (
         "agent_status",
@@ -249,7 +280,10 @@ const PROJECT: &[(&str, &str, &str)] = &[
     (
         "update_phase",
         "Renames, moves or changes a phase.",
-        "Only to make a phase active, on a card, unless the project lets sessions skip it.",
+        (
+            Asks::Sometimes,
+            "Only to make a phase active, on a card, unless the project lets sessions skip it.",
+        ),
     ),
     ("add_task", "Adds an item to the task list.", NEVER),
     (
@@ -260,7 +294,7 @@ const PROJECT: &[(&str, &str, &str)] = &[
 ];
 
 /// The agent's tool: (name, plain line, asks).
-const AGENT: &[(&str, &str, &str)] = &[(
+const AGENT: &[(&str, &str, Ask)] = &[(
     "message_parent",
     "Leaves the session that started the agent a message, which it reads when it next checks.",
     NEVER,
@@ -288,87 +322,114 @@ fn list_message() -> Value {
     json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
 }
 
-/// Who a project tool is served to, under which switch, and only while what.
-fn project_access(name: &str) -> (Vec<Holder>, Option<ToolSwitch>, Option<String>) {
-    use crate::project_tools::{CHAT_TOOLS, COMMAND_TOOLS, NOTES_TOOLS};
-    if NOTES_TOOLS.contains(&name) {
-        (SESSIONS.to_vec(), Some(ToolSwitch::Notes), None)
-    } else if COMMAND_TOOLS.contains(&name) {
-        (SESSIONS.to_vec(), Some(ToolSwitch::Commands), None)
-    } else if crate::tasks::TOOLS.contains(&name) {
-        (SESSIONS.to_vec(), Some(ToolSwitch::Tasks), None)
-    } else if crate::agent_runs::TOOLS.contains(&name) {
-        (SESSIONS.to_vec(), None, Some(AGENTS_WHILE.to_owned()))
-    } else if CHAT_TOOLS.contains(&name) {
-        (SESSIONS_AND_CHATS.to_vec(), None, None)
-    } else {
-        (SESSIONS.to_vec(), None, None)
-    }
-}
-
+/// The tools of `server`, in its order, each served to whom `holders` says.
 fn entries(
-    plain: &[(&str, &str, &str)],
+    server: &str,
+    plain: &[(&str, &str, Ask)],
     listed: Vec<(String, String)>,
-    access: impl Fn(&str) -> (Vec<Holder>, Option<ToolSwitch>, Option<String>),
+    holders: impl Fn(&str) -> &'static [Holder],
 ) -> Vec<ToolEntry> {
     plain
         .iter()
-        .map(|(name, line, asks)| {
-            let model = listed
+        .map(|&(name, line, (asks, asks_when))| ToolEntry {
+            name: name.to_owned(),
+            plain: line.to_owned(),
+            model: listed
                 .iter()
                 .find(|(n, _)| n == name)
                 .map(|(_, d)| d.clone())
-                .unwrap_or_default();
-            let (holders, switch, only_while) = access(name);
-            ToolEntry {
-                name: (*name).to_owned(),
-                plain: (*line).to_owned(),
-                model,
-                holders,
-                switch,
-                only_while,
-                asks: (*asks).to_owned(),
-            }
+                .unwrap_or_default(),
+            server: server.to_owned(),
+            holders: holders(name).to_vec(),
+            asks,
+            asks_when: asks_when.to_owned(),
         })
         .collect()
 }
 
-/// Every tool Hive serves, by server.
-pub fn catalog() -> Vec<ToolServer> {
+fn group(name: &str, switch: Option<ToolSwitch>, tools: Vec<ToolEntry>) -> ToolGroup {
+    let mut holders: Vec<Holder> = Vec::new();
+    for &holder in tools.iter().flat_map(|t| &t.holders) {
+        if !holders.contains(&holder) {
+            holders.push(holder);
+        }
+    }
+    ToolGroup {
+        name: name.to_owned(),
+        holders,
+        switch,
+        only_while: None,
+        note: None,
+        tools,
+    }
+}
+
+/// Every tool Hive serves, by what it is for. The project's tools are told apart by the lists that
+/// serve them; one in none of those is an editor's.
+pub fn catalog() -> Vec<ToolGroup> {
+    use crate::project_tools::{CHAT_TOOLS, COMMAND_TOOLS, NOTES_TOOLS};
+    let mut project = entries(
+        crate::project_tools::SERVER,
+        PROJECT,
+        listed(crate::project_tools::handle(&list_message())),
+        |name| {
+            if CHAT_TOOLS.contains(&name) {
+                SESSIONS_AND_CHATS
+            } else {
+                SESSIONS
+            }
+        },
+    );
+    let mut take = |names: &[&str]| -> Vec<ToolEntry> {
+        let (taken, left) = std::mem::take(&mut project)
+            .into_iter()
+            .partition(|t| names.contains(&t.name.as_str()));
+        project = left;
+        taken
+    };
+    let notes = take(&NOTES_TOOLS);
+    let commands = take(&COMMAND_TOOLS);
+    let agents = take(&crate::agent_runs::TOOLS);
+    let tasks = take(&crate::tasks::TOOLS);
     vec![
-        ToolServer {
-            name: crate::preview_tools::SERVER.to_owned(),
-            about: "The preview pane beside a session: opening, reading and using its pages."
-                .to_owned(),
-            tools: entries(
+        group(
+            "Preview pane",
+            Some(ToolSwitch::Preview),
+            entries(
+                crate::preview_tools::SERVER,
                 PREVIEW,
                 listed(crate::preview_tools::handle(&list_message())),
-                |_| (SESSIONS_AND_CHATS.to_vec(), Some(ToolSwitch::Preview), None),
+                |_| SESSIONS_AND_CHATS,
             ),
+        ),
+        group("Notes and links", Some(ToolSwitch::Notes), notes),
+        group("Commands", Some(ToolSwitch::Commands), commands),
+        ToolGroup {
+            note: Some("A chat is served these on the global files only.".to_owned()),
+            ..group("CLAUDE.md, skills and agent files", None, project)
         },
-        ToolServer {
-            name: crate::project_tools::SERVER.to_owned(),
-            about: "What you keep on a project in Hive: its notes and commands, its task list, \
-                    the CLAUDE.md, skills and agents editors, and agents on other models. A chat \
-                    is served only the editors' tools, on the global files."
-                .to_owned(),
-            tools: entries(
-                PROJECT,
-                listed(crate::project_tools::handle(&list_message())),
-                project_access,
-            ),
+        ToolGroup {
+            only_while: Some(AGENTS_WHILE.to_owned()),
+            ..group("Agents on other models", None, agents)
         },
-        ToolServer {
-            name: crate::agent_tools::SERVER.to_owned(),
-            about: "An agent's own tool: a message for the session that started it. A Codex or \
-                    Antigravity agent is served no other of Hive's; a Claude agent on your model \
-                    server started with everything has the preview's and the project's too."
-                .to_owned(),
-            tools: entries(
-                AGENT,
-                listed(crate::agent_tools::handle(&list_message())),
-                |_| (AGENTS.to_vec(), None, None),
+        group("Task list", Some(ToolSwitch::Tasks), tasks),
+        ToolGroup {
+            note: Some(
+                "A Codex or Antigravity agent is served no other of Hive's tools; a Claude agent \
+                 on your model server started with everything has the preview's and the project's \
+                 too."
+                    .to_owned(),
             ),
+            ..group(
+                "An agent's message to its parent",
+                None,
+                entries(
+                    crate::agent_tools::SERVER,
+                    AGENT,
+                    listed(crate::agent_tools::handle(&list_message())),
+                    |_| AGENTS,
+                ),
+            )
         },
     ]
 }
@@ -381,7 +442,7 @@ mod tests {
         list.iter().map(|(n, _)| n.as_str()).collect()
     }
 
-    fn plain_names<'a>(plain: &[(&'a str, &str, &str)]) -> Vec<&'a str> {
+    fn plain_names<'a>(plain: &[(&'a str, &str, Ask)]) -> Vec<&'a str> {
         plain.iter().map(|(n, _, _)| *n).collect()
     }
 
@@ -403,7 +464,7 @@ mod tests {
         for tool in &all {
             assert!(!tool.model.is_empty(), "{} has its description", tool.name);
             assert!(
-                !tool.plain.is_empty() && !tool.asks.is_empty(),
+                !tool.plain.is_empty() && !tool.asks_when.is_empty(),
                 "{}",
                 tool.name
             );
@@ -426,12 +487,19 @@ mod tests {
             assert!(chat.contains(&name), "{name}");
         }
         assert!(!chat.contains(&"read_highlighted") && !chat.contains(&"read_notes"));
-        assert_eq!(find("navigate").switch, Some(ToolSwitch::Preview));
-        assert_eq!(find("read_notes").switch, Some(ToolSwitch::Notes));
-        assert_eq!(find("propose_command").switch, Some(ToolSwitch::Commands));
-        assert_eq!(find("add_task").switch, Some(ToolSwitch::Tasks));
-        assert_eq!(find("list_skills").switch, None);
-        assert!(find("start_agent").only_while.is_some());
+        let of = |name: &str| {
+            catalog()
+                .into_iter()
+                .find(|g| g.tools.iter().any(|t| t.name == name))
+                .unwrap()
+        };
+        assert_eq!(of("navigate").switch, Some(ToolSwitch::Preview));
+        assert_eq!(of("read_notes").switch, Some(ToolSwitch::Notes));
+        assert_eq!(of("propose_command").switch, Some(ToolSwitch::Commands));
+        assert_eq!(of("add_task").switch, Some(ToolSwitch::Tasks));
+        assert_eq!(of("list_skills").switch, None);
+        assert_eq!(of("list_skills").holders, SESSIONS_AND_CHATS);
+        assert!(of("start_agent").only_while.is_some());
         assert!(!find("start_agent").holders.contains(&Holder::Agent));
         assert_eq!(find("message_parent").holders, vec![Holder::Agent]);
         assert_eq!(
@@ -441,5 +509,29 @@ mod tests {
             1,
             "an agent is served only its message"
         );
+    }
+
+    /// Each tool is in the group it is for, and says how often it asks (7b.50).
+    #[test]
+    fn the_groups_hold_every_tool_and_what_asks() {
+        let count = |g: &ToolGroup, asks: Asks| g.tools.iter().filter(|t| t.asks == asks).count();
+        let groups: Vec<(String, usize, usize, usize)> = catalog()
+            .iter()
+            .map(|g| {
+                let (sometimes, always) = (count(g, Asks::Sometimes), count(g, Asks::Always));
+                (g.name.clone(), g.tools.len(), sometimes, always)
+            })
+            .collect();
+        let expected = [
+            ("Preview pane", 12, 2, 0),
+            ("Notes and links", 4, 0, 3),
+            ("Commands", 3, 0, 2),
+            ("CLAUDE.md, skills and agent files", 7, 0, 2),
+            ("Agents on other models", 6, 1, 0),
+            ("Task list", 5, 1, 0),
+            ("An agent's message to its parent", 1, 0, 0),
+        ]
+        .map(|(name, all, sometimes, always)| (name.to_owned(), all, sometimes, always));
+        assert_eq!(groups, expected);
     }
 }

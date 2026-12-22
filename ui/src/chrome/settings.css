@@ -373,45 +373,112 @@
 }
 
 /* Hive's tools (2026-12-19): each server's tools, a switched-off one dimmed. */
-.hive-tools h3 {
-  margin: 18px 0 4px;
+.hive-tools-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin: 10px 0 12px;
 }
 
-.hive-tools-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
+.hive-tools-find input[type="search"] {
+  flex: 1;
+  min-width: 160px;
 }
 
-.hive-tool {
-  padding: 8px 0;
+.hive-tools-find label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hive-tools {
   border-top: 1px solid var(--hairline);
 }
 
-.hive-tool p {
-  margin: 4px 0;
-}
-
-.hive-tool.off {
-  opacity: 0.6;
-}
-
+.hive-tools-head,
 .hive-tool-head {
   display: flex;
-  gap: 10px;
   align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 0;
+  background: transparent;
+  border: 0;
+  text-align: left;
 }
 
-.hive-tool-off {
+.hive-tools-head::before {
+  content: "▸";
+  width: 1em;
+  color: var(--text-muted);
+}
+
+.hive-tools-head[aria-expanded="true"]::before {
+  content: "▾";
+}
+
+.hive-tools-name {
+  font-weight: 600;
+}
+
+.hive-tools-off,
+.hive-tools-tally,
+.hive-tool-asks {
+  flex: none;
   font-size: 0.85em;
   color: var(--text-muted);
 }
 
+.hive-tools-tally,
+.hive-tool-asks {
+  margin-left: auto;
+}
+
+.hive-tools.off > * {
+  opacity: 0.6;
+}
+
+.hive-tools > .settings-note {
+  margin: 0 0 6px 1.6em;
+}
+
+.hive-tools-list {
+  list-style: none;
+  margin: 0 0 12px 1.6em;
+  padding: 0;
+}
+
+.hive-tool-head {
+  padding: 5px 0;
+}
+
+.hive-tool-head:hover {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.hive-tool-name {
+  flex: none;
+  width: 13em;
+}
+
+.hive-tool-plain {
+  min-width: 0;
+  color: var(--text-muted);
+}
+
+.hive-tool-asks.always {
+  color: var(--honey);
+}
+
 .hive-tool-facts {
   display: grid;
-  grid-template-columns: max-content 1fr;
-  gap: 2px 10px;
-  margin: 4px 0;
+  grid-template-columns: 9em 1fr;
+  gap: 6px 10px;
+  margin: 2px 0 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--hairline);
+  border-radius: 8px;
   font-size: 0.9em;
 }
 
@@ -420,11 +487,11 @@
 }
 
 .hive-tool-facts dd {
+  min-width: 0;
   margin: 0;
 }
 
 .hive-tool-model {
-  font-size: 0.9em;
-  color: var(--text-muted);
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

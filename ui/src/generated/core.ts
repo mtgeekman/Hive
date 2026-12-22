@@ -1801,23 +1801,37 @@ plain: string,
  */
 model: string, 
 /**
+ * The server it is on, as a log or a permission rule names it.
+ */
+server: string, 
+/**
  * Who is served it.
+ */
+holders: Array<Holder>, asks: Asks, 
+/**
+ * When it asks the user, in words.
+ */
+asksWhen: string, };
+
+export type Asks = "never" | "sometimes" | "always";
+
+export type ToolGroup = { name: string, 
+/**
+ * Who is served its tools: every holder of any of them.
  */
 holders: Array<Holder>, 
 /**
- * The switch it is served under, if any.
+ * The switch its tools are served under, if any.
  */
 switch?: ToolSwitch | null, 
 /**
- * What else it is served only while, in words, if anything.
+ * What else they are served only while, in words, if anything.
  */
 onlyWhile?: string | null, 
 /**
- * Whether, and when, it asks the user.
+ * What else there is to say of them, if anything.
  */
-asks: string, };
-
-export type ToolServer = { name: string, about: string, tools: Array<ToolEntry>, };
+note?: string | null, tools: Array<ToolEntry>, };
 
 export type ModelSpend = { model: string, micros: number, input: number, output: number, cacheRead: number, cacheCreation: number, };
 

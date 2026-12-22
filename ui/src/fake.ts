@@ -45,7 +45,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, ProjectSpends, SavedFile, Skill, SkillFile, TabsView } from "./generated/core";
+import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, Holder, ProjectSpends, SavedFile, Skill, SkillFile, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -1707,20 +1707,50 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     async toolCatalog() {
       fake.calls.push("toolCatalog");
+      const sessions: Holder[] = ["claude", "codex", "antigravity"];
+      const all: Holder[] = [...sessions, "chat"];
       return [
         {
-          name: "hive-preview",
-          about: "The preview pane beside a session.",
+          name: "Preview pane",
+          holders: all,
+          switch: "preview",
+          onlyWhile: null,
+          note: null,
           tools: [
-            { name: "navigate", plain: "Opens a web address in the preview pane.", model: "Open an http or https address in the preview page.", holders: ["claude", "codex", "antigravity", "chat"], switch: "preview", onlyWhile: null, asks: "Only for a site off this machine, on a card." },
+            { name: "navigate", plain: "Opens a web address in the preview pane.", model: "Open an http or https address in the preview page.", server: "hive-preview", holders: all, asks: "sometimes", asksWhen: "Only for a site off this machine, on a card." },
+            { name: "click", plain: "Clicks something on the preview page.", model: "Click an element.", server: "hive-preview", holders: all, asks: "never", asksWhen: "Never, on a page the session may open." },
           ],
         },
         {
-          name: "hive-project",
-          about: "What you keep on a project in Hive.",
+          name: "Notes and links",
+          holders: sessions,
+          switch: "notes",
+          onlyWhile: null,
+          note: null,
           tools: [
-            { name: "read_notes", plain: "Reads the project's notes.", model: "The user's notes on this project.", holders: ["claude", "codex", "antigravity"], switch: "notes", onlyWhile: null, asks: "Never." },
-            { name: "start_agent", plain: "Starts an agent on another model.", model: "Start an agent on one of list_agent_models' models.", holders: ["claude", "codex", "antigravity"], switch: null, onlyWhile: "a model server is set up", asks: "The first start in a session, on a card." },
+            { name: "read_notes", plain: "Reads the project's notes.", model: "The user's notes on this project.", server: "hive-project", holders: sessions, asks: "never", asksWhen: "Never." },
+            { name: "propose_notes", plain: "Proposes new text for the project's notes.", model: "Propose the whole new text.", server: "hive-project", holders: sessions, asks: "always", asksWhen: "Always, on a card." },
+          ],
+        },
+        {
+          name: "CLAUDE.md, skills and agent files",
+          holders: all,
+          switch: null,
+          onlyWhile: null,
+          note: "A chat is served these on the global files only.",
+          tools: [
+            { name: "list_skills", plain: "Lists your skills.", model: "The user's skills.", server: "hive-project", holders: all, asks: "never", asksWhen: "Never." },
+            { name: "read_highlighted", plain: "Reads the text you highlighted.", model: "The highlighted text.", server: "hive-project", holders: sessions, asks: "never", asksWhen: "Never." },
+          ],
+        },
+        {
+          name: "Agents on other models",
+          holders: sessions,
+          switch: null,
+          onlyWhile: "a model server is set up",
+          note: null,
+          tools: [
+            { name: "start_agent", plain: "Starts an agent on another model.", model: "Start an agent on one of list_agent_models' models.", server: "hive-project", holders: sessions, asks: "sometimes", asksWhen: "The first start in a session, on a card." },
           ],
         },
       ];

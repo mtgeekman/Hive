@@ -1593,7 +1593,7 @@ pub fn third_party_notices() -> &'static str {
 /// Every tool Hive serves its sessions, for Settings' Hive's tools (the user's request of
 /// 2026-12-19).
 #[tauri::command]
-pub fn tool_catalog() -> Vec<hive_core::tool_catalog::ToolServer> {
+pub fn tool_catalog() -> Vec<hive_core::tool_catalog::ToolGroup> {
     hive_core::tool_catalog::catalog()
 }
 

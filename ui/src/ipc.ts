@@ -60,7 +60,7 @@ import type {
   ToolDetail,
   ElicitReply,
 } from "./generated/core";
-import type { ToolServer } from "./generated/core";
+import type { ToolGroup } from "./generated/core";
 
 /**
  * The `close-asked` event: what closing Hive now would stop that the user should agree to. A turn
@@ -356,7 +356,7 @@ export interface Ipc {
   setSubTabs(key: string, shown: boolean): Promise<Settings>;
   thirdPartyNotices(): Promise<string>;
   /** Every tool Hive serves its sessions, for Settings' Hive's tools (2026-12-19). */
-  toolCatalog(): Promise<ToolServer[]>;
+  toolCatalog(): Promise<ToolGroup[]>;
   dismissNotice(notice: string): Promise<Overview>;
   /** Where a plain click on a chat link opens it. */
   setLinkClick(click: LinkClick): Promise<Settings>;
