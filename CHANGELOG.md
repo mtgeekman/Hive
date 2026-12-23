@@ -3,6 +3,30 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.25.0 (2026-12-22)
+
+Hive 0.25.0 tells a session when an agent it started finishes, fails or needs permission, shows your repository's other worktrees, and can say in words what a command does.
+
+- **Hive messages the session that started an agent** when the agent's turn ends, with its reply (up to 2,000 characters), or why it failed, a spent usage limit included. An agent waiting for permission is reported too: at once where that session decides, else after 30 seconds. The session no longer has to keep checking
+- **Worktrees in the git pane**: a menu lists the repository's other worktrees with their branch and changes. Pick one to stage and commit in it, remove a clean one after a confirmation listing the ignored files that go with it, or clear entries whose folder is gone. Never by force, and Hive makes none
+- **What a command does, in words**: Describe on a command's row shows the agent's own description. Explain, there and on a permission card, asks one of your local models, only on your click. Pick the model in Settings › Local models
+- **Settings › Hive's tools** is grouped by what the tools are for, with a search and a switch for only those that ask you
+- **Codex agents set to sandboxed** no longer ask at first: an agent checks that the Windows sandbox is set up before it starts
+- **Agents and shells that had stopped** no longer show as running after a session's process restarted
+- **A new subagent's tab** no longer opens on a run of messages copied from its parent session: they fold into one Background row
+- The selected view, command and Instructions tab show their border colour again
+- Tested on Claude Code 2.1.356, Codex 0.179.0 and Antigravity 1.6.2
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332, 2.1.346, 2.1.353 and 2.1.356, and shows a banner on any other version. It is tested on Codex 0.167.2, 0.169.0, 0.177.3 and 0.179.0, and on Antigravity 1.5.18, 1.5.21, 1.5.23, 1.5.24, 1.5.30, 1.6.1 and 1.6.2.
+
 ## 0.24.0 (2026-12-19)
 
 Hive 0.24.0 lets the session that started an agent answer its requests and hear from it, and lists Hive's own tools in Settings.
