@@ -23,6 +23,7 @@ pub const TESTED: &[Version] = &[
     Version::new(2, 1, 332),
     Version::new(2, 1, 346),
     Version::new(2, 1, 353),
+    Version::new(2, 1, 356),
 ];
 
 /// How long `claude --version` may take before Hive gives up on it.

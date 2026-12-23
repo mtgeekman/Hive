@@ -73,7 +73,8 @@ fn a_background_shell_ends_with_its_notification() {
             "2.1.325" => "baqatcxu3",
             "2.1.332" => "bafx2jkwf",
             "2.1.346" => "bapfm82ja",
-            _ => "ba4f54i1u",
+            "2.1.353" => "ba4f54i1u",
+            _ => "b2viufp6s",
         };
         assert_eq!(job.task.as_deref(), Some(task), "{version}");
     });
@@ -108,7 +109,8 @@ fn a_monitor_is_a_background_shell() {
             "2.1.325" => "b4wc5gu93",
             "2.1.332" => "bdxp1nye9",
             "2.1.346" => "bejkbe4pm",
-            _ => "b0gsvl13j",
+            "2.1.353" => "b0gsvl13j",
+            _ => "bsjd1e1om",
         };
         assert_eq!(job.task.as_deref(), Some(task), "{version}");
     });
