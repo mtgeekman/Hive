@@ -1,7 +1,7 @@
 //! The owner task: the process driver, every child, the check before a resume, and the timers
 //! (Hive's request timeouts, transcript follow-ups, the warm pool).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -109,6 +109,11 @@ struct Run {
     /// The requests its parent was shown, by request id (phase-close review finding 3): a wait
     /// returns early only for one it was not.
     shown: BTreeSet<String>,
+    /// What its parent last gave it to do has no end the parent was told of (7b.50): Hive tells it
+    /// once, by a message, unless a wait's answer does. A turn the user started is not one.
+    owed: bool,
+    /// Since when it waits on the user, and whether its parent was told so (7b.50).
+    asking: Option<(Instant, bool)>,
 }
 
 /// A parent's agent call that waits on the agent's reply.
@@ -1848,6 +1853,7 @@ impl Owner {
                 .and_then(|()| self.message_agent(&agent, text, now))
             {
                 Ok(message) if wait.is_some() => {
+                    self.owe(&agent);
                     let chars = wait.unwrap_or(agent_runs::REPLY_CHARS);
                     self.wait_on(
                         &agent,
@@ -1860,11 +1866,10 @@ impl Owner {
                     return;
                 }
                 Ok(_) => {
+                    self.owe(&agent);
                     // Its list shows it running again at once (re-review RR4).
                     self.settle_runs(now);
-                    Ok(format!(
-                        "Sent to agent {agent}. Read its reply with agent_status, or wait with message_agent's wait."
-                    ))
+                    Ok(format!("Sent to agent {agent}. {}", agent_runs::TOLD_LATER))
                 }
                 Err(why) => Err(why),
             },
@@ -2184,6 +2189,8 @@ impl Owner {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
+                owed: true,
+                asking: None,
             },
         );
         let entry = self.entry(parent)?;
@@ -2223,26 +2230,62 @@ impl Owner {
         if let Some(run) = self.runs.get_mut(agent) {
             run.stopped = false;
         }
+        self.prompt_session(agent, text, now)
+    }
+
+    /// `agent`'s parent has given it something to do, whose end the parent is told of (7b.50).
+    fn owe(&mut self, agent: &str) {
+        if let Some(run) = self.runs.get_mut(agent) {
+            run.owed = true;
+        }
+    }
+
+    /// Tells `parent` by a message how its agents stand (7b.50, the user's request of 2026-12-22):
+    /// an idle session takes a turn on it, a busy one takes it as any message sent then. One with
+    /// no process is not started for it: its list and `agent_status` have the same.
+    fn tell(&mut self, parent: &str, news: &str, now: Instant) {
+        let awake = self.entries.get(parent).is_some_and(|e| {
+            matches!(
+                e.live.state.process,
+                Process::Live { .. } | Process::Starting
+            )
+        });
+        if !awake || self.restarting(parent) {
+            return;
+        }
+        if let Err(why) = self.prompt_session(parent, agent_runs::told_text(news), now) {
+            eprintln!("hive: a session was not told of its agent: {why}");
+        }
+    }
+
+    /// Sends `session`, whose process runs or starts, a message in its engine's terms. The id it
+    /// went with.
+    fn prompt_session(
+        &mut self,
+        session: &str,
+        text: String,
+        now: Instant,
+    ) -> Result<String, String> {
         let message = super::Outgoing {
             uuid: agent_runs::new_session_id(),
             text,
             attachments: Vec::new(),
         };
-        let entry = self.entry(agent)?;
+        let entry = self.entry(session)?;
         if let Some(codex) = entry.codex.as_mut() {
             let effects = codex.prompt(&mut entry.live, &message.uuid, &message.text, now);
-            self.apply_codex(agent, effects);
+            self.apply_codex(session, effects);
             return Ok(message.uuid);
         }
         // An Antigravity agent's message is agy's prompt (7b.39 review finding 1).
         if let Some(agy) = entry.agy.as_mut() {
             let blocks = vec![hive_protocol::acp::PromptBlock::Text(message.text)];
             let effects = agy.prompt(&mut entry.live, &message.uuid, blocks, now);
-            self.apply_agy(agent, effects);
+            self.apply_agy(session, effects);
             return Ok(message.uuid);
         }
         let effects = entry.live.prompt(message.input(), now);
-        self.apply(agent, effects);
+        self.apply(session, effects);
         Ok(message.uuid)
     }
 
@@ -2371,6 +2414,8 @@ impl Owner {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
+                owed: true,
+                asking: None,
             },
         );
         let entry = self.entry(parent)?;
@@ -2467,6 +2512,8 @@ impl Owner {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
+                owed: true,
+                asking: None,
             },
         );
         let entry = self.entry(parent)?;
@@ -2587,6 +2634,10 @@ impl Owner {
         let Some(start) = self.codex_starts.remove(draft) else {
             return;
         };
+        // The answer below tells its parent (7b.50).
+        if let Some(run) = self.runs.get_mut(draft) {
+            run.owed = false;
+        }
         let engine = if start.agy { "Antigravity" } else { "Codex" };
         let text = format!("The {engine} agent could not start: {why}");
         self.answer_run(
@@ -2767,6 +2818,8 @@ impl Owner {
             .collect();
         let mut answers = Vec::new();
         let mut views = Vec::new();
+        // What each parent is told by a message (7b.50), its agents' news in one.
+        let mut news: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (agent, run) in &mut self.runs {
             let Some(entry) = self.entries.get(agent) else {
                 continue;
@@ -2814,6 +2867,7 @@ impl Owner {
                 .contains(agent)
                 .then(|| agent_runs::asks_text(&fresh))
                 .flatten();
+            let mut answered = false;
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
                 // The answer lists the requests only from the branch below (re-review 3).
@@ -2850,6 +2904,7 @@ impl Owner {
                     // What it wrote goes with whichever answer goes first (review finding 2), and
                     // the requests it named are shown.
                     Some(text) => {
+                        answered = true;
                         if lists {
                             run.shown.extend(fresh.iter().map(|c| c.request_id.clone()));
                         }
@@ -2858,6 +2913,60 @@ impl Owner {
                         answers.push((run.parent.clone(), wait, text));
                     }
                     None => run.waiting.push(wait),
+                }
+            }
+            if state != AgentState::Waiting {
+                run.asking = None;
+            }
+            // A start not answered yet tells its parent by its answer.
+            if !run.owed || self.codex_starts.contains_key(agent) {
+                continue;
+            }
+            match state {
+                AgentState::Running => {}
+                AgentState::Waiting => {
+                    let (since, told) = *run.asking.get_or_insert((now, false));
+                    // A wait has its own answer.
+                    if !run.waiting.is_empty() || answered {
+                        continue;
+                    }
+                    if let Some(asks) = asks.as_deref() {
+                        run.shown.extend(fresh.iter().map(|c| c.request_id.clone()));
+                        run.asking = Some((since, true));
+                        news.entry(run.parent.clone())
+                            .or_default()
+                            .push(agent_runs::asks_wait_text(agent, asks));
+                    } else if !told
+                        && deciding.contains(agent)
+                        && agent_runs::asks_text(&live.state.cards).is_some()
+                    {
+                        // agent_status listed it: the parent knows.
+                        run.asking = Some((since, true));
+                    } else if !told
+                        && now.saturating_duration_since(since) >= agent_runs::ASKING_TOLD_AFTER
+                    {
+                        run.asking = Some((since, true));
+                        news.entry(run.parent.clone())
+                            .or_default()
+                            .push(agent_runs::asks_user_text(agent));
+                    }
+                }
+                AgentState::Done | AgentState::Failed | AgentState::Stopped => {
+                    run.owed = false;
+                    // Its parent stopped it, or read its end as a wait's answer.
+                    if run.stopped || answered {
+                        continue;
+                    }
+                    let text = agent_runs::reply_text(
+                        agent,
+                        reply.map(|(r, _)| r.as_str()),
+                        failed,
+                        agent_runs::TOLD_CHARS,
+                    );
+                    let wrote = run.inbox.take_text().unwrap_or_default();
+                    news.entry(run.parent.clone())
+                        .or_default()
+                        .push(format!("{text}{wrote}"));
                 }
             }
         }
@@ -2876,6 +2985,9 @@ impl Owner {
         }
         for (parent, wait, text) in answers {
             self.answer_run(&parent, &wait.request_id, &wait.id, Outcome::Text(text));
+        }
+        for (parent, news) in news {
+            self.tell(&parent, &news.join("\n\n"), now);
         }
     }
 
@@ -3142,8 +3254,10 @@ impl Owner {
         if now.saturating_duration_since(self.last_pool) >= POOL_EVERY {
             self.pool(now);
         }
-        // The tick settles only while a wait may run out of time.
-        if self.runs.values().any(|r| !r.waiting.is_empty()) {
+        // The tick settles only while a wait may run out of time, or an agent's on the user is yet
+        // to be told of (7b.50).
+        let due = |r: &Run| !r.waiting.is_empty() || r.asking.is_some_and(|(_, told)| !told);
+        if self.runs.values().any(due) {
             self.settle_runs(now);
         }
     }
@@ -3299,7 +3413,10 @@ impl Owner {
         if entry.agy.as_ref().is_some_and(AgySession::waiting) {
             return None;
         }
-        Some(entry.live.slot())
+        let mut slot = entry.live.slot();
+        // An agent whose end it is yet to be told of runs on as a background job does (7b.50).
+        slot.jobs |= self.runs.values().any(|r| r.owed && r.parent == session);
+        Some(slot)
     }
 
     /// Sends every changed state to the shell and the handle.
@@ -4968,6 +5085,8 @@ mod agent_tests {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
+                owed: true,
+                asking: None,
             },
         );
         let mut agent = LiveSession::new("a", Instant::now());
@@ -5454,6 +5573,8 @@ mod agent_tests {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
+                owed: true,
+                asking: None,
             },
         );
         r.call(
@@ -6551,6 +6672,239 @@ mod agent_tests {
             .cards
             .push(card);
         agent
+    }
+
+    /// The parent's process shown as up: what Hive tells it is among the messages it was sent.
+    fn wake_parent(r: &mut Rig) {
+        r.owner
+            .entries
+            .get_mut("parent")
+            .unwrap()
+            .live
+            .state
+            .process = Process::Live {
+            pid: 1,
+            since_ms: 0,
+        };
+    }
+
+    fn told(r: &Rig) -> Vec<String> {
+        let sent = &r.owner.entries["parent"].live.state.sent;
+        sent.iter().map(|s| s.text.clone()).collect()
+    }
+
+    /// Runs the agents' events until the parent is told something.
+    async fn until_told(r: &mut Rig) -> String {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+        while told(r).is_empty() {
+            let event = tokio::time::timeout_at(deadline, r.events.recv())
+                .await
+                .expect("timed out before the parent was told")
+                .expect("the driver runs");
+            r.owner.child_event(event);
+        }
+        told(r).remove(0)
+    }
+
+    /// 7b.50 (the user's request of 2026-12-22): a session that did not wait is told by Hive when
+    /// its agent's turn ends, with the agent's id and its reply, once.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_is_told_when_its_codex_agent_ends() {
+        let mut r = rig_with(Some("c01-text"));
+        wake_parent(&mut r);
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        let text = until_told(&mut r).await;
+        assert!(text.starts_with("[From Hive, not the user"), "{text}");
+        assert!(
+            text.contains(&format!("Agent {C01_THREAD} replied:")),
+            "{text}"
+        );
+        let started = r.answer("s1").unwrap();
+        assert!(started.contains("Hive messages you"), "{started}");
+        // A turn after it that the parent did not ask for (the user's, in the agent's tab).
+        r.owner.settle_runs(Instant::now());
+        let entry = r.owner.entries.get_mut(C01_THREAD).unwrap();
+        entry.live.state.turns += 1;
+        entry.live.last_reply = Some(("To the user.".into(), false));
+        r.owner.settle_runs(Instant::now());
+        assert_eq!(told(&r).len(), 1, "told once: {:?}", told(&r));
+        r.owner.stop(C01_THREAD, Instant::now());
+    }
+
+    /// The same for an Antigravity agent and one on the user's own server.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_is_told_when_its_agy_or_local_agent_ends() {
+        let mut r = rig_both(None, Some("a02-text"));
+        wake_parent(&mut r);
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let text = until_told(&mut r).await;
+        let agent = r.agent();
+        assert!(text.contains(&agent), "{text}");
+        r.owner.stop(&agent, Instant::now());
+
+        let mut r = rig();
+        wake_parent(&mut r);
+        r.call_start("s1", r.start(false)).await;
+        let agent = r.agent();
+        r.owner.stop(&agent, Instant::now());
+        r.owner.settle_runs(Instant::now());
+        assert_eq!(told(&r).len(), 1, "one that ends in the user's hands too");
+        assert!(told(&r)[0].contains(&agent));
+    }
+
+    /// A wait's answer is the word of the end: no message follows it. Nor does one follow the
+    /// parent's own stop.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_that_waited_or_stopped_its_agent_is_not_told() {
+        let mut r = rig_with(Some("c01-text"));
+        wake_parent(&mut r);
+        r.call("s1", codex_start(AgentMode::ReadOnly, true));
+        let text = r.until_answered("s1").await;
+        assert!(text.contains("replied"), "{text}");
+        r.owner.settle_runs(Instant::now());
+        assert_eq!(told(&r), Vec::<String>::new());
+        r.owner.stop(C01_THREAD, Instant::now());
+
+        let mut r = rig();
+        wake_parent(&mut r);
+        r.call_start("s1", r.start(false)).await;
+        let agent = r.agent();
+        r.call("st", AgentRunCall::Stop { id: agent });
+        r.owner.settle_runs(Instant::now());
+        assert_eq!(told(&r), Vec::<String>::new());
+    }
+
+    /// A start that fails says so in its answer alone; one whose call was cancelled has no answer,
+    /// so its parent is told.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_failed_start_is_said_once() {
+        for cancelled in [false, true] {
+            let mut r = rig_with(Some("c01-text"));
+            wake_parent(&mut r);
+            r.call("s1", codex_start(AgentMode::ReadOnly, false));
+            let draft = r.agent();
+            if cancelled {
+                r.owner.drop_waits("parent", Some(&json!(7)));
+            }
+            r.owner
+                .apply_codex(&draft, vec![CodexEffect::Failed("no login".into())]);
+            r.owner.settle_runs(Instant::now());
+            assert_eq!(r.answer("s1").is_some(), !cancelled);
+            let told = told(&r);
+            assert_eq!(told.len(), usize::from(cancelled), "{told:?}");
+            assert!(told.iter().all(|t| t.contains("no login")), "{told:?}");
+        }
+    }
+
+    /// A turn that fails, a spent usage limit say, tells the parent why.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_is_told_why_its_agents_turn_failed() {
+        let mut r = rig_with(Some("c01-text"));
+        wake_parent(&mut r);
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        r.until_answered("s1").await;
+        let entry = r.owner.entries.get_mut(C01_THREAD).unwrap();
+        let ended = json!({"method": "turn/completed", "params": {"threadId": C01_THREAD,
+            "turn": {"id": "t", "status": "failed",
+                "error": {"message": "You've hit your usage limit."}}}});
+        let message = hive_protocol::codex::parse(&ended.to_string());
+        let codex = entry.codex.as_mut().unwrap();
+        let effects = codex.on_message(&mut entry.live, message, Instant::now());
+        r.owner.apply_codex(C01_THREAD, effects);
+        r.owner.settle_runs(Instant::now());
+        let told = told(&r);
+        assert_eq!(told.len(), 1, "{told:?}");
+        assert!(
+            told[0].contains("turn failed:\n\nYou've hit your usage limit."),
+            "{told:?}"
+        );
+        r.owner.stop(C01_THREAD, Instant::now());
+    }
+
+    /// An agent whose session is named, so its start is answered, with a card open.
+    fn named_agent_with_card(r: &mut Rig) -> String {
+        let agent = deciding_agent_with_card(r, "agy-1");
+        r.owner.codex_starts.clear();
+        agent
+    }
+
+    /// An agent that waits on the user tells its parent after a while, once; one whose parent may
+    /// decide tells it at once, with the request, and one the parent was shown says no more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_is_told_its_agent_waits_for_permission() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        wake_parent(&mut r);
+        let agent = named_agent_with_card(&mut r);
+        let now = Instant::now();
+        r.owner.settle_runs(now);
+        r.owner.settle_runs(now);
+        assert_eq!(told(&r).len(), 1, "{:?}", told(&r));
+        assert!(told(&r)[0].contains("request agy-1"), "{:?}", told(&r));
+        r.owner.stop(&agent, now);
+
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        wake_parent(&mut r);
+        let agent = named_agent_with_card(&mut r);
+        r.owner.agents_unasked.clear();
+        r.owner.settle_runs(now);
+        assert!(told(&r).is_empty(), "the user may answer at once");
+        let later = now + agent_runs::ASKING_TOLD_AFTER;
+        r.owner.settle_runs(later);
+        r.owner.settle_runs(later);
+        assert_eq!(told(&r).len(), 1, "{:?}", told(&r));
+        assert!(told(&r)[0].contains("waits on the user"), "{:?}", told(&r));
+        r.owner.stop(&agent, now);
+
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        wake_parent(&mut r);
+        let agent = named_agent_with_card(&mut r);
+        r.call(
+            "q",
+            AgentRunCall::Status {
+                id: agent.clone(),
+                reply_chars: 100,
+            },
+        );
+        r.owner.settle_runs(now);
+        r.owner.settle_runs(later);
+        assert!(
+            told(&r).is_empty(),
+            "agent_status listed it: {:?}",
+            told(&r)
+        );
+        r.owner.stop(&agent, now);
+    }
+
+    /// The tick is what tells of an agent that waits on the user, no line of it coming meanwhile.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_tick_tells_of_an_agent_that_waits_on_the_user() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        wake_parent(&mut r);
+        let agent = named_agent_with_card(&mut r);
+        r.owner.agents_unasked.clear();
+        let since = Instant::now()
+            .checked_sub(agent_runs::ASKING_TOLD_AFTER)
+            .unwrap();
+        r.owner.runs.get_mut(&agent).unwrap().asking = Some((since, false));
+        r.owner.tick();
+        assert_eq!(told(&r).len(), 1, "{:?}", told(&r));
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// A parent with no process is not started to be told; one that has yet to be told keeps its
+    /// process, as one with a background job does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_parent_is_kept_for_its_agents_end_and_never_started_for_it() {
+        let mut r = rig();
+        r.call_start("s1", r.start(false)).await;
+        let agent = r.agent();
+        assert!(r.owner.poolable("parent").unwrap().jobs);
+        r.owner.stop(&agent, Instant::now());
+        r.owner.settle_runs(Instant::now());
+        assert!(told(&r).is_empty());
+        assert!(!r.owner.poolable("parent").unwrap().jobs);
+        let parent = &r.owner.entries["parent"];
+        assert_eq!(parent.live.state.process, Process::Asleep);
     }
 
     /// Re-review 1 (2026-12-20): request ids start again on a new process, so a closed card's id

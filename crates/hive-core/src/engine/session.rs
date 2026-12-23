@@ -322,6 +322,18 @@ impl LiveSession {
         self.working() || self.results_owed > 0 || !self.state.sent.is_empty()
     }
 
+    /// The turn that just ended failed for `why` (a spent usage limit, say): an agent's caller
+    /// reads it with whatever reply had come (7b.50).
+    pub(super) fn failed_for(&mut self, why: &str) {
+        let said = self.last_reply.take().map(|(r, _)| r).unwrap_or_default();
+        let text = if said.trim().is_empty() {
+            why.to_owned()
+        } else {
+            format!("{why}\n\nWhat it had said:\n\n{said}")
+        };
+        self.last_reply = Some((text, true));
+    }
+
     /// The process as the warm pool sees it.
     pub fn slot(&self) -> Slot {
         Slot {

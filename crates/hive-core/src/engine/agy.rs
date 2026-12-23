@@ -591,7 +591,8 @@ impl AgySession {
                 live.state.turns += 1;
                 match error {
                     Some(why) => {
-                        live.state.notice = Some(format!("Antigravity refused the message: {why}"))
+                        live.state.notice = Some(format!("Antigravity refused the message: {why}"));
+                        live.failed_for(&why);
                     }
                     None => {
                         let end = TurnEnd::read(result.as_ref().unwrap_or(&Value::Null));

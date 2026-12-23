@@ -984,7 +984,7 @@ impl CodexSession {
                 // The turn's answer is the session's last reply (7b.30), as a Claude result is.
                 let failed = turn.status.as_deref() == Some("failed");
                 live.last_reply = Some((self.reply.take().unwrap_or_default(), failed));
-                if turn.status.as_deref() == Some("failed") {
+                if failed {
                     let why = turn
                         .error
                         .as_ref()
@@ -992,6 +992,7 @@ impl CodexSession {
                         .and_then(Value::as_str)
                         .unwrap_or("no reason given");
                     live.state.notice = Some(format!("The turn failed: {why}"));
+                    live.failed_for(why);
                 }
                 // The cards were the turn's. So are the MCP questions it asked, each answered
                 // cancelled so its server is not left waiting; one asked outside a turn waits on

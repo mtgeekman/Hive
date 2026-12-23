@@ -286,6 +286,34 @@ fn a11_another_apps_conversation_fails_with_agys_why() {
     assert!(why.contains("belongs to another app"), "{why}");
 }
 
+/// 7b.50: a prompt agy ends with an error (a spent quota, say) leaves why as the session's last
+/// reply, with what had come of its own, which an agent's caller is told.
+#[test]
+fn a_prompt_that_fails_says_why_as_its_reply() {
+    let mut agy = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
+    let mut live = LiveSession::new("draft", Instant::now());
+    let now = Instant::now();
+    let _ = agy.spawned(&mut live, 7);
+    let _ = agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("Say ok".into())],
+        now,
+    );
+    for line in agent_lines("a02-text") {
+        let mut row: Value = serde_json::from_str(&line).unwrap();
+        if row["result"]["stopReason"].is_string() {
+            row = serde_json::json!({"jsonrpc": "2.0", "id": row["id"],
+                "error": {"code": -32000, "message": "Quota exceeded"}});
+        }
+        let _ = agy.on_message(&mut live, parse(&row.to_string()), now);
+    }
+    let (text, failed) = live.last_reply.clone().expect("the turn ended");
+    assert!(failed);
+    assert!(text.contains("Quota exceeded"), "{text}");
+    assert!(text.contains("What it had said:"), "{text}");
+}
+
 /// A request Hive does not serve is refused at once, so no turn waits on it.
 #[test]
 fn an_unserved_request_is_refused() {
