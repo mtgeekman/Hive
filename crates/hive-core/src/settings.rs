@@ -730,8 +730,7 @@ mod tests {
         assert!(!f.git && f.notes && f.commands && f.preview);
     }
 
-    /// 7b.47 (t635): prompt suggestions are off until the user turns them on, and kept; a version
-    /// 32 file reads with them off.
+    /// 7b.50: no server explains commands until the user picks one.
     #[test]
     fn no_server_explains_until_one_is_picked_and_the_pick_is_kept() {
         let dir = tempfile::tempdir().unwrap();
@@ -745,6 +744,8 @@ mod tests {
         assert_eq!(again.settings().explain_server.as_deref(), Some("qwen"));
     }
 
+    /// 7b.47 (t635): prompt suggestions are off until the user turns them on, and kept; a version
+    /// 32 file reads with them off.
     #[test]
     fn prompt_suggestions_are_off_until_turned_on_and_kept() {
         let dir = tempfile::tempdir().unwrap();
