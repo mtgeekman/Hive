@@ -822,6 +822,9 @@ impl CodexSession {
                 if let Some(why) = error {
                     self.running = None;
                     live.state.notice = Some(format!("Codex refused the message: {why}"));
+                    // Its caller reads why, not the reply before it (7b.50 review finding 4).
+                    live.last_reply = None;
+                    live.failed_for(&why);
                     live.state.turn = Turn::Idle;
                     live.changed = true;
                     // A Stop held for it goes with it, and its copy goes as a Claude session's

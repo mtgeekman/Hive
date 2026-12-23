@@ -630,7 +630,7 @@ pub fn started_text(id: &str, server: &LocalServer, mode: AgentMode) -> String {
 }
 
 /// How a parent that does not wait hears of its agent (7b.50).
-pub const TOLD_LATER: &str = "Hive messages you when it finishes, fails or waits for permission: no need to check on it. agent_status reads how it goes.";
+pub const TOLD_LATER: &str = "Hive messages you when it finishes, fails or waits for permission: no need to check on it. agent_status reads how it goes, and any message it leaves you before then.";
 
 /// The most of a reply a message about an agent carries, in characters (7b.50): the parent did not
 /// ask for it just then, and `agent_status` has the rest.
@@ -655,11 +655,25 @@ pub fn asks_user_text(id: &str) -> String {
 }
 
 /// What a wait that ran out answers.
-pub fn still_running_text(id: &str) -> String {
+/// `told`: Hive messages the session at its end, as it does for a task or a message it was given,
+/// not for a compaction (7b.50 review finding 3).
+pub fn still_running_text(id: &str, told: bool) -> String {
     format!(
-        "Agent {id} is still running after {} minutes. {TOLD_LATER}",
-        WAIT_MAX.as_secs() / 60
+        "Agent {id} is still running after {} minutes. {}",
+        WAIT_MAX.as_secs() / 60,
+        if told {
+            TOLD_LATER
+        } else {
+            "Read how it goes later with agent_status."
+        }
     )
+}
+
+/// What a session is told of an agent that ended with what it was given not answered, and the
+/// notice its tab shows, which says why where anything does.
+pub fn ended_text(id: &str, notice: Option<&str>) -> String {
+    let why = notice.map_or(String::new(), |n| format!(" Its tab says: {n}"));
+    format!("Agent {id} ended before it replied.{why}")
 }
 
 /// An agent's reply as an answer carries it, cut at `max` characters.

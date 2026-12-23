@@ -110,10 +110,23 @@ struct Run {
     /// returns early only for one it was not.
     shown: BTreeSet<String>,
     /// What its parent last gave it to do has no end the parent was told of (7b.50): Hive tells it
-    /// once, by a message, unless a wait's answer does. A turn the user started is not one.
-    owed: bool,
+    /// once, by a message, unless a wait's answer does. A turn the user started is not one. The
+    /// agent's turns as it was given: with none ended since, it did not reply (review finding 1).
+    owed: Option<u32>,
     /// Since when it waits on the user, and whether its parent was told so (7b.50).
     asking: Option<(Instant, bool)>,
+    /// Its news waits for its parent's restart (review finding 2).
+    held: bool,
+}
+
+/// Whether a session can be sent a message about its agents (7b.50).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Reach {
+    Now,
+    /// It is restarting.
+    Later,
+    /// It has no process, and is not started to be told: `agent_status` has the same.
+    No,
 }
 
 /// A parent's agent call that waits on the agent's reply.
@@ -1962,6 +1975,8 @@ impl Owner {
             request_id: request.to_owned(),
             choice,
         })?;
+        // The turn goes on by its word, whoever began it.
+        self.owe(agent);
         self.settle_runs(now);
         Ok(format!(
             "Agent {agent}'s request {request} is {}.",
@@ -2189,8 +2204,9 @@ impl Owner {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
-                owed: true,
+                owed: Some(0),
                 asking: None,
+                held: false,
             },
         );
         let entry = self.entry(parent)?;
@@ -2235,26 +2251,28 @@ impl Owner {
 
     /// `agent`'s parent has given it something to do, whose end the parent is told of (7b.50).
     fn owe(&mut self, agent: &str) {
+        let turns = self.entries.get(agent).map_or(0, |e| e.live.state.turns);
         if let Some(run) = self.runs.get_mut(agent) {
-            run.owed = true;
+            run.owed = Some(turns);
         }
     }
 
     /// Tells `parent` by a message how its agents stand (7b.50, the user's request of 2026-12-22):
-    /// an idle session takes a turn on it, a busy one takes it as any message sent then. One with
-    /// no process is not started for it: its list and `agent_status` have the same.
+    /// an idle session takes a turn on it, a busy one takes it as any message sent then. Only one
+    /// in [`Reach::Now`].
     fn tell(&mut self, parent: &str, news: &str, now: Instant) {
-        let awake = self.entries.get(parent).is_some_and(|e| {
-            matches!(
-                e.live.state.process,
-                Process::Live { .. } | Process::Starting
-            )
-        });
-        if !awake || self.restarting(parent) {
-            return;
-        }
         if let Err(why) = self.prompt_session(parent, agent_runs::told_text(news), now) {
             eprintln!("hive: a session was not told of its agent: {why}");
+        }
+    }
+
+    fn reach(&self, parent: &str) -> Reach {
+        if self.restarting(parent) {
+            return Reach::Later;
+        }
+        match self.entries.get(parent).map(|e| &e.live.state.process) {
+            Some(Process::Live { .. } | Process::Starting) => Reach::Now,
+            _ => Reach::No,
         }
     }
 
@@ -2414,8 +2432,9 @@ impl Owner {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
-                owed: true,
+                owed: Some(0),
                 asking: None,
+                held: false,
             },
         );
         let entry = self.entry(parent)?;
@@ -2512,8 +2531,9 @@ impl Owner {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
-                owed: true,
+                owed: Some(0),
                 asking: None,
+                held: false,
             },
         );
         let entry = self.entry(parent)?;
@@ -2636,7 +2656,7 @@ impl Owner {
         };
         // The answer below tells its parent (7b.50).
         if let Some(run) = self.runs.get_mut(draft) {
-            run.owed = false;
+            run.owed = None;
         }
         let engine = if start.agy { "Antigravity" } else { "Codex" };
         let text = format!("The {engine} agent could not start: {why}");
@@ -2818,6 +2838,11 @@ impl Owner {
             .collect();
         let mut answers = Vec::new();
         let mut views = Vec::new();
+        let reach: HashMap<String, Reach> = self
+            .runs
+            .values()
+            .map(|run| (run.parent.clone(), self.reach(&run.parent)))
+            .collect();
         // What each parent is told by a message (7b.50), its agents' news in one.
         let mut news: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for (agent, run) in &mut self.runs {
@@ -2846,6 +2871,7 @@ impl Owner {
             views.push((run.parent.clone(), agent.clone(), state));
             let reply = live.last_reply.as_ref();
             let turns = live.state.turns;
+            let notice = live.state.notice.as_deref();
             let window = entry
                 .target
                 .local
@@ -2894,9 +2920,9 @@ impl Owner {
                 } else if !run.inbox.unread.is_empty() {
                     Some(format!("Agent {agent} has not replied yet."))
                 } else if run.stopped || !alive || !busy {
-                    Some(format!("Agent {agent} ended before it replied."))
+                    Some(agent_runs::ended_text(agent, notice))
                 } else if now.saturating_duration_since(wait.since) >= agent_runs::WAIT_MAX {
-                    Some(agent_runs::still_running_text(agent))
+                    Some(agent_runs::still_running_text(agent, run.owed.is_some()))
                 } else {
                     None
                 };
@@ -2919,8 +2945,26 @@ impl Owner {
                 run.asking = None;
             }
             // A start not answered yet tells its parent by its answer.
-            if !run.owed || self.codex_starts.contains_key(agent) {
+            run.held = false;
+            let Some(given_at) = run.owed else {
                 continue;
+            };
+            if self.codex_starts.contains_key(agent) {
+                continue;
+            }
+            // Nothing below is taken from the run before its parent can be told (review finding 2).
+            match reach.get(&run.parent) {
+                Some(Reach::Now) => {}
+                Some(Reach::Later) => {
+                    run.held = true;
+                    continue;
+                }
+                _ => {
+                    if !matches!(state, AgentState::Running | AgentState::Waiting) {
+                        run.owed = None;
+                    }
+                    continue;
+                }
             }
             match state {
                 AgentState::Running => {}
@@ -2952,17 +2996,23 @@ impl Owner {
                     }
                 }
                 AgentState::Done | AgentState::Failed | AgentState::Stopped => {
-                    run.owed = false;
+                    run.owed = None;
                     // Its parent stopped it, or read its end as a wait's answer.
                     if run.stopped || answered {
                         continue;
                     }
-                    let text = agent_runs::reply_text(
-                        agent,
-                        reply.map(|(r, _)| r.as_str()),
-                        failed,
-                        agent_runs::TOLD_CHARS,
-                    );
+                    // A process that ended with this owed, or a message refused, ended no turn of
+                    // it: the last reply is an earlier one's.
+                    let text = if alive && turns > given_at {
+                        agent_runs::reply_text(
+                            agent,
+                            reply.map(|(r, _)| r.as_str()),
+                            failed,
+                            agent_runs::TOLD_CHARS,
+                        )
+                    } else {
+                        agent_runs::ended_text(agent, notice)
+                    };
                     let wrote = run.inbox.take_text().unwrap_or_default();
                     news.entry(run.parent.clone())
                         .or_default()
@@ -3255,8 +3305,9 @@ impl Owner {
             self.pool(now);
         }
         // The tick settles only while a wait may run out of time, or an agent's on the user is yet
-        // to be told of (7b.50).
-        let due = |r: &Run| !r.waiting.is_empty() || r.asking.is_some_and(|(_, told)| !told);
+        // to be told of (7b.50), or its news waits for its parent.
+        let due =
+            |r: &Run| !r.waiting.is_empty() || r.held || r.asking.is_some_and(|(_, told)| !told);
         if self.runs.values().any(due) {
             self.settle_runs(now);
         }
@@ -3415,7 +3466,10 @@ impl Owner {
         }
         let mut slot = entry.live.slot();
         // An agent whose end it is yet to be told of runs on as a background job does (7b.50).
-        slot.jobs |= self.runs.values().any(|r| r.owed && r.parent == session);
+        slot.jobs |= self
+            .runs
+            .values()
+            .any(|r| r.owed.is_some() && r.parent == session);
         Some(slot)
     }
 
@@ -5085,8 +5139,9 @@ mod agent_tests {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
-                owed: true,
+                owed: Some(0),
                 asking: None,
+                held: false,
             },
         );
         let mut agent = LiveSession::new("a", Instant::now());
@@ -5573,8 +5628,9 @@ mod agent_tests {
                 stopped: false,
                 inbox: Default::default(),
                 shown: BTreeSet::new(),
-                owed: true,
+                owed: Some(0),
                 asking: None,
+                held: false,
             },
         );
         r.call(
@@ -6875,6 +6931,120 @@ mod agent_tests {
         r.owner.stop(&agent, now);
     }
 
+    /// Review of 7b.50, finding 1: an agent whose process ends on its second task did not reply to
+    /// it, and its first reply is not told as if it had (fake-codex ends at a turn c01 lacks).
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv1_an_agent_that_dies_on_its_next_task_is_not_said_to_have_replied() {
+        let mut r = rig_with(Some("c01-text"));
+        wake_parent(&mut r);
+        r.call("s1", codex_start(AgentMode::ReadOnly, false));
+        let first = until_told(&mut r).await;
+        assert!(first.contains("replied:"), "{first}");
+        r.owner
+            .entries
+            .get_mut("parent")
+            .unwrap()
+            .live
+            .state
+            .sent
+            .clear();
+        r.call(
+            "m1",
+            AgentRunCall::Message {
+                id: C01_THREAD.into(),
+                text: "And then?".into(),
+                wait: None,
+            },
+        );
+        let second = until_told(&mut r).await;
+        assert!(!second.contains("replied:"), "{second}");
+        assert!(second.contains("ended before it replied"), "{second}");
+    }
+
+    /// Finding 1's two halves: a message refused by a process that stays up, and a process that
+    /// ends with a message still waiting after a turn that did end.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv1_neither_a_refusal_nor_an_end_with_work_waiting_is_a_reply() {
+        for dies in [false, true] {
+            let mut r = rig_with(Some("c01-text"));
+            wake_parent(&mut r);
+            r.call("s1", codex_start(AgentMode::ReadOnly, false));
+            until_told(&mut r).await;
+            let turns = r.owner.entries[C01_THREAD].live.state.turns;
+            let run = r.owner.runs.get_mut(C01_THREAD).unwrap();
+            run.owed = Some(turns - u32::from(dies));
+            if dies {
+                r.owner.stop(C01_THREAD, Instant::now());
+            }
+            r.owner.settle_runs(Instant::now());
+            let last = told(&r).pop().unwrap();
+            assert!(last.contains("ended before it replied"), "{dies}: {last}");
+            r.owner.stop(C01_THREAD, Instant::now());
+        }
+    }
+
+    /// Finding 2: what an agent wrote its parent is kept for one with no process to be told, and
+    /// one that is restarting is told once it is back.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv2_a_parent_that_cannot_be_told_loses_nothing() {
+        let mut r = rig();
+        r.call_start("s1", r.start(false)).await;
+        let agent = r.agent();
+        r.owner
+            .runs
+            .get_mut(&agent)
+            .unwrap()
+            .inbox
+            .push("The key is X.".into());
+        r.owner.stop(&agent, Instant::now());
+        r.owner.settle_runs(Instant::now());
+        r.call(
+            "q",
+            AgentRunCall::Status {
+                id: agent,
+                reply_chars: 100,
+            },
+        );
+        let status = r.answer("q").unwrap();
+        assert!(status.contains("The key is X."), "{status}");
+
+        let mut r = rig();
+        wake_parent(&mut r);
+        r.call_start("s1", r.start(false)).await;
+        let agent = r.agent();
+        let child = r.owner.entries[&agent].child.as_ref().unwrap().id();
+        let target = r.owner.entries["parent"].target.clone();
+        r.owner.restarts.insert(child, target);
+        r.owner.stop(&agent, Instant::now());
+        r.owner.settle_runs(Instant::now());
+        assert!(told(&r).is_empty(), "it is restarting");
+        r.owner.restarts.clear();
+        r.owner.tick();
+        assert_eq!(told(&r).len(), 1, "{:?}", told(&r));
+    }
+
+    /// Finding 3: a wait that runs out promises a message only where one will come.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn rv3_a_wait_that_runs_out_promises_only_what_comes() {
+        for owed in [true, false] {
+            let mut r = rig();
+            r.call_start("s1", r.start(false)).await;
+            let agent = r.agent();
+            if !owed {
+                r.owner.runs.get_mut(&agent).unwrap().owed = Default::default();
+            }
+            let now = Instant::now();
+            let awaited = Awaited::Compaction;
+            r.owner
+                .wait_on(&agent, "w".into(), json!(8), None, awaited, now);
+            r.owner.settle_runs(now + agent_runs::WAIT_MAX);
+            let text = r.answer("w").unwrap();
+            assert!(text.contains("still running"), "{text}");
+            assert_eq!(text.contains("Hive messages you"), owed, "{text}");
+            r.owner.stop(&agent, now);
+        }
+    }
+
     /// The tick is what tells of an agent that waits on the user, no line of it coming meanwhile.
     #[tokio::test(flavor = "multi_thread")]
     async fn the_tick_tells_of_an_agent_that_waits_on_the_user() {
@@ -7028,6 +7198,7 @@ mod agent_tests {
         let card = r.owner.entries[&agent].live.state.cards[0]
             .request_id
             .clone();
+        r.owner.runs.get_mut(&agent).unwrap().owed = None;
         r.call(
             "a1",
             AgentRunCall::Answer {
@@ -7038,6 +7209,8 @@ mod agent_tests {
             },
         );
         assert_eq!(r.answer("a1"), None);
+        // Its wait may run out: the end is then told (review of 7b.50, finding 3).
+        assert!(r.owner.runs[&agent].owed.is_some());
         let turn = r.owner.runs[&agent].waiting[0].reply_turn;
         {
             let entry = r.owner.entries.get_mut(&agent).unwrap();

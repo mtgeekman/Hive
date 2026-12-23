@@ -26,7 +26,7 @@ const INSTRUCTIONS: &str = "You run as an agent another session started in Hive.
 fn tools() -> Value {
     json!([{
         "name": "message_parent",
-        "description": "Leave the session that started you a message: a question, or progress it should know of before your reply. It reads it when it next checks on you.",
+        "description": "Leave the session that started you a message: a question, or progress it should know of before your reply. It reads it when it next checks on you, or as your turn ends.",
         "inputSchema": {"type": "object", "properties": {
             "text": {"type": "string", "description": "The message."},
         }, "required": ["text"]},
@@ -65,8 +65,7 @@ pub fn codex_tools() -> Value {
 }
 
 /// What the agent's call answers once its message is kept.
-pub const SENT: &str =
-    "Left for the session that started you; it reads it when it next checks on you.";
+pub const SENT: &str = "Left for the session that started you; it reads it when it next checks on you, or as your turn ends.";
 
 /// What a mailbox holds: the messages unread, oldest first, and how many went unread past
 /// [`KEEP`].

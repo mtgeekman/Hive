@@ -83,6 +83,19 @@ fn a_new_thread_starts_with_its_first_message_and_a_resume_at_once() {
     assert_eq!(lines[1]["params"]["threadId"], "th-9");
 }
 
+/// Review of 7b.50, finding 4: a message Codex refuses outright is a failure its caller reads,
+/// with why and none of the reply before it.
+#[test]
+fn a_refused_message_is_the_last_reply_as_a_failure() {
+    let (mut codex, mut live) = ready();
+    live.last_reply = Some(("An earlier answer.".into(), false));
+    let now = Instant::now();
+    let id = sent(&codex.prompt(&mut live, "u1", "hello", now))[0]["id"].clone();
+    let refusal = json!({"id": id, "error": {"code": -32600, "message": "model not found"}});
+    let _ = codex.on_message(&mut live, parse(&refusal.to_string()), now);
+    assert_eq!(live.last_reply, Some(("model not found".into(), true)));
+}
+
 /// A new agent's session asked to run sandboxed if it can, its first message waiting and
 /// `initialize` answered: what that answer sent, `windowsSandbox/readiness` being id 3.
 fn held(refresh: bool) -> (CodexSession, LiveSession, Vec<Value>) {
