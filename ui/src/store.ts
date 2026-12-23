@@ -245,14 +245,14 @@ export type SessionSearch = {
   asked: number;
 };
 
-/** The project a view shows, if it shows one. */
 /** What `gitRepos` keeps a repository by: the project's folder, or that and another worktree's (7b.50). */
 export function gitKey(root: string, worktree: string | null): string {
   return worktree === null ? root : `${root}\n${worktree}`;
 }
 
-/** What a local model said of a command (7b.50), or how the asking stands; `by` is the server's name. */
-export type Explained = { state: "working"; ask: number; by: string } | { state: "done"; text: string; by: string } | { state: "failed"; why: string };
+/** What a local model said of a command (7b.50), or how the asking stands; `by` is the server's name,
+ * `again` why asking once more failed. */
+export type Explained = { state: "working"; ask: number; by: string } | { state: "done"; text: string; by: string; again?: string } | { state: "failed"; why: string };
 
 /** What an explanation is kept by: the command itself, and the shell it is written for. */
 export function explainKey(shell: string | null, command: string): string {
@@ -264,6 +264,7 @@ export function skillKey(session: string, job: string): string {
   return `${session}\n${job}`;
 }
 
+/** The project a view shows, if it shows one. */
 export function viewProject(view: View): string | null {
   return view.kind === "hive" ? null : view.project;
 }
@@ -2364,7 +2365,8 @@ export const useHive = create<HiveStore>()((set, get) => {
       try {
         settle({ state: "done", text: await ipc().explainCommand(ask, shell, command), by });
       } catch (e) {
-        settle({ state: "failed", why: errorText(e) });
+        const why = errorText(e);
+        settle(before?.state === "done" ? { ...before, again: why } : { state: "failed", why });
       } finally {
         explainedBefore.delete(ask);
       }

@@ -111,6 +111,21 @@ test("cancelling Explain again brings back the answer it had", async () => {
   expect(screen.getByRole("group", { name: "Explained by Qwen" })).toBeTruthy();
 });
 
+// Review of 7b.50, finding 6.
+test("Explain again that fails keeps the answer it had and says why", async () => {
+  row(call({ command: LS }));
+  fireEvent.click(button("Describe"));
+  fireEvent.click(button("Explain"));
+  await screen.findByRole("group", { name: "Explained by Qwen" });
+  fake.explanations[LS] = new Error("connect ECONNREFUSED");
+  fireEvent.click(button("Explain again"));
+  expect((await screen.findByRole("alert")).textContent).toBe("connect ECONNREFUSED");
+  expect(screen.getByRole("group", { name: "Explained by Qwen" })).toBeTruthy();
+  delete fake.explanations[LS];
+  fireEvent.click(button("Explain again"));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+});
+
 test("a failure says why and can be tried again", async () => {
   fake.explanations[LS] = new Error("connect ECONNREFUSED");
   row(call({ command: LS }));

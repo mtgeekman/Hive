@@ -113,6 +113,11 @@ export function Explain({ shell, command }: { shell: string | null; command: str
     return (
       <div className="explained" role="group" aria-label={`Explained by ${kept.by}`}>
         <Explanation text={kept.text} />
+        {kept.again !== undefined && (
+          <span className="tool-error" role="alert">
+            {kept.again}
+          </span>
+        )}
         <div className="explain">
           <span className="in-words-from">Explained by {kept.by}. A model can be wrong; the command is what runs.</span>
           {server && ask("Explain again")}
