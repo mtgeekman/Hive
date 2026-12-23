@@ -661,7 +661,7 @@
 }
 
 .command-chip[aria-expanded="true"] {
-  border-color: var(--accent);
+  border-color: var(--honey);
   color: var(--text);
 }
 
@@ -929,7 +929,7 @@
 }
 
 .instructions-tabs .button[aria-selected="true"] {
-  border-color: var(--accent);
+  border-color: var(--honey);
   color: var(--text);
 }
 

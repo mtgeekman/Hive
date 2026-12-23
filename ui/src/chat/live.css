@@ -917,7 +917,7 @@ button.finding-file {
 }
 
 .proposal-views .button[aria-pressed="true"] {
-  border-color: var(--accent);
+  border-color: var(--honey);
   color: var(--text);
 }
 
