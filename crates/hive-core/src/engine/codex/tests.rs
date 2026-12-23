@@ -2,7 +2,7 @@
 //! which fake-codex, matching lines by method only, cannot check.
 
 use super::*;
-use hive_protocol::codex::{Preset, parse};
+use hive_protocol::codex::parse;
 use std::collections::BTreeMap;
 
 fn session() -> (CodexSession, LiveSession) {
@@ -81,6 +81,89 @@ fn a_new_thread_starts_with_its_first_message_and_a_resume_at_once() {
         sent(&resumed.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), Instant::now()));
     assert_eq!(lines[1]["method"], "thread/resume");
     assert_eq!(lines[1]["params"]["threadId"], "th-9");
+}
+
+/// A new agent's session asked to run sandboxed if it can, its first message waiting and
+/// `initialize` answered: what that answer sent, `windowsSandbox/readiness` being id 3.
+fn held(refresh: bool) -> (CodexSession, LiveSession, Vec<Value>) {
+    let mut codex = CodexSession::new(Begin::Start, "E:/p", TurnSettings::default());
+    let mut live = LiveSession::new("t", Instant::now());
+    codex.set_refresh(refresh);
+    codex.sandboxed_if_ready(Instant::now());
+    let _ = codex.spawned(&mut live, 7);
+    let now = Instant::now();
+    assert!(sent(&codex.prompt(&mut live, "u1", "hello", now)).is_empty());
+    let lines = sent(&codex.on_message(&mut live, parse(r#"{"id":1,"result":{}}"#), now));
+    (codex, live, lines)
+}
+
+/// 7b.50: an agent that would run sandboxed waits for this process's word on the sandbox, and
+/// its thread starts on the preset the answer allows.
+#[test]
+fn a_held_thread_starts_on_what_the_sandboxs_readiness_allows() {
+    for (answer, approval, told) in [
+        (r#"{"id":3,"result":{"status":"ready"}}"#, "never", true),
+        (
+            r#"{"id":3,"result":{"status":"notConfigured"}}"#,
+            "on-request",
+            false,
+        ),
+        (
+            r#"{"id":3,"error":{"code":-32601,"message":"no such method"}}"#,
+            "on-request",
+            false,
+        ),
+    ] {
+        let (mut codex, mut live, lines) = held(true);
+        let methods: Vec<_> = lines.iter().map(|l| l["method"].clone()).collect();
+        assert_eq!(
+            methods,
+            ["initialized", "model/list", "windowsSandbox/readiness"],
+            "no thread before the answer"
+        );
+        let effects = codex.on_message(&mut live, parse(answer), Instant::now());
+        assert_eq!(effects.contains(&CodexEffect::Sandboxed), told, "{answer}");
+        let lines = sent(&effects);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        assert_eq!(lines[0]["method"], "thread/start");
+        assert_eq!(lines[0]["params"]["approvalPolicy"], approval, "{answer}");
+        assert_eq!(lines[0]["params"]["sandbox"], "workspace-write");
+        let later = Instant::now() + SANDBOX_WAIT * 2;
+        assert!(codex.tick(later).is_empty(), "started once");
+    }
+}
+
+/// 7b.50: readiness that never comes starts the thread on the preset that asks, and an answer
+/// after that changes nothing.
+#[test]
+fn a_held_thread_starts_asking_when_no_answer_comes() {
+    let (mut codex, mut live, _) = held(true);
+    let now = Instant::now();
+    assert!(codex.tick(now).is_empty(), "still waiting");
+    let lines = sent(&codex.tick(now + SANDBOX_WAIT));
+    assert_eq!(lines[0]["method"], "thread/start");
+    assert_eq!(lines[0]["params"]["approvalPolicy"], "on-request");
+    let late = parse(r#"{"id":3,"result":{"status":"ready"}}"#);
+    assert!(codex.on_message(&mut live, late, now).is_empty());
+    assert_eq!(codex.settings_mut().preset, Preset::Default);
+}
+
+/// 7b.50: a preset the user picks while the thread is held is the one it starts on.
+#[test]
+fn a_held_thread_keeps_the_preset_the_user_picked() {
+    let (mut codex, mut live, _) = held(true);
+    codex.set_preset(Preset::ReadOnly);
+    let ready = parse(r#"{"id":3,"result":{"status":"ready"}}"#);
+    let effects = codex.on_message(&mut live, ready, Instant::now());
+    assert!(!effects.contains(&CodexEffect::Sandboxed));
+    assert_eq!(sent(&effects)[0]["params"]["sandbox"], "read-only");
+}
+
+/// 7b.50: a process that does not ask for readiness holds nothing.
+#[test]
+fn a_process_that_asks_no_readiness_holds_no_thread() {
+    let (_, _, lines) = held(false);
+    assert_eq!(lines[1]["method"], "thread/start");
 }
 
 #[test]

@@ -714,7 +714,7 @@ impl Owner {
                         .ok_or_else(|| format!("{mode} is not one of Codex's presets."))?;
                     entry.target.mode = Some(mode.clone());
                     if let Some(codex) = entry.codex.as_mut() {
-                        codex.settings_mut().preset = preset;
+                        codex.set_preset(preset);
                     }
                     entry.live.state.mode = Some(mode);
                     entry.live.changed = true;
@@ -1402,6 +1402,12 @@ impl Owner {
                 CodexEffect::Models(models) => {
                     self.codex_models.refreshed(models.clone());
                     let _ = self.updates.send(Update::CodexModels(models));
+                }
+                CodexEffect::Sandboxed => {
+                    let name = Preset::Sandboxed.name().to_owned();
+                    entry.target.mode = Some(name.clone());
+                    entry.live.state.mode = Some(name);
+                    entry.live.changed = true;
                 }
                 // A call on Hive's tools runs as a Claude session's (7b.30); its answer comes
                 // back through `apply`, which turns it into Codex's.
@@ -2321,13 +2327,16 @@ impl Owner {
             .as_deref()
             .and_then(|p| self.agents_unasked.get(p))
             .copied();
+        let preset = self.codex_agent_preset(mode, unasked);
+        // Not known to be set up: the agent's own process says before its thread starts (7b.50).
+        let ask = preset != mode.codex_preset_in(unasked);
         let target = Target {
             session: agent.clone(),
             cwd,
             start: Start::New,
             model: Some(model.to_owned()),
             effort: None,
-            mode: Some(self.codex_agent_preset(mode, unasked).name().to_owned()),
+            mode: Some(preset.name().to_owned()),
             resume_unknown: false,
             project,
             local: None,
@@ -2350,6 +2359,9 @@ impl Owner {
             .codex
             .as_mut()
             .ok_or("The agent's Codex session did not start.")?;
+        if ask {
+            codex.sandboxed_if_ready(now);
+        }
         let effects = codex.prompt(&mut entry.live, &uuid, &task, now);
         self.runs.insert(
             agent.clone(),
@@ -2380,7 +2392,8 @@ impl Owner {
     /// asking" where Codex's sandbox is not set up would write nothing and ask nothing, so the
     /// agent runs Default, which asks (phase-close review finding 5, 2026-12-20). Readiness not
     /// known yet, before a Codex session reported it this run, counts as not set up (re-review 2,
-    /// the user's choice of 2026-12-20).
+    /// the user's choice of 2026-12-20), unless the agent's own process then says it is
+    /// (`CodexSession::sandboxed_if_ready`, 7b.50).
     fn codex_agent_preset(
         &self,
         mode: AgentMode,
@@ -3104,8 +3117,15 @@ impl Owner {
 
     fn tick(&mut self) {
         let now = Instant::now();
+        let mut late = Vec::new();
         for (session, entry) in &mut self.entries {
             entry.live.tick(now, self.config.request_timeout);
+            if let Some(codex) = entry.codex.as_mut() {
+                let effects = codex.tick(now);
+                if !effects.is_empty() {
+                    late.push((session.clone(), effects));
+                }
+            }
             match entry.live.follow_until {
                 Some(until) if now < until => {
                     let _ = self.updates.send(Update::Grew {
@@ -3115,6 +3135,9 @@ impl Owner {
                 Some(_) => entry.live.follow_until = None,
                 None => {}
             }
+        }
+        for (session, effects) in late {
+            self.apply_codex(&session, effects);
         }
         if now.saturating_duration_since(self.last_pool) >= POOL_EVERY {
             self.pool(now);
@@ -4615,6 +4638,64 @@ mod agent_tests {
                 "the start's answer: {text}"
             );
             r.owner.stop(C01_THREAD, Instant::now());
+        }
+    }
+
+    /// 7b.50: the first Codex agent since Hive opened runs sandboxed where its own process says the
+    /// sandbox is set up (c14 read "ready"), though no Codex session had said so before.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_first_codex_agent_learns_its_sandbox_from_its_own_process() {
+        use crate::settings::Unasked;
+        let mut r = rig_with(Some("codex-0.179.0/c14-session-models"));
+        r.owner.config.codex_refresh = true;
+        let project = r.owner.entries["parent"].target.project.clone().unwrap();
+        r.owner
+            .command(Command::AgentsUnasked(
+                [(project, Unasked::Sandboxed)].into_iter().collect(),
+            ))
+            .unwrap();
+        assert_eq!(r.owner.codex_models.sandbox_ready(), None);
+        r.call("s1", codex_start(AgentMode::Everything, false));
+        let draft = r.agent();
+        let mode = |r: &Rig, id: &str| r.owner.entries[id].target.mode.clone();
+        assert_eq!(mode(&r, &draft).as_deref(), Some("workspace-write"));
+        let text = r.until_answered("s1").await;
+        assert!(!text.contains("not known to be set up"), "{text}");
+        let agent = r.agent();
+        assert_ne!(agent, draft, "Codex named the thread");
+        assert_eq!(mode(&r, &agent).as_deref(), Some("sandboxed"));
+        let live = &r.owner.entries[&agent].live.state;
+        assert_eq!(
+            live.mode.as_deref(),
+            Some("sandboxed"),
+            "and the UI shows it"
+        );
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// 7b.50: the tick starts a held thread whose readiness never came. The entry has no process
+    /// here, so what reaches it shows as the notice of one that takes no input.
+    #[test]
+    fn the_tick_starts_a_held_codex_thread_past_its_time() {
+        for (waited, starts) in [(0, false), (11, true)] {
+            let mut r = rig();
+            codex_new(&mut r, "draft-1");
+            let since = Instant::now()
+                .checked_sub(Duration::from_secs(waited))
+                .unwrap();
+            let entry = r.owner.entries.get_mut("draft-1").unwrap();
+            let mut codex =
+                CodexSession::new(Begin::Start, &entry.target.cwd, TurnSettings::default());
+            codex.set_refresh(true);
+            codex.sandboxed_if_ready(since);
+            let _ = codex.spawned(&mut entry.live, 1);
+            let _ = codex.prompt(&mut entry.live, "u1", "hello", since);
+            let answer = hive_protocol::codex::parse(r#"{"id":1,"result":{}}"#);
+            let _ = codex.on_message(&mut entry.live, answer, since);
+            entry.codex = Some(codex);
+            r.owner.tick();
+            let notice = &r.owner.entries["draft-1"].live.state.notice;
+            assert_eq!(notice.is_some(), starts, "{waited} s: {notice:?}");
         }
     }
 

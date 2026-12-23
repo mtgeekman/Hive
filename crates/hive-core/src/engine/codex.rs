@@ -27,11 +27,11 @@
 //! session's cancelled one is.
 
 use std::collections::{HashMap, HashSet};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use hive_protocol::codex::{
-    CommandApproval, FileChange, Message, Notification, Outbound, ServerRequest, ThreadItem,
-    TurnSettings,
+    CommandApproval, FileChange, Message, Notification, Outbound, Preset, ServerRequest,
+    ThreadItem, TurnSettings,
 };
 use hive_protocol::control::{Answer, AnswerBody};
 use serde_json::{Value, json};
@@ -78,6 +78,9 @@ pub(super) enum CodexEffect {
     /// The process read Codex's models and its sandbox's readiness (7b.31): the owner refreshes
     /// the picker's list with them.
     Models(super::CodexModels),
+    /// Codex said its sandbox is set up, so the thread about to start runs sandboxed with nothing
+    /// asked (7b.50): the owner shows the session on that preset.
+    Sandboxed,
     /// A message slipped into the running turn (`turn/steer`, c22): a wait on it takes that
     /// turn's reply, as a Claude message that joined one does. `ended`: answered after that turn
     /// ended, when the message behind it may already run as the next (7b.48 re-review finding 1).
@@ -90,6 +93,17 @@ pub(super) enum CodexEffect {
 /// The most pages of `model/list` a refresh reads; a server that keeps naming another is cut
 /// there.
 const MODEL_PAGES: usize = 10;
+
+/// How long a new thread waits for `windowsSandbox/readiness` before it starts on the preset that
+/// asks (7b.50). c14 had the answer within a second of `initialize`.
+const SANDBOX_WAIT: Duration = Duration::from_secs(10);
+
+/// A new thread held back until Codex says whether its sandbox is set up (7b.50).
+struct Hold {
+    since: Instant,
+    /// Whether an answer of "ready" makes it run sandboxed; not once the user picked a preset.
+    sandboxed: bool,
+}
 
 /// A refresh of the picker's Codex list under way (7b.31, probe c14): what `model/list` and
 /// `windowsSandbox/readiness` have answered so far.
@@ -202,6 +216,8 @@ pub(super) struct CodexSession {
     /// Asks Codex's models and readiness once initialized (7b.31; `EngineConfig::codex_refresh`).
     refresh: bool,
     refreshing: Option<Refresh>,
+    /// Set while the new thread waits for the sandbox's readiness (7b.50).
+    hold: Option<Hold>,
 }
 
 impl CodexSession {
@@ -237,12 +253,60 @@ impl CodexSession {
             reply: None,
             refresh: false,
             refreshing: None,
+            hold: None,
         }
     }
 
     /// Whether the process asks Codex's models and readiness once initialized (7b.31).
     pub(super) fn set_refresh(&mut self, refresh: bool) {
         self.refresh = refresh;
+    }
+
+    /// Holds the new thread until this process says whether Codex's sandbox is set up, and runs it
+    /// sandboxed with nothing asked if it is (7b.50); on the preset it has otherwise, or after
+    /// [`SANDBOX_WAIT`]. Nothing where the process does not ask (`refresh` off).
+    pub(super) fn sandboxed_if_ready(&mut self, now: Instant) {
+        if self.refresh && !self.initialized {
+            self.hold = Some(Hold {
+                since: now,
+                sandboxed: true,
+            });
+        }
+    }
+
+    /// The user's pick of a preset, which the sandbox's readiness no longer changes.
+    pub(super) fn set_preset(&mut self, preset: Preset) {
+        self.settings.preset = preset;
+        if let Some(hold) = self.hold.as_mut() {
+            hold.sandboxed = false;
+        }
+    }
+
+    /// Readiness has answered, or will not: the held thread starts.
+    fn release(&mut self, ready: bool) -> Vec<CodexEffect> {
+        let Some(hold) = self.hold.take() else {
+            return Vec::new();
+        };
+        let mut effects = Vec::new();
+        if ready && hold.sandboxed {
+            self.settings.preset = Preset::Sandboxed;
+            effects.push(CodexEffect::Sandboxed);
+        }
+        effects.extend(self.start_thread());
+        effects
+    }
+
+    /// Starts a held thread whose readiness never came (7b.50).
+    pub(super) fn tick(&mut self, now: Instant) -> Vec<CodexEffect> {
+        let late = self
+            .hold
+            .as_ref()
+            .is_some_and(|h| now.saturating_duration_since(h.since) >= SANDBOX_WAIT);
+        // Before `initialize` is answered there is nothing to start: the hold stays until then.
+        if late && self.initialized {
+            return self.release(false);
+        }
+        Vec::new()
     }
 
     /// The refresh's next step once `model/list` or readiness answered: another page, or the
@@ -408,10 +472,12 @@ impl CodexSession {
         &mut self.settings
     }
 
-    /// A new thread, once the process is initialized and a message waits for it (7b.29).
+    /// A new thread, once the process is initialized, a message waits for it (7b.29) and nothing
+    /// holds it (7b.50).
     fn start_thread(&mut self) -> Vec<CodexEffect> {
         let asked = self.pending.values().any(|p| matches!(p, Pending::Thread));
-        if !self.initialized || self.ready || asked || self.queued.is_empty() {
+        let held = self.hold.is_some();
+        if !self.initialized || self.ready || asked || held || self.queued.is_empty() {
             return Vec::new();
         }
         let (cwd, settings, tools) = (self.cwd.clone(), self.settings.clone(), self.tools.clone());
@@ -858,10 +924,13 @@ impl CodexSession {
                     .and_then(|r| r.get("status"))
                     .and_then(Value::as_str)
                     .map(str::to_owned);
+                let ready = status.as_deref() == Some("ready");
                 if let Some(refresh) = self.refreshing.as_mut() {
                     refresh.ready = Some(status);
                 }
-                self.refreshed()
+                let mut effects = self.refreshed();
+                effects.extend(self.release(ready));
+                effects
             }
             None => Vec::new(),
         }
