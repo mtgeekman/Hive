@@ -172,6 +172,10 @@ fn sessions_running_in_a_folder_are_counted_once_and_unknown_is_not_none_running
     ]));
     assert_eq!(state.running_in(KEY, &awake(&["s00"])), Some(2));
     assert_eq!(state.running_in("Q:/nowhere", &awake(&["s00"])), Some(0));
+    // Review of 7b.50, finding 5: one Hive runs that the index has yet to list may be there.
+    let draft = awake(&["s00", "a-new-draft"]);
+    assert_eq!(state.running_in("Q:/nowhere", &draft), None);
+    assert_eq!(state.running_in(KEY, &draft), Some(2));
 }
 
 #[test]

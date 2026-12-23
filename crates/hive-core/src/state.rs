@@ -2012,7 +2012,8 @@ impl State {
 
     /// How many sessions run in `folder` or below it: those `claude agents --json` lists, and of
     /// Hive's own `awake` ones those started there, whatever their CLI. None when the listing is
-    /// not known, unless some of Hive's own are there (7b.50).
+    /// not known, or one of Hive's own is not in the index yet (a draft: its folder is not known
+    /// here; 7b.50 review finding 5), unless some are known to be there (7b.50).
     pub fn running_in(&self, folder: &str, awake: &[String]) -> Option<u32> {
         let folder = format!("{}\\", overview::same_path(folder));
         let inside = |cwd: Option<&str>| {
@@ -2025,7 +2026,10 @@ impl State {
             })
             .map(String::as_str)
             .collect();
-        let known = match &self.live {
+        let placed = awake
+            .iter()
+            .all(|id| overview::session_of(&self.index, id).is_some_and(|s| s.cwd.is_some()));
+        let listed = match &self.live {
             Some(crate::live::Live::Listed(agents)) => {
                 let there = agents.iter().filter(|a| inside(a.cwd.as_deref()));
                 found.extend(there.map(|a| a.session_id.as_str()));
@@ -2033,7 +2037,7 @@ impl State {
             }
             _ => false,
         };
-        (known || !found.is_empty()).then_some(found.len() as u32)
+        ((listed && placed) || !found.is_empty()).then_some(found.len() as u32)
     }
 
     /// The key of the project whose folder is `path` (a session's folder), or `path` itself when
