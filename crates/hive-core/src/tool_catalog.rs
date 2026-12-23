@@ -296,7 +296,7 @@ const PROJECT: &[(&str, &str, Ask)] = &[
 /// The agent's tool: (name, plain line, asks).
 const AGENT: &[(&str, &str, Ask)] = &[(
     "message_parent",
-    "Leaves the session that started the agent a message, which it reads when it next checks.",
+    "Leaves the session that started the agent a message, which it reads when it next checks, or as the agent's turn ends.",
     NEVER,
 )];
 

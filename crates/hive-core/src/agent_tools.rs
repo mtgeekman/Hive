@@ -20,7 +20,7 @@ pub const MESSAGE_CHARS: usize = 4_000;
 pub const KEEP: usize = 20;
 
 const INSTRUCTIONS: &str = "You run as an agent another session started in Hive. message_parent \
-    leaves that session a message, which it reads when it next looks at you; nothing waits on an \
+    leaves that session a message, read when it next checks on you or your turn ends; expect no \
     answer. Your final reply reaches it anyway: write only what it should know before then.";
 
 fn tools() -> Value {
