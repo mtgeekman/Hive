@@ -1855,8 +1855,9 @@ impl Owner {
                 .owned(parent, &agent)
                 .and_then(|()| self.answer_for_parent(&agent, &request, allow, now))
             {
-                // Waits for the reply of the turn the answer lets go on (review finding 4).
-                Ok(taken) if wait.is_some() => {
+                // Waits for the reply of the turn the answer lets go on (review finding 4), where
+                // one does: a background subagent's request may outlive it (7b.50, third round).
+                Ok(taken) if wait.is_some() && self.entries.get(&agent).is_some_and(busy) => {
                     let chars = wait.unwrap_or(agent_runs::REPLY_CHARS);
                     // Said before the reply (re-review 4).
                     self.wait_on_saying(
@@ -7104,11 +7105,15 @@ mod agent_tests {
                     id: agent.clone(),
                     request: card,
                     allow: false,
-                    wait: None,
+                    wait: Some(agent_runs::REPLY_CHARS),
                 },
             );
             let told = told(&r);
             assert_eq!(told.len(), usize::from(!told_before), "{told:?}");
+            // Third round: there is no reply to wait for, so none is said to be missing.
+            let answer = r.answer("a1").unwrap();
+            assert!(answer.contains("denied"), "{answer}");
+            assert!(!answer.contains("ended before"), "{answer}");
             assert!(told.iter().all(|t| t.contains("replied:")), "{told:?}");
             r.owner.stop(&agent, Instant::now());
         }
