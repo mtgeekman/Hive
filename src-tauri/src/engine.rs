@@ -96,6 +96,66 @@ async fn read_agy_usage(app: AppHandle, hive: Arc<Hive>) {
     }
 }
 
+/// When a read of Claude's limits last failed, in milliseconds since the Unix epoch; held through
+/// a read, so two sessions asking at once share one.
+static PLAN_READ: tokio::sync::Mutex<u64> = tokio::sync::Mutex::const_new(0);
+
+/// Reads Claude's limits again when what Hive keeps is older than
+/// [`hive_core::usage_limits::EVERY`] (7b.51), keeps them and tells the top bar. A read that fails
+/// is said in the log; what Hive keeps stands, and says its own age.
+async fn refresh_plan(app: &AppHandle, hive: &Arc<Hive>) {
+    use hive_core::usage_limits::{AGAIN, EVERY, read, run};
+    let mut failed = PLAN_READ.lock().await;
+    let kept = hive
+        .with_state(|state| state.settings().plan_usage.as_ref().map(|u| u.seen_ms))
+        .await;
+    let now = now_ms();
+    let within = |at: u64, span: std::time::Duration| {
+        now.saturating_sub(at) < u64::try_from(span.as_millis()).unwrap_or(u64::MAX)
+    };
+    if matches!(kept, Ok(Some(at)) if within(at, EVERY)) || within(*failed, AGAIN) {
+        return;
+    }
+    let usage = match run(&crate::hive::program(), &[]).await {
+        Ok(output) => read(&String::from_utf8_lossy(&output.stdout), now_ms()),
+        Err(e) => Err(format!("claude's /usage did not run: {e}")),
+    };
+    match usage {
+        Ok(usage) => keep_plan(app, hive, usage).await,
+        Err(e) => {
+            *failed = now_ms();
+            eprintln!("hive: {e}");
+        }
+    }
+}
+
+/// Answers a session's `usage_limits` call (7b.51).
+async fn tell_limits(
+    app: AppHandle,
+    hive: Arc<Hive>,
+    session: String,
+    request_id: String,
+    of: hive_core::usage_limits::LimitsOf,
+) {
+    if of == hive_core::usage_limits::LimitsOf::Claude {
+        refresh_plan(&app, &hive).await;
+    }
+    let text = hive
+        .with_state(move |state| {
+            let readings = hive_core::usage_limits::Readings {
+                claude: state.settings().plan_usage.clone(),
+                codex: state.settings().codex_usage.clone(),
+                agy: state.agy_usage(),
+            };
+            hive_core::usage_limits::text(of, &readings, now_ms())
+        })
+        .await
+        .unwrap_or_else(|e| format!("Hive could not read the limits it keeps: {e}"));
+    if let Err(e) = hive.engine().limits_told(&session, &request_id, text).await {
+        eprintln!("hive: {e}");
+    }
+}
+
 /// How many of the engine's [`Update::AgyLog`]s have been saved, or failed to save: a quitting Hive
 /// waits until it reaches [`hive_core::engine::Engine::agy_settled`] (7b.39, task t514).
 pub static AGY_SAVED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -244,26 +304,7 @@ enum Kept {
 async fn keep_usage(app: AppHandle, hive: Arc<Hive>, mut usages: mpsc::UnboundedReceiver<Kept>) {
     while let Some(usage) = usages.recv().await {
         match usage {
-            Kept::Plan(usage) => {
-                let reported = usage.clone();
-                let shown = match hive
-                    .with_state(move |state| state.set_plan_usage(usage))
-                    .await
-                {
-                    Ok((kept, saved)) => {
-                        if let Err(e) = saved {
-                            eprintln!("hive: {e}");
-                        }
-                        kept
-                    }
-                    // No state to merge with (the startup scan failed): the report as it came.
-                    Err(e) => {
-                        eprintln!("hive: {e}");
-                        reported
-                    }
-                };
-                let _ = app.emit(USAGE_EVENT, &shown);
-            }
+            Kept::Plan(usage) => keep_plan(&app, &hive, usage).await,
             Kept::Codex(usage) => {
                 if let Ok(Err(e)) | Err(e) = hive
                     .with_state(move |state| state.set_codex_usage(usage))
@@ -274,6 +315,28 @@ async fn keep_usage(app: AppHandle, hive: Arc<Hive>, mut usages: mpsc::Unbounded
             }
         }
     }
+}
+
+/// Keeps one report of Claude's plan's usage and shows it as kept.
+async fn keep_plan(app: &AppHandle, hive: &Arc<Hive>, usage: PlanUsage) {
+    let reported = usage.clone();
+    let shown = match hive
+        .with_state(move |state| state.set_plan_usage(usage))
+        .await
+    {
+        Ok((kept, saved)) => {
+            if let Err(e) = saved {
+                eprintln!("hive: {e}");
+            }
+            kept
+        }
+        // No state to merge with (the startup scan failed): the report as it came.
+        Err(e) => {
+            eprintln!("hive: {e}");
+            reported
+        }
+    };
+    let _ = app.emit(USAGE_EVENT, &shown);
 }
 
 /// Forwards the engine's updates until the engine stops. A read or a save here would hold up what
@@ -470,6 +533,15 @@ pub async fn forward(
                         saved: file,
                     },
                 );
+            }
+            // Claude's limits may take a read of some seconds first: it runs on its own.
+            Update::LimitsAsked {
+                session,
+                request_id,
+                of,
+            } => {
+                let (app, hive) = (app.clone(), hive.clone());
+                tauri::async_runtime::spawn(tell_limits(app, hive, session, request_id, of));
             }
             // A call can wait on a page's load for 30 s: it runs on its own.
             Update::Preview(call) => {

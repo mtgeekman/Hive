@@ -26,6 +26,7 @@ use crate::index::Engine;
 use crate::live::{self, Live, Whereabouts};
 use crate::notes;
 use crate::project_tools;
+use crate::usage_limits::LimitsOf;
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -434,6 +435,15 @@ impl Owner {
                 let effects = self
                     .hosting(&session)?
                     .preview_done(&request_id, &outcome)?;
+                self.apply(&session, effects);
+                Ok(())
+            }
+            Command::LimitsTold {
+                session,
+                request_id,
+                text,
+            } => {
+                let effects = self.hosting(&session)?.limits_told(&request_id, text);
                 self.apply(&session, effects);
                 Ok(())
             }
@@ -1191,7 +1201,7 @@ impl Owner {
         )));
         entry.live.claude_md_at = self.editors.clone().map(|e| (entry.target.cwd.clone(), e));
         let mut tools = Vec::new();
-        // An agent is served only its message for its parent (2026-12-16).
+        // An agent is served only `agent_tools`: its message for its parent, and its limits.
         if self.config.host_tools && entry.live.is_agent {
             tools.push(crate::agent_tools::codex_tools());
         }
@@ -1264,7 +1274,7 @@ impl Owner {
             self.bridge_tokens.insert(token.clone(), session.to_owned());
             let mut named = Vec::new();
             if entry.live.is_agent {
-                // An agent is served only its message for its parent (2026-12-16).
+                // An agent is served only `agent_tools`: its message for its parent, and its limits.
                 named.push(crate::agent_tools::SERVER);
             } else {
                 if entry.live.features.preview {
@@ -1522,8 +1532,31 @@ impl Owner {
         let mut runs = Vec::new();
         let mut cancelled = Vec::new();
         let mut wrote = Vec::new();
+        let mut unlimited = Vec::new();
         for effect in effects {
             match effect {
+                // A session's own limits are its engine's; on the user's own server it has none.
+                Effect::Limits { request_id, of } => {
+                    let own = if entry.codex.is_some() {
+                        Some(LimitsOf::Codex)
+                    } else if entry.agy.is_some() {
+                        Some(LimitsOf::Antigravity)
+                    } else if entry.target.local.is_some() {
+                        None
+                    } else {
+                        Some(LimitsOf::Claude)
+                    };
+                    match of.or(own) {
+                        Some(of) => {
+                            let _ = self.updates.send(Update::LimitsAsked {
+                                session: session.to_owned(),
+                                request_id,
+                                of,
+                            });
+                        }
+                        None => unlimited.push(request_id),
+                    }
+                }
                 Effect::Run {
                     request_id,
                     id,
@@ -1645,6 +1678,14 @@ impl Owner {
         }
         for id in cancelled {
             self.drop_waits(session, Some(&id));
+        }
+        for request_id in unlimited {
+            if let Some(entry) = self.entries.get_mut(session) {
+                let told = entry
+                    .live
+                    .limits_told(&request_id, crate::usage_limits::LOCAL.into());
+                self.apply(session, told);
+            }
         }
         for (request_id, id, call) in runs {
             self.run_agent(session, request_id, id, call, Instant::now());
@@ -3582,8 +3623,8 @@ fn codex_settings(target: &Target) -> TurnSettings {
 /// Whether a process started on `target` is served Hive's own tools (the preview's and the
 /// project's), as the engine is configured. An agent held to a tool list (read only, edits) is
 /// served none: the preview's clicks, typing and scripts, and the proposal cards, are not read
-/// only (7b.27 review finding 6). A Codex or Antigravity agent is served only its message for its
-/// parent whatever this says (2026-12-16), an Antigravity one's bridge token opening that alone.
+/// only (7b.27 review finding 6). A Codex or Antigravity agent is served only `agent_tools`
+/// whatever this says (2026-12-16), an Antigravity one's bridge token opening that alone.
 fn hosted(host_tools: bool, target: &Target) -> bool {
     host_tools && target.tools.is_none()
 }
@@ -5737,6 +5778,129 @@ mod agent_tests {
         assert!(text.contains("still running"), "{text}");
         r.owner.stop(&agent, Instant::now());
     }
+
+    /// 7b.51: a session's `usage_limits` asks the shell for its own engine's limits, or for the
+    /// one it names; the answer goes back once, and one with no call waiting goes nowhere. On the
+    /// user's own model server there is no plan limit, which is said without the shell.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn usage_limits_asks_the_shell_for_the_right_engines() {
+        let mut r = rig();
+        let now = Instant::now();
+        let (notes, _) = notes::NotesStore::load(r.tmp.path());
+        r.owner.notes = Some(Arc::new(parking_lot::Mutex::new(notes)));
+        r.owner.spawn("parent", now).unwrap();
+        let ask = |r: &mut Rig, request: &str, args: serde_json::Value| {
+            while r._updates.try_recv().is_ok() {}
+            let effects = r
+                .owner
+                .entries
+                .get_mut("parent")
+                .unwrap()
+                .live
+                .host_message(
+                    crate::project_tools::SERVER,
+                    request,
+                    &json!({"jsonrpc": "2.0", "id": request, "method": "tools/call",
+                    "params": {"name": "usage_limits", "arguments": args}}),
+                );
+            r.owner.apply("parent", effects);
+            let mut asked = Vec::new();
+            while let Ok(update) = r._updates.try_recv() {
+                if let Update::LimitsAsked {
+                    session,
+                    request_id,
+                    of,
+                } = update
+                {
+                    assert_eq!((session.as_str(), request_id.as_str()), ("parent", request));
+                    asked.push(of);
+                }
+            }
+            asked
+        };
+        assert_eq!(ask(&mut r, "u1", json!({})), [LimitsOf::Claude]);
+        assert_eq!(
+            ask(&mut r, "u2", json!({"engine": "codex"})),
+            [LimitsOf::Codex]
+        );
+        let live = &mut r.owner.entries.get_mut("parent").unwrap().live;
+        let told = format!("{:?}", live.limits_told("u1", "8% used".into()));
+        assert!(told.contains("8% used") && told.contains("u1"), "{told}");
+        assert!(live.limits_told("u1", "again".into()).is_empty(), "once");
+        // On a local server: its own are none, another's are asked for.
+        r.owner.entries.get_mut("parent").unwrap().target.local = Some("qwen".into());
+        assert_eq!(ask(&mut r, "u3", json!({})), []);
+        let live = &mut r.owner.entries.get_mut("parent").unwrap().live;
+        assert!(
+            live.limits_told("u3", "late".into()).is_empty(),
+            "answered already"
+        );
+        assert_eq!(
+            ask(&mut r, "u4", json!({"engine": "claude"})),
+            [LimitsOf::Claude]
+        );
+        // The process gone, no call waits.
+        r.owner.stop("parent", now);
+        let live = &mut r.owner.entries.get_mut("parent").unwrap().live;
+        assert!(live.limits_told("u4", "late".into()).is_empty());
+    }
+
+    /// 7b.51: an agent has the tool on its own server, its own engine's limits the default.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_agy_agent_asks_for_antigravitys_limits() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        r.owner.config.host_tools = true;
+        r.owner.config.bridge = Some(super::super::Bridge {
+            program: "hive-app.exe".into(),
+            pipe: r"\\.\pipe\hive-test-mcp".into(),
+        });
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        let token = r
+            .owner
+            .bridge_tokens
+            .iter()
+            .find(|(_, s)| **s == agent)
+            .map(|(t, _)| t.clone())
+            .unwrap();
+        r.owner
+            .command(Command::Bridge {
+                token,
+                server: crate::agent_tools::SERVER.into(),
+                conn: 3,
+                message: json!({"jsonrpc": "2.0", "id": 9, "method": "tools/call",
+                    "params": {"name": "usage_limits", "arguments": {}}}),
+            })
+            .unwrap();
+        let mut asked = None;
+        while let Ok(update) = r._updates.try_recv() {
+            if let Update::LimitsAsked {
+                session,
+                request_id,
+                of,
+            } = update
+            {
+                assert_eq!((&session, of), (&agent, LimitsOf::Antigravity));
+                asked = Some(request_id);
+            }
+        }
+        r.owner
+            .command(Command::LimitsTold {
+                session: agent.clone(),
+                request_id: asked.expect("the shell is asked"),
+                text: "25% used".into(),
+            })
+            .unwrap();
+        let mut replied = false;
+        while let Ok(update) = r._updates.try_recv() {
+            if let Update::BridgeReply { conn, message } = update {
+                replied = conn == 3 && message.to_string().contains("25% used");
+            }
+        }
+        assert!(replied, "the bridge gets the answer");
+        r.owner.stop(&agent, Instant::now());
+    }
+
     /// 7b.35 sub-phase H: a session starting with a model server kept is served the agent tools;
     /// one starting with none, and no Codex here, is not.
     #[tokio::test(flavor = "multi_thread")]

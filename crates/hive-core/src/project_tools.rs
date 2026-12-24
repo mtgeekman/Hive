@@ -118,6 +118,8 @@ pub enum ProjectTool {
     Agent(AgentCall),
     /// A call on the agents this session starts on another model (item 264).
     Run(crate::agent_runs::AgentRunCall),
+    /// `usage_limits` (7b.51), on the engine named or the session's own.
+    Limits(Option<crate::usage_limits::LimitsOf>),
     /// A call on the project's task list (7b.33): it runs at once, with no card.
     Task(crate::tasks::TaskCall),
     ReadNotes,
@@ -239,12 +241,13 @@ const CHAT_INSTRUCTIONS: &str = "These tools work on the user's global instructi
 /// proposals, and what reading them needs. Each call is refused a project's file
 /// ([`chat_target_problem`]). Notes, links, commands, tasks, agent runs and the highlight tools are
 /// left out: a chat has no project, and the editor a highlight is in may be a project's.
-pub const CHAT_TOOLS: [&str; 5] = [
+pub const CHAT_TOOLS: [&str; 6] = [
     "list_skills",
     "list_agents",
     "outline_instructions",
     "read_instructions",
     "propose_instructions",
+    crate::usage_limits::TOOL,
 ];
 
 const CHAT: Server<'static, ProjectTool> = Server {
@@ -413,6 +416,9 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
     }
     if let Some(call) = crate::tasks::read_call(name, args) {
         return call.map(ProjectTool::Task);
+    }
+    if name == crate::usage_limits::TOOL {
+        return crate::usage_limits::read_call(args).map(ProjectTool::Limits);
     }
     let text = |key: &str| {
         args.get(key)
@@ -883,7 +889,7 @@ fn tools() -> Value {
                 the project's terminal (PowerShell by default; name a shell when the line needs another), run from the project's folder. It may name a \
                 section, such as Build or Test, to group it with others; use a name list_commands \
                 shows where one fits. A change that names none keeps the section it has. The user \
-                accepts or declines it on a card in Hive; the call answers which.",
+                answers on a card.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -899,7 +905,7 @@ fn tools() -> Value {
         {
             "name": "propose_remove_command",
             "description": "Propose removing a command from the project's list, by name. The \
-                user accepts or declines it on a card in Hive; the call answers which.",
+                user answers on a card.",
             "inputSchema": {
                 "type": "object",
                 "properties": {"name": {"type": "string", "description": "The command's name."}},
@@ -916,14 +922,14 @@ fn tools() -> Value {
         },
         {
             "name": "list_agents",
-            "description": "The user's agents (subagent definitions): this project's, the global \
-                ones and the plugins', each with its scope and description.",
+            "description": "The user's subagent definitions, project, global and plugins', \
+                each with its description.",
             "inputSchema": {"type": "object", "properties": {}},
         },
         {
             "name": "outline_instructions",
             "description": "A CLAUDE.md's or a skill file's headings, each with about how many \
-                tokens its section costs, to see where the bulk is without reading it all.",
+                tokens its section costs.",
             "inputSchema": {"type": "object", "properties": {"target": target.clone()}, "required": ["target"]},
         },
         {
@@ -943,9 +949,8 @@ fn tools() -> Value {
                 the whole text, or with heading that section, sections under it included, its \
                 heading in the text too. A skill's file must exist; an agent is made new when \
                 there is none of that name (lowercase letters, digits and hyphens). A plugin's \
-                are read-only. The user accepts or declines it on a card in Hive; the call answers \
-                which. Accepted, it goes into the editor unsaved, or is saved: the answer says \
-                which.",
+                are read-only. Accepted on the user's card, it goes into the editor unsaved, or \
+                is saved: the answer says which.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -985,6 +990,7 @@ fn tools() -> Value {
         }
     }
     if let Some(list) = all.as_array_mut() {
+        list.push(crate::usage_limits::tool());
         list.extend(crate::agent_runs::tools());
         list.extend(crate::tasks::tools());
     }
@@ -1095,6 +1101,8 @@ mod tests {
                 "propose_instructions",
                 "read_highlighted",
                 "replace_highlighted",
+                // 7b.51.
+                "usage_limits",
                 // The agent tools (item 264).
                 "list_agent_models",
                 "start_agent",

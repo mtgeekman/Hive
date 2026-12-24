@@ -980,6 +980,13 @@ pub enum Update {
     AgentFolder { folder: String, project: String },
     /// A session's process said what fills its context, as the UI asked.
     Context(Box<ContextBreakdown>),
+    /// A session or an agent called `usage_limits` (7b.51): the shell reads `of`'s and answers
+    /// with [`Engine::limits_told`].
+    LimitsAsked {
+        session: String,
+        request_id: String,
+        of: crate::usage_limits::LimitsOf,
+    },
     /// A session called a preview tool: the shell runs it and answers.
     Preview(Box<PreviewCall>),
     /// A session's tool changed a project's task list (7b.33): the list now, for an open pane.
@@ -1384,6 +1391,12 @@ enum Command {
         request_id: String,
         outcome: crate::preview_tools::Outcome,
     },
+    /// What a `usage_limits` call came to, from the shell (7b.51).
+    LimitsTold {
+        session: String,
+        request_id: String,
+        text: String,
+    },
     /// The user's word on a site card.
     AnswerSite {
         session: String,
@@ -1605,6 +1618,21 @@ impl Engine {
             session: session.to_owned(),
             request_id: request_id.to_owned(),
             outcome,
+        })
+        .await
+    }
+
+    /// The answer to a session's [`Update::LimitsAsked`]. Refused when its process has ended.
+    pub async fn limits_told(
+        &self,
+        session: &str,
+        request_id: &str,
+        text: String,
+    ) -> Result<(), String> {
+        self.call(Command::LimitsTold {
+            session: session.to_owned(),
+            request_id: request_id.to_owned(),
+            text,
         })
         .await
     }

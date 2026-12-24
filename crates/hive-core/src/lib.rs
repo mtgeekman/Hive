@@ -58,4 +58,5 @@ pub mod terminal;
 pub mod tool_catalog;
 pub mod transcript;
 pub mod typescript;
+pub mod usage_limits;
 mod versioned;

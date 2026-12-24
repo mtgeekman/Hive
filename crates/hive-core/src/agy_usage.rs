@@ -108,7 +108,7 @@ pub fn read(output: &str, seen_ms: u64) -> Result<AgyUsage, String> {
 
 /// A UTC time as agy writes it (`2026-12-08T22:21:08Z`, fractional seconds allowed) in seconds
 /// since the epoch; none for the epoch itself or before, or for any other form.
-fn reset_secs(time: &str) -> Option<u64> {
+pub(crate) fn reset_secs(time: &str) -> Option<u64> {
     let time = time.strip_suffix('Z')?;
     let (date, clock) = time.split_once('T')?;
     let mut date = date.splitn(3, '-').map(|p| p.parse::<i64>().ok());

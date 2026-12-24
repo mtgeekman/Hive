@@ -94,6 +94,19 @@ const SESSIONS_AND_CHATS: &[Holder] = &[
     Holder::Chat,
 ];
 const AGENTS: &[Holder] = &[Holder::Agent];
+const EVERYONE: &[Holder] = &[
+    Holder::Claude,
+    Holder::Codex,
+    Holder::Antigravity,
+    Holder::Chat,
+    Holder::Agent,
+];
+/// `usage_limits`' plain line, on either server.
+const LIMITS: (&str, &str, Ask) = (
+    crate::usage_limits::TOOL,
+    "Says how much of your plan's 5-hour and weekly limits is used, and when each resets.",
+    NEVER,
+);
 
 /// How often a tool asks, and when, in words.
 type Ask = (Asks, &'static str);
@@ -238,6 +251,7 @@ const PROJECT: &[(&str, &str, Ask)] = &[
         "Proposes new text for what you highlighted.",
         CARD,
     ),
+    LIMITS,
     (
         "list_agent_models",
         "Lists what an agent can run on: your model servers, Codex's and Antigravity's models.",
@@ -293,12 +307,15 @@ const PROJECT: &[(&str, &str, Ask)] = &[
     ),
 ];
 
-/// The agent's tool: (name, plain line, asks).
-const AGENT: &[(&str, &str, Ask)] = &[(
-    "message_parent",
-    "Leaves the session that started the agent a message, which it reads when it next checks, or as the agent's turn ends.",
-    NEVER,
-)];
+/// The agent's tools: (name, plain line, asks).
+const AGENT: &[(&str, &str, Ask)] = &[
+    (
+        "message_parent",
+        "Leaves the session that started the agent a message, which it reads when it next checks, or as the agent's turn ends.",
+        NEVER,
+    ),
+    LIMITS,
+];
 
 /// The tools a server lists, by name, with the description the model reads.
 fn listed<T>(handled: Handled<T>) -> Vec<(String, String)> {
@@ -373,7 +390,10 @@ pub fn catalog() -> Vec<ToolGroup> {
         PROJECT,
         listed(crate::project_tools::handle(&list_message())),
         |name| {
-            if CHAT_TOOLS.contains(&name) {
+            // An agent is served it too, on its own server.
+            if name == crate::usage_limits::TOOL {
+                EVERYONE
+            } else if CHAT_TOOLS.contains(&name) {
                 SESSIONS_AND_CHATS
             } else {
                 SESSIONS
@@ -391,6 +411,14 @@ pub fn catalog() -> Vec<ToolGroup> {
     let commands = take(&COMMAND_TOOLS);
     let agents = take(&crate::agent_runs::TOOLS);
     let tasks = take(&crate::tasks::TOOLS);
+    let limits = take(&[crate::usage_limits::TOOL]);
+    let mut messages = entries(
+        crate::agent_tools::SERVER,
+        AGENT,
+        listed(crate::agent_tools::handle(&list_message())),
+        |_| AGENTS,
+    );
+    messages.retain(|t| t.name != crate::usage_limits::TOOL);
     vec![
         group(
             "Preview pane",
@@ -413,23 +441,15 @@ pub fn catalog() -> Vec<ToolGroup> {
             ..group("Agents on other models", None, agents)
         },
         group("Task list", Some(ToolSwitch::Tasks), tasks),
+        group("Usage limits", None, limits),
         ToolGroup {
             note: Some(
-                "A Codex or Antigravity agent is served no other of Hive's tools; a Claude agent \
-                 on your model server started with everything has the preview's and the project's \
-                 too."
+                "Beside this and the usage limits, a Codex or Antigravity agent is served none of \
+                 Hive's tools; a Claude agent on your model server started with everything has \
+                 the preview's and the project's too."
                     .to_owned(),
             ),
-            ..group(
-                "An agent's message to its parent",
-                None,
-                entries(
-                    crate::agent_tools::SERVER,
-                    AGENT,
-                    listed(crate::agent_tools::handle(&list_message())),
-                    |_| AGENTS,
-                ),
-            )
+            ..group("An agent's message to its parent", None, messages)
         },
     ]
 }
@@ -460,7 +480,11 @@ mod tests {
             assert_eq!(names(served), plain_names(plain));
         }
         let all: Vec<ToolEntry> = catalog().into_iter().flat_map(|s| s.tools).collect();
-        assert_eq!(all.len(), 38);
+        assert_eq!(
+            all.len(),
+            39,
+            "usage_limits, on two servers, is listed once"
+        );
         for tool in &all {
             assert!(!tool.model.is_empty(), "{} has its description", tool.name);
             assert!(
@@ -473,7 +497,7 @@ mod tests {
 
     /// Who is served each tool follows the rules that serve it: a chat only the editors' few
     /// and the preview's, the switches over their tools, the agent tools while there is
-    /// something to run them on, and an agent only its message.
+    /// something to run them on, and an agent only its message and the usage limits.
     #[test]
     fn each_tools_holders_follow_the_rules_that_serve_it() {
         let all: Vec<ToolEntry> = catalog().into_iter().flat_map(|s| s.tools).collect();
@@ -506,8 +530,8 @@ mod tests {
             all.iter()
                 .filter(|t| t.holders.contains(&Holder::Agent))
                 .count(),
-            1,
-            "an agent is served only its message"
+            2,
+            "an agent is served only its message and the usage limits"
         );
     }
 
@@ -529,6 +553,7 @@ mod tests {
             ("CLAUDE.md, skills and agent files", 7, 0, 2),
             ("Agents on other models", 6, 1, 0),
             ("Task list", 5, 1, 0),
+            ("Usage limits", 1, 0, 0),
             ("An agent's message to its parent", 1, 0, 0),
         ]
         .map(|(name, all, sometimes, always)| (name.to_owned(), all, sometimes, always));

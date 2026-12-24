@@ -1,4 +1,5 @@
-//! The one tool an agent is served (the user's request of 2026-12-16): `message_parent`, which
+//! What an agent is served: `usage_limits` (7b.51, [`crate::usage_limits`]), and
+//! `message_parent` (the user's request of 2026-12-16), which
 //! leaves a message for the session that started it, in a mailbox the owner keeps. Nothing starts
 //! on the parent's side: its `agent_status` reads the messages, and a wait on the agent returns
 //! with them. Served to an agent whatever its mode, since it writes nothing but the mailbox: on
@@ -10,7 +11,7 @@ use serde_json::{Value, json};
 
 use crate::host_server::{self, Handled, Server};
 
-/// The server's name: its tool is `message_parent` in a namespace of its own.
+/// The server's name, a namespace of its own.
 pub const SERVER: &str = "hive-agent";
 
 /// The most of one message kept, in characters.
@@ -19,22 +20,34 @@ pub const MESSAGE_CHARS: usize = 4_000;
 /// The most messages kept unread: past it, the oldest go, and the parent is told how many.
 pub const KEEP: usize = 20;
 
-const INSTRUCTIONS: &str = "You run as an agent another session started in Hive. message_parent \
-    leaves that session a message, read when it next checks on you or your turn ends; expect no \
-    answer. Your final reply reaches it anyway: write only what it should know before then.";
+/// One tool call, its arguments read.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AgentTool {
+    /// `message_parent`'s text.
+    Message(String),
+    /// `usage_limits`, on the engine named or the agent's own.
+    Limits(Option<crate::usage_limits::LimitsOf>),
+}
+
+const INSTRUCTIONS: &str = "Another session in Hive started you as an agent. message_parent leaves it \
+    a message, read when it next checks on you or your turn ends; expect no answer. Your final \
+    reply reaches it anyway: write only what it should know before then.";
 
 fn tools() -> Value {
     json!([{
         "name": "message_parent",
-        "description": "Leave the session that started you a message: a question, or progress it should know of before your reply. It reads it when it next checks on you, or as your turn ends.",
+        "description": "Leave the session that started you a message: a question, or progress.",
         "inputSchema": {"type": "object", "properties": {
-            "text": {"type": "string", "description": "The message."},
+            "text": {"type": "string"},
         }, "required": ["text"]},
-    }])
+    }, crate::usage_limits::agent_tool()])
 }
 
-/// Reads `message_parent`'s text, cut at [`MESSAGE_CHARS`].
-fn read(name: &str, args: &Value) -> Result<String, String> {
+/// Reads a call: `message_parent`'s text is cut at [`MESSAGE_CHARS`].
+fn read(name: &str, args: &Value) -> Result<AgentTool, String> {
+    if name == crate::usage_limits::TOOL {
+        return crate::usage_limits::read_call(args).map(AgentTool::Limits);
+    }
     if name != "message_parent" {
         return Err(format!("{SERVER} has no tool named {name}."));
     }
@@ -44,22 +57,24 @@ fn read(name: &str, args: &Value) -> Result<String, String> {
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .ok_or("message_parent's text is the message.")?;
-    Ok(text.chars().take(MESSAGE_CHARS).collect())
+    Ok(AgentTool::Message(
+        text.chars().take(MESSAGE_CHARS).collect(),
+    ))
 }
 
-const AGENT: Server<'static, String> = Server {
+const AGENT: Server<'static, AgentTool> = Server {
     name: SERVER,
     instructions: INSTRUCTIONS,
     tools: &tools,
     read: &read,
 };
 
-/// What the server makes of one JSON-RPC message: a call carries the message's text.
-pub fn handle(message: &Value) -> Handled<String> {
+/// What the server makes of one JSON-RPC message.
+pub fn handle(message: &Value) -> Handled<AgentTool> {
     host_server::handle(message, &AGENT)
 }
 
-/// The tool as Codex takes it, a namespace of one.
+/// The tools as Codex takes them, one namespace.
 pub fn codex_tools() -> Value {
     host_server::codex_namespace(&AGENT, INSTRUCTIONS)
 }
@@ -121,10 +136,13 @@ mod tests {
             call(json!({"text": "  Which folder?  "})),
             Handled::Call {
                 id: json!(4),
-                tool: "Which folder?".into()
+                tool: AgentTool::Message("Which folder?".into())
             }
         );
-        let Handled::Call { tool, .. } = call(json!({"text": "x".repeat(MESSAGE_CHARS + 9)}))
+        let Handled::Call {
+            tool: AgentTool::Message(tool),
+            ..
+        } = call(json!({"text": "x".repeat(MESSAGE_CHARS + 9)}))
         else {
             panic!("a call")
         };

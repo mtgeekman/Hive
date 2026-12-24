@@ -126,8 +126,8 @@ fn the_notes_are_read_at_once_from_the_store() {
             .as_array()
             .unwrap()
             .len(),
-        20,
-        "the agent tools of item 264 too, compact_agent (7b.31) among them; no task tools, the \
+        21,
+        "usage_limits (7b.51); the agent tools of item 264 too, compact_agent (7b.31) among them; no task tools, the \
          task lists not served (7b.33); the editor tools seven, not eighteen (7b.35)"
     );
     let read = s.on_event(project_call("c1", 2, "read_notes", json!({})), now);

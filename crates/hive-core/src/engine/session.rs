@@ -21,6 +21,7 @@ use super::{
 use std::path::Path;
 
 use crate::agent_runs::{self, AgentCard, AgentRunCall};
+use crate::agent_tools::AgentTool;
 use crate::claude_md::{self, Asked};
 use crate::host_server;
 use crate::notes;
@@ -79,6 +80,12 @@ pub(super) enum Effect {
         request_id: String,
         id: Value,
         text: String,
+    },
+    /// `usage_limits` (7b.51): the owner says whose the session's own are, and the shell, which
+    /// holds the readings, answers.
+    Limits {
+        request_id: String,
+        of: Option<crate::usage_limits::LimitsOf>,
     },
     /// The CLI cancelled the agent call it made under JSON-RPC id `id` (7b.27 review finding 4):
     /// a wait the owner holds for it goes.
@@ -146,6 +153,9 @@ pub(super) struct LiveSession {
     /// Preview tool calls the shell is running, by request id: the JSON-RPC id their result
     /// goes back under.
     previewing: HashMap<String, Value>,
+    /// `usage_limits` calls the shell is answering, by request id, as `previewing` holds a
+    /// preview's.
+    limits_asked: HashMap<String, Value>,
     /// The page tools among those calls, kept whole: one the shell finds on a page the session may
     /// not act on waits on a site card and runs again (item 150).
     page_calls: HashMap<String, Aimed>,
@@ -251,6 +261,7 @@ impl LiveSession {
             remote_unanswered_notice: None,
             remote_lost_notice: None,
             previewing: HashMap::new(),
+            limits_asked: HashMap::new(),
             page_calls: HashMap::new(),
             site_waiting: HashMap::new(),
             leave_checks: HashMap::new(),
@@ -1160,20 +1171,30 @@ impl LiveSession {
             project_tools::SERVER if self.notes_at.is_some() => {
                 self.project_message(request_id, message)
             }
-            // An agent's one tool (2026-12-16): its message for the session that started it.
+            // An agent's tools: its message for the session that started it, and its limits (7b.51).
             crate::agent_tools::SERVER if self.is_agent => {
                 match crate::agent_tools::handle(message) {
                     host_server::Handled::Reply(value) => vec![Effect::Send(Outbound::Answer(
                         Answer::mcp(request_id, value),
                     ))],
-                    host_server::Handled::Cancelled { reply, .. } => vec![Effect::Send(
-                        Outbound::Answer(Answer::mcp(request_id, reply)),
-                    )],
-                    host_server::Handled::Call { id, tool } => vec![Effect::ToParent {
+                    host_server::Handled::Cancelled { reply, id } => {
+                        self.limits_asked.retain(|_, waiting| *waiting != id);
+                        vec![Effect::Send(Outbound::Answer(Answer::mcp(
+                            request_id, reply,
+                        )))]
+                    }
+                    host_server::Handled::Call {
+                        id,
+                        tool: AgentTool::Message(text),
+                    } => vec![Effect::ToParent {
                         request_id: request_id.to_owned(),
                         id,
-                        text: tool,
+                        text,
                     }],
+                    host_server::Handled::Call {
+                        id,
+                        tool: AgentTool::Limits(of),
+                    } => self.limits(request_id, id, of),
                 }
             }
             _ => {
@@ -1316,6 +1337,7 @@ impl LiveSession {
                         .retain(|card| waiting.contains_key(&card.request_id));
                     self.changed = true;
                 }
+                self.limits_asked.retain(|_, waiting| *waiting != id);
                 let before = self.proposing.len();
                 self.proposing.retain(|_, waiting| *waiting != id);
                 if self.proposing.len() != before {
@@ -1331,6 +1353,7 @@ impl LiveSession {
         };
         let tool = match tool {
             ProjectTool::Run(call) => return self.agent_run(request_id, id, call),
+            ProjectTool::Limits(of) => return self.limits(request_id, id, of),
             other => other,
         };
         let Some((project, store)) = &self.notes_at else {
@@ -1435,6 +1458,10 @@ impl LiveSession {
         let change = match tool {
             ProjectTool::Task(_) => {
                 let misplaced = Outcome::Error("A task call reached the notes.".into());
+                return vec![reply(host_server::result(&id, &misplaced))];
+            }
+            ProjectTool::Limits(_) => {
+                let misplaced = Outcome::Error("A usage call reached the notes.".into());
                 return vec![reply(host_server::result(&id, &misplaced))];
             }
             ProjectTool::Run(_) => {
@@ -1817,6 +1844,27 @@ impl LiveSession {
     /// finding 2): from the owner at a start, and when the user changes it.
     pub fn set_any_host(&mut self, on: bool) {
         self.any_host = on;
+    }
+
+    fn limits(
+        &mut self,
+        request_id: &str,
+        id: Value,
+        of: Option<crate::usage_limits::LimitsOf>,
+    ) -> Vec<Effect> {
+        self.limits_asked.insert(request_id.to_owned(), id);
+        vec![Effect::Limits {
+            request_id: request_id.to_owned(),
+            of,
+        }]
+    }
+
+    /// What a `usage_limits` call came to; one the CLI cancelled meanwhile is answered nothing.
+    pub fn limits_told(&mut self, request_id: &str, text: String) -> Vec<Effect> {
+        match self.limits_asked.remove(request_id) {
+            Some(id) => vec![Self::project_answer(request_id, &id, &Outcome::Text(text))],
+            None => Vec::new(),
+        }
     }
 
     /// What a preview call the shell ran came to: the call's result, to the process.
@@ -2378,6 +2426,7 @@ impl LiveSession {
         self.agent_waiting.clear();
         self.agent_calls.clear();
         self.previewing.clear();
+        self.limits_asked.clear();
         self.page_calls.clear();
         self.leave_checks.clear();
         self.site_waiting.clear();

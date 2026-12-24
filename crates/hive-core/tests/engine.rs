@@ -277,6 +277,7 @@ impl Rig {
                 | Update::AgentStarted { .. }
                 | Update::AutoCompacted { .. }
                 | Update::Tasks { .. }
+                | Update::LimitsAsked { .. }
                 | Update::CodexUsage(_)
                 | Update::CodexModels(_)
                 | Update::AgentFolder { .. }
