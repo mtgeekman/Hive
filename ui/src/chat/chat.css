@@ -3358,7 +3358,7 @@
   border-color: var(--honey-edge);
 }
 
-/* How the project's agents started with everything run (the user's request of 2026-12-15): the
+/* What happens when the project's agents ask permission (the user's request of 2026-12-15): the
    pane's foot, as the Tasks pane keeps its switch. */
 .agents-unasked {
   display: flex;
@@ -3369,6 +3369,10 @@
   border-top: 1px solid var(--hairline);
   font-size: 12px;
   color: var(--text-muted);
+}
+
+.agents-unasked select {
+  min-width: 0;
 }
 
 /* Show all's table (7b.47, t633): one row an agent, its own scroll, the head held in view. */

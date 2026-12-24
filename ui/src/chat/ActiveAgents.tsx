@@ -348,7 +348,7 @@ export function ActiveAgents({ session, project, root }: { session: string; proj
       ) : null}
       {shown !== null && (
         <>
-          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.find((a) => a.session === shown.id)?.mode === "everything"}
+          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.some((a) => a.session === shown.id && a.mode !== "readOnly") === true}
             agyFull={full && live?.agents.some((a) => a.session === shown.id && a.mode === "everything" && a.model.startsWith("agy:")) === true}
           />
           {shown.kind === "run" ? (
@@ -369,9 +369,9 @@ export function ActiveAgents({ session, project, root }: { session: string; proj
 
 /** What each of a project's choices for its agents says (the user's request of 2026-12-15). */
 const UNASKED: { value: "" | Unasked; label: string }[] = [
-  { value: "", label: "Ask" },
-  { value: "sandboxed", label: "Run sandboxed, no asking" },
-  { value: "full", label: "Run with full access, no asking" },
+  { value: "", label: "Ask me" },
+  { value: "sandboxed", label: "Started with everything: run sandboxed, no asking" },
+  { value: "full", label: "Started with everything: run with full access, no asking" },
   { value: "parent", label: "The session that started it decides" },
 ];
 
@@ -381,14 +381,14 @@ const UNASKED: { value: "" | Unasked; label: string }[] = [
  * Codex agent already running keeps what it started with; an Antigravity agent, which has no
  * sandbox, is allowed everything with no card under full access as the setting stands, and asks
  * under the others (2026-12-16). Under the last, the session that started an agent may answer its
- * cards, as the user may.
+ * cards, as the user may: one started with edits too (2026-12-24), a read-only one never.
  */
 function UnaskedChoice({ project }: { project: string }) {
   const unasked = useHive((s) => s.settings?.agentsUnasked?.[project] ?? null);
   const setAgentsUnasked = useHive((s) => s.setAgentsUnasked);
   return (
-    <label className="agents-unasked" title="Antigravity agents have no sandbox: they ask unless set to full access">
-      Agents started with everything
+    <label className="agents-unasked" title="A read-only agent always asks you. Antigravity agents have no sandbox: they still ask when set to run sandboxed.">
+      When an agent asks permission
       <select value={unasked ?? ""} onChange={(e) => void setAgentsUnasked(project, e.target.value === "" ? null : (e.target.value as Unasked))}>
         {UNASKED.map((o) => (
           <option key={o.value} value={o.value}>

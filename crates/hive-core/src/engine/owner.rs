@@ -1974,8 +1974,9 @@ impl Owner {
     }
 
     /// Whether the session that started `agent` may answer its requests (2026-12-16): started
-    /// with everything, in a project whose agents the user lets their parent decide for, as the
-    /// setting stands now.
+    /// with edits or everything, in a project whose agents the user lets their parent decide for,
+    /// as the setting stands now. Edits since 2026-12-24: the parent could have started it with
+    /// everything. A read-only agent's requests stay the user's.
     fn parent_decides(&self, agent: &str) -> bool {
         let Some(entry) = self.entries.get(agent) else {
             return false;
@@ -1984,7 +1985,7 @@ impl Owner {
             return false;
         };
         self.view_of(parent, agent)
-            .is_some_and(|run| run.mode == AgentMode::Everything)
+            .is_some_and(|run| matches!(run.mode, AgentMode::Edits | AgentMode::Everything))
             && entry
                 .target
                 .project
@@ -6611,14 +6612,16 @@ mod agent_tests {
         r.owner.stop(&agent, Instant::now());
     }
 
-    /// Only an agent started with everything, in a project set to let its parent decide, is its
-    /// parent's to answer for.
+    /// An agent started with edits or everything, in a project set to let its parent decide, is its
+    /// parent's to answer for (edits since 2026-12-24); a read-only one stays the user's.
     #[tokio::test(flavor = "multi_thread")]
-    async fn only_an_everything_agent_in_a_deciding_project_is_its_parents_to_answer() {
+    async fn an_agent_that_may_write_in_a_deciding_project_is_its_parents_to_answer() {
         use crate::settings::Unasked;
         for (how, mode, expected) in [
             (Unasked::Parent, AgentMode::Everything, true),
-            (Unasked::Parent, AgentMode::Edits, false),
+            (Unasked::Parent, AgentMode::Edits, true),
+            (Unasked::Parent, AgentMode::ReadOnly, false),
+            (Unasked::Full, AgentMode::Edits, false),
             (Unasked::Full, AgentMode::Everything, false),
         ] {
             let mut r = rig_both(None, Some("a12-plan-mode"));

@@ -767,7 +767,7 @@ export type HiveStore = {
   setRailOpen(open: boolean): void;
   /** The rail's recent filter (7b.47): core refuses a day count it does not offer. */
   setRailRecent(recent: RailRecent): Promise<void>;
-  /** How a project's agents started with everything run: asking (`null`), sandboxed or with full access. */
+  /** How a project's agents started with everything run: asking (`null`), sandboxed or with full access; or that the session that started one decides, for those started with edits too. */
   setAgentsUnasked(project: string, unasked: Unasked | null): Promise<void>;
   /** Hides or shows a project's sub-projects in the rail (7b.34), kept. */
   setSubprojectsHidden(key: string, hidden: boolean): void;

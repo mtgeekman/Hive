@@ -24,7 +24,7 @@ beforeEach(async () => {
 
 afterEach(cleanup);
 
-const picker = () => screen.getByRole("combobox", { name: /Agents started with everything/ });
+const picker = () => screen.getByRole("combobox", { name: /When an agent asks permission/ });
 
 describe("how a project's agents run", () => {
   test("asks until the user picks otherwise, and each pick is kept for that project", async () => {
@@ -73,8 +73,8 @@ describe("how a project's agents run", () => {
     expect(useHive.getState().settings?.agentsUnasked).toEqual({ "E:\\p": "parent" });
   });
 
-  test("an agent started with everything says on its bar that its session answers; one with edits does not", () => {
-    const parent = (mode: "everything" | "edits") =>
+  test("an agent that may write says on its bar that its session answers; a read-only one does not", () => {
+    const parent = (mode: "everything" | "edits" | "readOnly") =>
       ({
         session: "s",
         agents: [{ session: "a1", model: "agy:", mode, task: "t", startedMs: Date.now(), state: "running", endedMs: null }],
@@ -89,6 +89,10 @@ describe("how a project's agents run", () => {
     expect(screen.getByRole("status", { name: "Agent status" }).textContent).toContain("Its session answers its requests");
     unmount();
     act(() => useHive.setState({ live: { s: parent("edits") } }));
+    const edits = render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+    expect(screen.getByRole("status", { name: "Agent status" }).textContent).toContain("Its session answers its requests");
+    edits.unmount();
+    act(() => useHive.setState({ live: { s: parent("readOnly") } }));
     const again = render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
     expect(screen.getByRole("status", { name: "Agent status" }).textContent).not.toContain("answers its requests");
     again.unmount();

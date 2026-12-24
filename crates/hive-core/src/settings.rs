@@ -405,7 +405,8 @@ impl Default for RailRecent {
 /// 2026-12-15), or who answers them. A Codex agent runs [`Preset::Sandboxed`](hive_protocol::codex::Preset)
 /// or with Full access; an Antigravity agent runs in Auto, as it already did, Hive allowing what
 /// agy still asks under Full (2026-12-16). Under Parent, every agent asks on its cards, which the
-/// session that started it may answer.
+/// session that started it may answer, one started with `edits` included (2026-12-24), a
+/// read-only one not.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub enum Unasked {
