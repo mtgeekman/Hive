@@ -35,6 +35,7 @@ import {
 import { rank } from "../palette/match";
 import { useHive } from "../store";
 import { type Attached, AttachedPreview, attachedClass, forgetSent, rememberSent } from "./Attached";
+import { anyHardStop } from "../chrome/limitShares";
 import { overLimits, type Period, spent } from "../chrome/spendLimits";
 import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
@@ -124,6 +125,11 @@ export function giveBack(session: string, text: string, attached: Attached[]) {
   typed.set(session, [text, since].filter(Boolean).join("\n\n"));
   if (attached.length > 0) kept.set(session, [...attached, ...(kept.get(session) ?? [])]);
   showing.get(session)?.(holding);
+}
+
+/** Why the spend limits have a send ask first, if they do. */
+function spendAsk(past: Period[]): string | null {
+  return past.length === 0 ? null : `Past ${past.map((p) => (p === "day" ? "today's" : `this ${p}'s`)).join(" and ")} spend limit.`;
 }
 
 /** The spend limits passed now, for a login with no plan bars (item 211). */
@@ -227,6 +233,7 @@ export function Composer({ session }: { session: string }) {
   const placedModel = useHive((s) => (placedBy === session ? null : (s.live[placedBy]?.model ?? s.facts[placedBy]?.model ?? null)));
   const warm = useHive((s) => s.warm);
   const send = useHive((s) => s.send);
+  const usageStop = useHive((s) => s.pastLimit);
   const interrupt = useHive((s) => s.interrupt);
   const setModel = useHive((s) => s.setModel);
   const askHandoff = useHive((s) => s.askHandoff);
@@ -248,7 +255,7 @@ export function Composer({ session }: { session: string }) {
   const [refused, setRefused] = useState<string | null>(null);
   // The spend limits a send found passed, while it asks (item 211).
   // With whether the send was a Resume anyway, which Send anyway keeps (review finding 1).
-  const [pastLimit, setPastLimit] = useState<{ periods: Period[]; resumeUnknown: boolean } | null>(null);
+  const [pastLimit, setPastLimit] = useState<{ why: string; resumeUnknown: boolean } | null>(null);
   const [sending, setSending] = useState(false);
   const picker = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
@@ -373,11 +380,19 @@ export function Composer({ session }: { session: string }) {
   async function submit(resumeUnknown = false, pastLimitOk = false) {
     const message = text.trim();
     if ((message === "" && attached.length === 0) || sending || !allowed) return;
-    // Past a spend limit, each new turn asks first (item 211); a running turn is never stopped.
+    // Past a spend limit, each new turn asks first (item 211), and past a hard stop of the user's
+    // the session's first message does (7b.51).
     if (!pastLimitOk) {
-      const past = limitsPast();
-      if (past.length > 0) {
-        setPastLimit({ periods: past, resumeUnknown });
+      const spend = spendAsk(limitsPast());
+      let stop: string | null = null;
+      if (anyHardStop(useHive.getState().settings?.usageLimits)) {
+        setSending(true);
+        stop = await usageStop(session);
+      }
+      const why = [spend, stop].filter((w) => w !== null).join(" ");
+      if (why !== "") {
+        setSending(false);
+        setPastLimit({ why, resumeUnknown });
         return;
       }
     }
@@ -399,7 +414,7 @@ export function Composer({ session }: { session: string }) {
     // The uuid the sent row will carry, which keeps its files apart from another's (item 225).
     const uuid = crypto.randomUUID();
     rememberSent(session, uuid, attached);
-    const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown, uuid);
+    const sent = await send(session, message, attached.map((a) => a.attachment), resumeUnknown, uuid, pastLimitOk);
     setSending(false);
     if (!sent) {
       if (before) onWay.set(session, before);
@@ -740,7 +755,7 @@ export function Composer({ session }: { session: string }) {
       )}
       {pastLimit && (
         <div className="composer-notice" role="alert">
-          {`Past ${pastLimit.periods.map((p) => (p === "day" ? "today's" : `this ${p}'s`)).join(" and ")} spend limit. Send anyway?`}
+          {`${pastLimit.why} Send anyway?`}
           <button type="button" className="button accent" onClick={() => void submit(pastLimit.resumeUnknown, true)}>
             Send anyway
           </button>

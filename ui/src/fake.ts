@@ -961,6 +961,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       return structuredClone(answer);
     },
     send: live.send,
+    pastLimit: live.pastLimit,
     answer: live.answer,
     interrupt: live.interrupt,
     cancelQueued: live.cancelQueued,

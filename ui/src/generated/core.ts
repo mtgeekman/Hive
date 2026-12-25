@@ -1778,7 +1778,12 @@ export type WindowLimit = {
 /**
  * The share used, in percent, at which working sessions wind down; `None` is off.
  */
-windDown: number | null, };
+windDown: number | null, 
+/**
+ * The share used, in percent, at which Hive stops the turns still running; `None` is off.
+ * Above the wind-down, and only with one.
+ */
+hardStop: number | null, };
 
 export type EngineLimit = { fiveHour: WindowLimit, week: WindowLimit, };
 

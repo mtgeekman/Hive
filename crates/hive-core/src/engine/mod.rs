@@ -1378,6 +1378,10 @@ enum Command {
     Restart(Target),
     /// Ends every process, as Hive closes.
     EndAll,
+    /// Why a message to a session would not go: a hard stop of the user's is reached (7b.51).
+    PastLimit(Target, oneshot::Sender<Option<String>>),
+    /// The user sends to a session past a hard stop all the same.
+    AllowPastLimit(Target),
     /// Withdraws a waiting message; `answer` hears the CLI's word (item 256).
     CancelQueued {
         session: String,
@@ -1555,7 +1559,23 @@ impl Engine {
         self.call(Command::Warm(target)).await
     }
 
-    /// Sends a message, starting the process first if none runs.
+    /// Why a message to `target`'s session waits for the user's Send anyway: a hard stop of the
+    /// user's on its engine is reached (7b.51); `None` when it goes.
+    pub async fn past_limit(&self, target: Target) -> Result<Option<String>, String> {
+        let (answer, word) = oneshot::channel();
+        self.call(Command::PastLimit(target, answer)).await?;
+        word.await
+            .map_err(|_| "Hive's session engine has stopped".to_owned())
+    }
+
+    /// The user's Send anyway: `target`'s session works past the hard stops reached now, until
+    /// their windows start again.
+    pub async fn allow_past_limit(&self, target: Target) -> Result<(), String> {
+        self.call(Command::AllowPastLimit(target)).await
+    }
+
+    /// Sends a message, starting the process first if none runs. Refused past a hard stop of the
+    /// user's that [`Engine::allow_past_limit`] has not lifted for the session.
     pub async fn send(&self, target: Target, message: Outgoing) -> Result<(), String> {
         message.check()?;
         self.call(Command::Send(target, message)).await

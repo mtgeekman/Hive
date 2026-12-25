@@ -1227,6 +1227,74 @@ async fn stop_during_a_tool_ends_the_turn_and_the_process_takes_the_next() {
     assert_eq!(rig.state(session).notice, None);
 }
 
+/// 7b.51: a hard stop of the user's, reached while a turn runs, ends the turn as Stop does; the
+/// process stays, the chat says why, and the user's Send anyway goes on.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hard_stop_reached_ends_the_turn_and_send_anyway_goes_on() {
+    use hive_core::usage_limits::Readings;
+    use hive_core::wind_down::{EngineLimit, UsageLimits, WindowLimit};
+    let session = "5ce3edbf-3c5b-4466-8711-7ab9c53177f4";
+    let mut rig = Rig::new(vec![replay("p14b", "main", session)], Some("[]"));
+    let target = rig.target(session, Start::New);
+    rig.engine
+        .send(target.clone(), message("sleep 20 && echo finished"))
+        .await
+        .unwrap();
+    rig.until("the tool to start in a working turn", |r| {
+        r.tool_calls(session).iter().any(|c| c.name == "Bash")
+            && r.states
+                .get(session)
+                .is_some_and(|s| matches!(s.turn, Turn::Working { .. }))
+    })
+    .await;
+    let limits = UsageLimits {
+        claude: EngineLimit {
+            week: WindowLimit {
+                wind_down: Some(80),
+                hard_stop: Some(90),
+            },
+            ..EngineLimit::default()
+        },
+        ..UsageLimits::default()
+    };
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as u64;
+    let readings = Readings {
+        claude: Some(hive_core::engine::PlanUsage {
+            seven_day: Some(hive_core::engine::UsageWindow {
+                used: 0.93,
+                resets_at: Some(now_ms / 1000 + 86_400),
+            }),
+            // Newer than any the recording reports.
+            seen_ms: now_ms + 600_000,
+            ..Default::default()
+        }),
+        ..Readings::default()
+    };
+    rig.engine.usage_readings(readings).await.unwrap();
+    rig.engine.usage_limits(limits).await.unwrap();
+    rig.until("the stopped turn", |r| r.turns(session) == 1)
+        .await;
+    let state = rig.state(session);
+    let notice = state.notice.clone().unwrap_or_default();
+    assert!(notice.contains("past your hard stop at 90%"), "{notice}");
+    assert!(matches!(state.process, Process::Live { .. }));
+    let after = || message("Reply with exactly: after");
+    let refused = rig.engine.send(target.clone(), after()).await.unwrap_err();
+    assert!(refused.starts_with("Not sent."), "{refused}");
+    let why = rig.engine.past_limit(target.clone()).await.unwrap();
+    assert!(why.is_some());
+    rig.engine.allow_past_limit(target.clone()).await.unwrap();
+    assert_eq!(rig.engine.past_limit(target.clone()).await.unwrap(), None);
+    rig.engine.send(target, after()).await.unwrap();
+    rig.until("the next turn", |r| {
+        r.turns(session) == 2 && r.says(session, "after")
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn stop_while_text_streams() {
     let session = "b2f13092-cd0b-4a3f-a2c8-a8bb314cc178";

@@ -264,7 +264,10 @@ export interface Ipc {
   /** Antigravity's last usage read (7b.39), kept across restarts; null before the first. */
   agyUsage(): Promise<AgyUsage | null>;
   /** Sends a message, starting or resuming the session's process first if none runs. */
-  send(target: Target, message: Outgoing): Promise<void>;
+  /** `pastLimit`: the user's Send anyway past a hard stop of their own (7b.51). */
+  send(target: Target, message: Outgoing, pastLimit?: boolean): Promise<void>;
+  /** Why a message to the session asks first: a hard stop of the user's is reached (7b.51). */
+  pastLimit(target: Target): Promise<string | null>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** Stops the running turn. */
   interrupt(session: string): Promise<void>;
@@ -631,7 +634,8 @@ export const tauriIpc: Ipc = {
   agyLoadAgain: (session) => invoke("agy_load_again", { session }),
   agyRemove: (session) => invoke("agy_remove", { session }),
   agyUsage: () => invoke("agy_usage"),
-  send: (target, message) => invoke("send", { target, message }),
+  send: (target, message, pastLimit = false) => invoke("send", { target, message, pastLimit }),
+  pastLimit: (target) => invoke("past_limit", { target }),
   answer: (session, requestId, choice) => invoke("answer", { session, requestId, choice }),
   interrupt: (session) => invoke("interrupt", { session }),
   windowsBuild: () => invoke("windows_build"),

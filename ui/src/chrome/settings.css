@@ -498,7 +498,7 @@
 
 /* The usage limits per engine and window (7b.51). */
 .usage-limits {
-  margin: 16px 0 8px;
+  justify-self: start;
   border-collapse: collapse;
   font-size: 13.5px;
 }

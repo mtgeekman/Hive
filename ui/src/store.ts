@@ -68,6 +68,7 @@ import {
   type ProjectNotes,
   type SearchHit,
   type TabsView,
+  type Target,
   type ClaudeMdKind,
   type SkillFile,
   type AgentFile,
@@ -938,7 +939,9 @@ export type HiveStore = {
   restartSession(session: string): void;
   /** Sends a message; false when it could not be sent (the reason is shown). */
   /** `uuid` is the message's, which its sent row carries; a new one when not given. */
-  send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean, uuid?: string): Promise<boolean>;
+  send(session: string, text: string, attachments: OutgoingAttachment[], resumeUnknown?: boolean, uuid?: string, pastLimit?: boolean): Promise<boolean>;
+  /** Why a message to the session asks first, a hard stop of the user's being reached (7b.51); `null` when it goes. */
+  pastLimit(session: string): Promise<string | null>;
   /** How many messages the user has sent this run: each brings the tab strip back (item 108). */
   sends: number;
   answer(session: string, requestId: string, choice: Choice): void;
@@ -1569,7 +1572,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (process === "live" || process === "starting") return;
     const cwd = cwdOf(session);
     if (cwd === null) return;
-    const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
+    const target = sendTarget(session, cwd);
     engineCommand(() => ipc().warm(target));
   }
 
@@ -1587,6 +1590,12 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (draft) return draft.cwd;
     const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
     return tile?.path ?? null;
+  }
+
+  /** What a start or a send names of a session: as its draft, its picks and its transcript have it. */
+  function sendTarget(session: string, cwd: string, resumeUnknown = false): Target {
+    const { drafts, choices, facts } = get();
+    return targetFor(session, cwd, drafts[session], choices[session], resumeUnknown, facts[session]?.mode ?? null, engineOf(session), facts[session]?.model ?? null);
   }
 
   /**
@@ -3535,7 +3544,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     restartSession(session) {
       const cwd = cwdOf(session);
       if (cwd === null) return;
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], false, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
+      const target = sendTarget(session, cwd);
       engineCommand(() => ipc().restartSession(target));
     },
     askRemoveAgy(project, session) {
@@ -3577,16 +3586,26 @@ export const useHive = create<HiveStore>()((set, get) => {
       start(session);
     },
 
-    async send(session, text, attachments, resumeUnknown = false, uuid = crypto.randomUUID()) {
+    async pastLimit(session) {
+      const cwd = cwdOf(session);
+      if (cwd === null) return null;
+      try {
+        return await ipc().pastLimit(sendTarget(session, cwd));
+      } catch {
+        // Not known: the send goes, and core refuses it past a stop.
+        return null;
+      }
+    },
+    async send(session, text, attachments, resumeUnknown = false, uuid = crypto.randomUUID(), pastLimit = false) {
       const cwd = cwdOf(session);
       if (cwd === null) {
         set({ error: "Hive does not know this project's folder, so it cannot start a session there." });
         return false;
       }
-      const target = targetFor(session, cwd, get().drafts[session], get().choices[session], resumeUnknown, get().facts[session]?.mode ?? null, engineOf(session), get().facts[session]?.model ?? null);
+      const target = sendTarget(session, cwd, resumeUnknown);
       set({ sends: get().sends + 1 });
       try {
-        await ipc().send(target, { uuid, text, attachments });
+        await ipc().send(target, { uuid, text, attachments }, pastLimit);
         return true;
       } catch (e) {
         set({ error: errorText(e) });

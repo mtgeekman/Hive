@@ -27,6 +27,7 @@ use crate::live::{self, Live, Whereabouts};
 use crate::notes;
 use crate::project_tools;
 use crate::usage_limits::LimitsOf;
+use crate::wind_down::{Line, Reached};
 
 const TICK: Duration = Duration::from_millis(100);
 
@@ -49,7 +50,14 @@ struct Entry {
     held: Vec<Outbound>,
     /// The user's usage limits it was told are reached (7b.51).
     limits_told: crate::wind_down::Told,
+    /// A hard stop of the user's holds it (7b.51): as the owner's last look found.
+    past_stop: bool,
+    /// When Hive last stopped its turn for that, and its turns ended by then.
+    stopped_at: Option<(Instant, u32)>,
 }
+
+/// How long a turn stopped for a hard stop has to end before Hive asks again.
+const STOP_AGAIN: Duration = Duration::from_secs(30);
 
 impl Entry {
     /// Whose limits it draws on; none on the user's own model server.
@@ -225,6 +233,9 @@ struct Owner {
     readings: crate::usage_limits::Readings,
     /// When the shell was last asked to read an engine's usage again.
     limits_asked: HashMap<LimitsOf, Instant>,
+    /// The hard stops the user sent a session past (Send anyway), by session, until each window
+    /// starts again.
+    past_limits: HashMap<String, crate::wind_down::Told>,
     /// Whether the CLI's sessions run on the claude.ai login (Phase 7b.17, item 164).
     subscription: bool,
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
@@ -341,6 +352,7 @@ impl Owner {
             limits: Default::default(),
             readings: Default::default(),
             limits_asked: HashMap::new(),
+            past_limits: HashMap::new(),
             subscription: false,
             notes: None,
             tasks: None,
@@ -370,6 +382,13 @@ impl Owner {
             && self.restarting(&target.session)
         {
             return Err("The session is restarting: send it again once it has started.".into());
+        }
+        if let Command::Send(target, _) = &command
+            && let Some(why) = self.past_limit(target)
+        {
+            return Err(format!(
+                "Not sent. {why} Send from the message box to go on anyway."
+            ));
         }
         match command {
             Command::Bridge {
@@ -812,6 +831,21 @@ impl Owner {
                 Ok(())
             }
             Command::Restart(target) => self.restart(target, now),
+            Command::PastLimit(target, answer) => {
+                let _ = answer.send(self.past_limit(&target));
+                Ok(())
+            }
+            Command::AllowPastLimit(target) => {
+                if let Some((of, model)) = self.draws_on(&target) {
+                    let reached = self.reached(Line::HardStop, of, model.as_deref());
+                    let past = self.past_limits.entry(target.session.clone()).or_default();
+                    past.fresh(reached, &self.readings, of, model.as_deref(), now_ms());
+                }
+                if let Some(entry) = self.entries.get_mut(&target.session) {
+                    entry.past_stop = false;
+                }
+                Ok(())
+            }
             Command::CancelQueued {
                 session,
                 message,
@@ -970,6 +1004,8 @@ impl Owner {
                 target: target.clone(),
                 held: Vec::new(),
                 limits_told: Default::default(),
+                past_stop: false,
+                stopped_at: None,
             }
         });
         entry.live.last_used = now;
@@ -1559,6 +1595,9 @@ impl Owner {
             if owner == old {
                 *owner = new.to_owned();
             }
+        }
+        if let Some(past) = self.past_limits.remove(old) {
+            self.past_limits.insert(new.to_owned(), past);
         }
         self.entries.insert(new.to_owned(), entry);
     }
@@ -2332,6 +2371,10 @@ impl Owner {
     /// Sends `agent` another message, starting its process again if it ended (a resume).
     /// The id the message went with, which a wait on it is for.
     fn message_agent(&mut self, agent: &str, text: String, now: Instant) -> Result<String, String> {
+        let target = self.entry(agent)?.target.clone();
+        if let Some(why) = self.past_limit(&target) {
+            return Err(format!("Not sent. {why} Only the user can send it more."));
+        }
         let (asleep, mut target) = {
             let entry = self.entry(agent)?;
             let asleep = entry.child.is_none() && entry.live.state.process != Process::Starting;
@@ -2370,6 +2413,8 @@ impl Owner {
             return Reach::Later;
         }
         match self.entries.get(parent).map(|e| &e.live.state.process) {
+            // Past a hard stop its news waits: a turn on it would be stopped (7b.51).
+            Some(Process::Live { .. }) if self.entries[parent].past_stop => Reach::Later,
             Some(Process::Live { .. }) => Reach::Now,
             Some(Process::Starting) => Reach::Later,
             _ => Reach::No,
@@ -2970,6 +3015,13 @@ impl Owner {
             let reply = live.last_reply.as_ref();
             let turns = live.state.turns;
             let notice = live.state.notice.as_deref();
+            // Its last turn was stopped for a hard stop: what it wrote is not its whole reply.
+            let cut_short = match entry.stopped_at {
+                Some((_, ended)) if turns == ended + 1 => {
+                    "\n\nHive stopped it there: a hard stop the user set on its usage is reached."
+                }
+                _ => "",
+            };
             let window = entry
                 .target
                 .local
@@ -3004,15 +3056,17 @@ impl Owner {
                         failed.then(|| reply.map_or("", |(r, _)| r.as_str())),
                     ))
                 } else if replied {
-                    Some(agent_runs::reply_text(
-                        agent,
-                        reply.map(|(r, _)| r.as_str()),
-                        failed,
-                        match wait.awaited {
-                            Awaited::Reply { chars } => chars,
-                            Awaited::Compaction => agent_runs::REPLY_CHARS,
-                        },
-                    ))
+                    Some(
+                        agent_runs::reply_text(
+                            agent,
+                            reply.map(|(r, _)| r.as_str()),
+                            failed,
+                            match wait.awaited {
+                                Awaited::Reply { chars } => chars,
+                                Awaited::Compaction => agent_runs::REPLY_CHARS,
+                            },
+                        ) + cut_short,
+                    )
                 } else if let Some(asks) = asks.as_deref().filter(|_| !run.stopped && alive) {
                     Some(agent_runs::asks_wait_text(agent, asks))
                 } else if !run.inbox.unread.is_empty() {
@@ -3059,7 +3113,7 @@ impl Owner {
                         reply.map(|(r, _)| r.as_str()),
                         failed,
                         agent_runs::TOLD_CHARS,
-                    )
+                    ) + cut_short
                 } else {
                     agent_runs::ended_text(agent, notice)
                 }
@@ -3454,20 +3508,26 @@ impl Owner {
         for (session, entry) in &mut self.entries {
             let Some(of) = entry.limits_of().filter(|of| self.limits.on(*of)) else {
                 entry.limits_told = Default::default();
+                entry.past_stop = false;
                 continue;
             };
             let model = entry.model().map(str::to_owned);
-            let reached = crate::wind_down::reached(
-                &self.limits,
-                &self.readings,
-                of,
-                model.as_deref(),
-                now_ms,
-            );
+            let (limits, readings) = (&self.limits, &self.readings);
+            let on = model.as_deref();
+            let reached = |line| crate::wind_down::reached(limits, line, readings, of, on, now_ms);
+            let mut wind = reached(Line::WindDown);
             let told = &mut entry.limits_told;
-            told.forget(&reached, &self.readings, of, model.as_deref(), now_ms);
+            told.forget(&wind, readings, of, on, now_ms);
+            let mut stop = reached(Line::HardStop);
+            if let Some(past) = self.past_limits.get_mut(session) {
+                past.forget(&stop, readings, of, on, now_ms);
+                // Sent past it by the user, it is neither stopped nor told to wind down for it.
+                stop.retain(|r| !past.holds(r));
+                wind.retain(|r| !past.holds(r));
+            }
+            entry.past_stop = !stop.is_empty();
             if entry.child.is_some() && busy(entry) {
-                working.insert(session.clone(), (of, model, reached));
+                working.insert(session.clone(), (of, model, wind, stop));
             }
         }
         let engines: std::collections::HashSet<LimitsOf> =
@@ -3486,7 +3546,11 @@ impl Owner {
                 let _ = self.updates.send(Update::LimitsDue(of));
             }
         }
-        for (session, (of, model, reached)) in working {
+        for (session, (of, model, reached, stop)) in working {
+            if !stop.is_empty() {
+                self.stop_past_limit(&session, of, &stop, now);
+                continue;
+            }
             // One starting or restarting is looked at again once it is up.
             if reached.is_empty() || self.reach(&session) != Reach::Now {
                 continue;
@@ -3507,6 +3571,65 @@ impl Owner {
         }
     }
 
+    /// Stops `session`'s running turn as the user's Stop does, a hard stop of the user's being
+    /// reached, and says why in its chat. No process ends. One with no turn to stop yet is looked
+    /// at again.
+    fn stop_past_limit(&mut self, session: &str, of: LimitsOf, stop: &[Reached], now: Instant) {
+        let Some(entry) = self.entries.get(session) else {
+            return;
+        };
+        let turns = entry.live.state.turns;
+        if entry.stopped_at.is_some_and(|(at, ended)| {
+            ended == turns && now.saturating_duration_since(at) < STOP_AGAIN
+        }) || self
+            .command(Command::Interrupt(session.to_owned()))
+            .is_err()
+        {
+            return;
+        }
+        if let Some(entry) = self.entries.get_mut(session) {
+            entry.stopped_at = Some((now, turns));
+            entry.live.state.notice = Some(format!(
+                "Hive stopped this turn. {}",
+                crate::wind_down::stopped_text(of, stop, now_ms())
+            ));
+            entry.live.changed = true;
+        }
+    }
+
+    /// The user's limits of `line` reached by a session on `of` and `model`.
+    fn reached(&self, line: Line, of: LimitsOf, model: Option<&str>) -> Vec<Reached> {
+        crate::wind_down::reached(&self.limits, line, &self.readings, of, model, now_ms())
+    }
+
+    /// Whose limits a message to `target` draws on, and the model it goes to: the one picked, or
+    /// the one its session runs on. An agent's engine is its own, which the UI does not name.
+    fn draws_on(&self, target: &Target) -> Option<(LimitsOf, Option<String>)> {
+        let entry = self.entries.get(&target.session);
+        let of = match entry.filter(|e| e.target.agent_of.is_some()) {
+            Some(agent) => agent.limits_of()?,
+            None => match target.engine {
+                Some(Engine::Codex) => LimitsOf::Codex,
+                Some(Engine::Antigravity) => LimitsOf::Antigravity,
+                _ if target.local.is_some() => return None,
+                _ => LimitsOf::Claude,
+            },
+        };
+        let running = || entry.and_then(|e| e.model().map(str::to_owned));
+        Some((of, target.model.clone().or_else(running)))
+    }
+
+    /// Why a message to `target` does not go: a hard stop is reached that the user has not sent
+    /// this session past.
+    fn past_limit(&self, target: &Target) -> Option<String> {
+        let (of, model) = self.draws_on(target)?;
+        let mut stop = self.reached(Line::HardStop, of, model.as_deref());
+        if let Some(past) = self.past_limits.get(&target.session) {
+            stop.retain(|r| !past.holds(r));
+        }
+        (!stop.is_empty()).then(|| crate::wind_down::stopped_text(of, &stop, now_ms()))
+    }
+
     /// Why no agent starts on `model`, a `start_agent` call's: the user's limit on its engine is
     /// reached (7b.51). One on the user's own model server has none.
     fn over_limit(&self, model: &str) -> Option<String> {
@@ -3516,10 +3639,8 @@ impl Owner {
             let model = model.strip_prefix(agent_runs::AGY_PREFIX)?;
             (LimitsOf::Antigravity, model)
         };
-        let now_ms = now_ms();
-        let reached =
-            crate::wind_down::reached(&self.limits, &self.readings, of, Some(model), now_ms);
-        (!reached.is_empty()).then(|| crate::wind_down::refused_text(of, &reached, now_ms))
+        let reached = self.reached(Line::WindDown, of, Some(model));
+        (!reached.is_empty()).then(|| crate::wind_down::refused_text(of, &reached, now_ms()))
     }
 
     fn pool(&mut self, now: Instant) {
@@ -3548,6 +3669,7 @@ impl Owner {
                 e.child.is_some()
                     && e.agy.is_none()
                     && e.target.agent_of.is_none()
+                    && !e.past_stop
                     && !self.restarting(session)
             })
             .filter_map(|(session, e)| {
@@ -3898,6 +4020,8 @@ mod agent_tests {
                 target: parent,
                 held: Vec::new(),
                 limits_told: Default::default(),
+                past_stop: false,
+                stopped_at: None,
             },
         );
         Rig {
@@ -5369,6 +5493,8 @@ mod agent_tests {
                 target,
                 held: Vec::new(),
                 limits_told: Default::default(),
+                past_stop: false,
+                stopped_at: None,
             },
         );
         let now = Instant::now();
@@ -5519,6 +5645,8 @@ mod agent_tests {
                 target,
                 held: Vec::new(),
                 limits_told: Default::default(),
+                past_stop: false,
+                stopped_at: None,
             },
         );
     }
@@ -5925,6 +6053,7 @@ mod agent_tests {
         let week = crate::wind_down::EngineLimit {
             week: crate::wind_down::WindowLimit {
                 wind_down: Some(share),
+                hard_stop: None,
             },
             ..Default::default()
         };
@@ -6011,6 +6140,108 @@ mod agent_tests {
         entry.target.local = Some("s".into());
         r.owner.wind_down(now);
         assert_eq!(told(&r).len(), 2, "a local session has no limit");
+        r.owner.stop("parent", now);
+    }
+
+    /// Puts a hard stop at `share` percent on every engine's week, beside the wind-down set.
+    fn hard_stop_weeks(r: &mut Rig, share: u32) {
+        let mut limits = r.owner.limits;
+        for engine in [
+            &mut limits.claude,
+            &mut limits.codex,
+            &mut limits.antigravity,
+        ] {
+            engine.week.hard_stop = Some(share);
+        }
+        r.owner.command(Command::UsageLimits(limits)).unwrap();
+    }
+
+    fn send(r: &mut Rig, text: &str) -> Result<(), String> {
+        let target = r.owner.entries["parent"].target.clone();
+        let message = super::super::Outgoing {
+            uuid: text.into(),
+            text: text.into(),
+            attachments: Vec::new(),
+        };
+        r.owner.command(Command::Send(target, message))
+    }
+
+    /// 7b.51: past a hard stop a message is refused with why, and news of an agent waits; the
+    /// user's Send anyway lets that session work, not told to wind down, until the window starts
+    /// again, and no other.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn past_a_hard_stop_only_the_users_send_anyway_goes() {
+        let mut r = rig();
+        let now = Instant::now();
+        r.owner.spawn("parent", now).unwrap();
+        wake_parent(&mut r);
+        limit_weeks(&mut r, 80, 95.0, Duration::ZERO);
+        hard_stop_weeks(&mut r, 96);
+        let target = r.owner.entries["parent"].target.clone();
+        assert_eq!(r.owner.past_limit(&target), None, "under it");
+        hard_stop_weeks(&mut r, 95);
+        r.owner.wind_down(now);
+        assert!(r.owner.reach("parent") == Reach::Later);
+        let refused = send(&mut r, "one").unwrap_err();
+        assert!(refused.contains("past your hard stop at 95%"), "{refused}");
+        assert!(told(&r).is_empty(), "nothing went: {:?}", told(&r));
+
+        // The user's own server and another engine's reading have no say.
+        let mut local = target.clone();
+        local.local = Some("s".into());
+        assert_eq!(r.owner.past_limit(&local), None);
+
+        r.owner
+            .command(Command::AllowPastLimit(target.clone()))
+            .unwrap();
+        send(&mut r, "two").unwrap();
+        r.owner.wind_down(now);
+        assert_eq!(told(&r), ["two"], "neither stopped nor told");
+        assert_eq!(r.owner.entries["parent"].live.state.notice, None);
+        let mut other = target.clone();
+        other.session = "another".into();
+        assert!(r.owner.past_limit(&other).is_some(), "the others stay");
+
+        // The next week holds it again.
+        let mut next = r.owner.readings.clone();
+        let claude = next.claude.as_mut().unwrap();
+        claude.seen_ms += 1;
+        claude.seven_day.as_mut().unwrap().resets_at = Some(now_ms() / 1000 - 1);
+        r.owner.take_readings(next.clone());
+        r.owner.wind_down(now);
+        assert_eq!(r.owner.past_limit(&target), None, "the week is over");
+        let claude = next.claude.as_mut().unwrap();
+        claude.seen_ms += 1;
+        claude.seven_day.as_mut().unwrap().resets_at = Some(now_ms() / 1000 + 600_000);
+        r.owner.take_readings(next);
+        assert!(r.owner.past_limit(&target).is_some());
+        r.owner.stop("parent", now);
+    }
+
+    /// A turn running at a hard stop is stopped and its chat says why, once for each turn.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_turn_past_a_hard_stop_is_stopped() {
+        let mut r = rig();
+        let now = Instant::now();
+        r.owner.spawn("parent", now).unwrap();
+        wake_parent(&mut r);
+        send(&mut r, "work").unwrap();
+        let entry = r.owner.entries.get_mut("parent").unwrap();
+        entry.live.state.turn = Turn::Working { since_ms: 1 };
+        limit_weeks(&mut r, 80, 95.0, Duration::ZERO);
+        hard_stop_weeks(&mut r, 90);
+        r.owner.wind_down(now);
+        let entry = &r.owner.entries["parent"];
+        let notice = entry.live.state.notice.clone().unwrap();
+        assert!(notice.starts_with("Hive stopped this turn."), "{notice}");
+        assert_eq!(told(&r), ["work"], "stopped, not told to wind down");
+        assert_eq!(entry.stopped_at, Some((now, 0)));
+        let soon = now + Duration::from_secs(5);
+        r.owner.wind_down(soon);
+        assert_eq!(r.owner.entries["parent"].stopped_at, Some((now, 0)));
+        r.owner.wind_down(now + STOP_AGAIN);
+        let again = r.owner.entries["parent"].stopped_at;
+        assert_eq!(again, Some((now + STOP_AGAIN, 0)), "it had not ended");
         r.owner.stop("parent", now);
     }
 

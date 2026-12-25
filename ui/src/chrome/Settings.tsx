@@ -595,6 +595,7 @@ export const SECTIONS = [
       "Spend limit for a day, in dollars (an API key or enterprise login)",
       "Spend limit for a week, in dollars (an API key or enterprise login)",
       "Spend limit for a month, in dollars (an API key or enterprise login)",
+      "Usage limits to wind down and stop at, in % used",
     ],
   },
   { id: "terminal", label: "Terminal", settings: ["Open and close the terminal", "New terminals run"] },

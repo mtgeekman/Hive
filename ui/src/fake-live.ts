@@ -31,7 +31,10 @@ import type { CloseAsked, GrewEvent, Renamed, Unsubscribe } from "./ipc";
 export type FakeLive = {
   liveStates(): Promise<LiveState[]>;
   warm(target: Target): Promise<void>;
-  send(target: Target, message: Outgoing): Promise<void>;
+  send(target: Target, message: Outgoing, pastLimit?: boolean): Promise<void>;
+  /** Why each session's messages wait on Send anyway (7b.51), until one is sent past it. */
+  pastLimits: Record<string, string>;
+  pastLimit(target: Target): Promise<string | null>;
   answer(session: string, requestId: string, choice: Choice): Promise<void>;
   /** The user's word on a preview site card, as the engine takes it (Phase 7b.6). */
   answerSite(session: string, requestId: string, answer: SiteAnswer): void;
@@ -316,7 +319,18 @@ export function createFakeLive(options: LiveOptions): FakeLive {
       up(target);
       emit(target.session);
     },
-    async send(target, message) {
+    pastLimits: {},
+    async pastLimit(target) {
+      return live.pastLimits[target.session] ?? null;
+    },
+    async send(target, message, pastLimit = false) {
+      if (pastLimit) {
+        calls.push(`pastLimit ${target.session}`);
+        delete live.pastLimits[target.session];
+      }
+      // As core: past a hard stop, nothing goes without the user's Send anyway.
+      const why = live.pastLimits[target.session];
+      if (why !== undefined) throw `Not sent. ${why}`;
       calls.push(`send ${target.session} ${target.start.kind} ${message.text}`);
       if (live.elsewhere.has(target.session) && target.start.kind === "resume") {
         throw "This session is live in another window, so Hive did not resume it.";

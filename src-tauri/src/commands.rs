@@ -1476,11 +1476,27 @@ pub fn codex_installed(hive: Hold<'_>) -> bool {
 
 /// Sends a message, starting or resuming the session's process first if none runs.
 #[tauri::command]
-pub async fn send(hive: Hold<'_>, target: Target, message: Outgoing) -> Result<(), String> {
+pub async fn send(
+    hive: Hold<'_>,
+    target: Target,
+    message: Outgoing,
+    past_limit: Option<bool>,
+) -> Result<(), String> {
     let target = with_project(&hive, target).await?;
     hive.login_told().await;
+    // The user's Send anyway past a hard stop of their own (7b.51).
+    if past_limit == Some(true) {
+        hive.engine().allow_past_limit(target.clone()).await?;
+    }
     hive.engine().send(target.clone(), message).await?;
     record_local(&hive, target).await
+}
+
+/// Why a message to a session asks first: a hard stop of the user's is reached (7b.51).
+#[tauri::command]
+pub async fn past_limit(hive: Hold<'_>, target: Target) -> Result<Option<String>, String> {
+    let target = with_project(&hive, target).await?;
+    hive.engine().past_limit(target).await
 }
 
 /// The user's answer on a permission card.

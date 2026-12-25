@@ -172,6 +172,7 @@ fn main() -> std::process::ExitCode {
                 commands::skill_findings,
                 commands::set_usage_goal,
                 commands::set_usage_limits,
+                commands::past_limit,
                 commands::flash_window,
                 commands::claude_md_editor,
                 commands::project_spend,
