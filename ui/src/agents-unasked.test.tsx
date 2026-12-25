@@ -101,6 +101,35 @@ describe("how a project's agents run", () => {
     expect(screen.getByRole("status", { name: "Agent status" }).textContent).not.toContain("answers its requests");
   });
 
+  test("an agent's bar says the mode it was started with, whatever the project's choice; a subagent's says none", () => {
+    const parent = (mode: "everything" | "edits" | "readOnly") =>
+      ({
+        session: "s",
+        agents: [{ session: "a1", model: "codex:m", mode, task: "t", startedMs: Date.now(), state: "running", endedMs: null }],
+        jobs: [],
+        foreground: [],
+        cards: [],
+        process: { kind: "live" },
+      }) as unknown as LiveState;
+    const bar = () => screen.getByRole("status", { name: "Agent status" }).textContent;
+    // The user's report of 2026-12-25: started with edits, under a project set to full access.
+    const settings = { ...useHive.getState().settings!, agentsUnasked: { "E:\\p": "full" as const } };
+    for (const [mode, says] of [
+      ["edits", "Started with edits"],
+      ["everything", "Started with everything"],
+      ["readOnly", "Started read only"],
+    ] as const) {
+      act(() => useHive.setState({ settings, live: { s: parent(mode) } }));
+      const { unmount } = render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
+      expect(bar()).toContain(says);
+      unmount();
+    }
+    const subagent: SideJob = { id: "j1", kind: "agent", name: "Explore", detail: "look", state: "started", started: new Date().toISOString(), ended: null, task: null };
+    render(<AgentStatus job={subagent} rows={null} />);
+    expect(bar()).not.toContain("Started with");
+    expect(bar()).not.toContain("Started read only");
+  });
+
   test("an Antigravity agent its project lets run with full access says so on its bar (review finding 8)", () => {
     const parent = (model: string) =>
       ({

@@ -10,7 +10,7 @@
 
 import { type CSSProperties, useCallback, useEffect, useMemo, useState } from "react";
 import { useNow } from "../clock";
-import { AGENTS_RECENT_DEFAULT, type AgentRun, type LiveState, PREVIEW_WIDTH_DEFAULT, type SideJob, type Unasked } from "../generated/core";
+import { AGENTS_RECENT_DEFAULT, type AgentMode, type AgentRun, type LiveState, PREVIEW_WIDTH_DEFAULT, type SideJob, type Unasked } from "../generated/core";
 import { holders } from "../chats";
 import { type HiveStore, processRuns, sessionEngine, useHive } from "../store";
 import { AgentsGrip } from "./PreviewGrip";
@@ -131,7 +131,14 @@ export const ENDED_MARK: Record<string, string> = { done: "✓", failed: "!", st
 /** What the status bar says of a Codex agent's preset that asks nothing. */
 const UNASKED_MODE: Record<string, string> = { sandboxed: "Runs without asking, sandboxed", "full-access": "Runs without asking, full access" };
 
-export function AgentStatus({ job, rows, window = null, decides = false, agyFull = false }: { job: SideJob; rows: string | null; window?: number | null; decides?: boolean; agyFull?: boolean }) {
+/**
+ * What the status bar says of the mode an agent of Hive's tools was started with (the user's
+ * report of 2026-12-25: an agent started with edits asked on a card over a picker reading
+ * "Started with everything: ... no asking", and nothing said which it was).
+ */
+const STARTED_WITH: Record<AgentMode, string> = { readOnly: "Started read only", edits: "Started with edits", everything: "Started with everything" };
+
+export function AgentStatus({ job, rows, window = null, decides = false, agyFull = false, mode = null }: { job: SideJob; rows: string | null; window?: number | null; decides?: boolean; agyFull?: boolean; mode?: AgentMode | null }) {
   const running = job.state === "started";
   const now = useNow(running ? 1_000 : 60_000);
   const model = useHive((s) => (rows ? modelOf(s.sessions[rows]?.items) : null));
@@ -153,6 +160,7 @@ export function AgentStatus({ job, rows, window = null, decides = false, agyFull
       {job.model && <span>Asked for {job.model}</span>}
       <span>{model ?? "Model not known yet"}</span>
       {context !== null && <span>{window ? `${tokens(context).replace(/ tokens$/, "")} of ${tokens(window)}` : tokens(context)}</span>}
+      {mode && <span>{STARTED_WITH[mode]}</span>}
       {unasked && <span>{unasked}</span>}
       {decides && <span>Its session answers its requests</span>}
       {/* An Antigravity agent Hive allows everything under the project's full access (review finding 8). */}
@@ -350,6 +358,7 @@ export function ActiveAgents({ session, project, root }: { session: string; proj
         <>
           <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.some((a) => a.session === shown.id && a.mode !== "readOnly") === true}
             agyFull={full && live?.agents.some((a) => a.session === shown.id && a.mode === "everything" && a.model.startsWith("agy:")) === true}
+            mode={runs.find((a) => a.session === shown.id)?.mode ?? null}
           />
           {shown.kind === "run" ? (
             <RunTranscript key={shown.id} session={shown.id} root={root} onRows={onRows} />
