@@ -4,6 +4,7 @@
 // activity. It records every call, so tests can check which commands a view sent.
 
 import { samePath } from "./chat/format";
+import { NO_LIMITS } from "./chrome/limitShares";
 import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
@@ -856,6 +857,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       previewWidth: null,
       filePaneHeight: null,
       usageGoal: null,
+      usageLimits: NO_LIMITS,
       optimizePrompt: null,
       defaultModel: null,
       defaultEffort: null,
@@ -1599,6 +1601,11 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setPreviewWidth ${share}`);
       if (share !== null && (share < 100 || share > 900)) throw `${share} is not a width the preview pane keeps (100 to 900 thousandths)`;
       fake.settingsState = { ...fake.settingsState, version: 7, previewWidth: share };
+      return structuredClone(fake.settingsState);
+    },
+    async setUsageLimits(limits) {
+      fake.calls.push(`setUsageLimits ${JSON.stringify(limits)}`);
+      fake.settingsState = { ...fake.settingsState, usageLimits: limits };
       return structuredClone(fake.settingsState);
     },
     async setUsageGoal(goal) {

@@ -495,3 +495,25 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+/* The usage limits per engine and window (7b.51). */
+.usage-limits {
+  margin: 16px 0 8px;
+  border-collapse: collapse;
+  font-size: 13.5px;
+}
+
+.usage-limits th {
+  padding: 4px 16px 4px 0;
+  font-weight: 400;
+  text-align: left;
+  color: var(--text-muted);
+}
+
+.usage-limits td {
+  padding: 4px 16px 4px 0;
+}
+
+.usage-limits input {
+  width: 72px;
+}

@@ -47,6 +47,29 @@ struct Entry {
     target: Target,
     /// Lines for the process that were ready before it was.
     held: Vec<Outbound>,
+    /// The user's usage limits it was told are reached (7b.51).
+    limits_told: crate::wind_down::Told,
+}
+
+impl Entry {
+    /// Whose limits it draws on; none on the user's own model server.
+    fn limits_of(&self) -> Option<LimitsOf> {
+        if self.codex.is_some() {
+            Some(LimitsOf::Codex)
+        } else if self.agy.is_some() {
+            Some(LimitsOf::Antigravity)
+        } else if self.target.local.is_some() {
+            None
+        } else {
+            Some(LimitsOf::Claude)
+        }
+    }
+
+    /// The model it runs on, as far as Hive knows.
+    fn model(&self) -> Option<&str> {
+        let live = self.live.state.model.as_deref();
+        live.or(self.target.model.as_deref())
+    }
 }
 
 enum Internal {
@@ -196,6 +219,12 @@ struct Owner {
     suggestions: bool,
     /// Auto compact while idle, as Hive's settings hold it (7b.47, t721).
     auto: crate::settings::AutoCompact,
+    /// The user's usage limits, as Hive's settings hold them (7b.51).
+    limits: crate::wind_down::UsageLimits,
+    /// Each engine's usage as last read, which they are held against.
+    readings: crate::usage_limits::Readings,
+    /// When the shell was last asked to read an engine's usage again.
+    limits_asked: HashMap<LimitsOf, Instant>,
     /// Whether the CLI's sessions run on the claude.ai login (Phase 7b.17, item 164).
     subscription: bool,
     /// The notes store the window state holds, once the shell gives it (Phase 7b.7): a process
@@ -309,6 +338,9 @@ impl Owner {
             artifacts: false,
             suggestions: false,
             auto: crate::settings::AutoCompact::default(),
+            limits: Default::default(),
+            readings: Default::default(),
+            limits_asked: HashMap::new(),
             subscription: false,
             notes: None,
             tasks: None,
@@ -503,6 +535,14 @@ impl Owner {
             }
             Command::AutoCompact(auto) => {
                 self.auto = auto;
+                Ok(())
+            }
+            Command::UsageLimits(limits) => {
+                self.limits = limits;
+                Ok(())
+            }
+            Command::UsageReadings(new) => {
+                self.take_readings(*new);
                 Ok(())
             }
             Command::Subscription(yes) => {
@@ -929,6 +969,7 @@ impl Owner {
                 child: None,
                 target: target.clone(),
                 held: Vec::new(),
+                limits_told: Default::default(),
             }
         });
         entry.live.last_used = now;
@@ -1536,27 +1577,16 @@ impl Owner {
         for effect in effects {
             match effect {
                 // A session's own limits are its engine's; on the user's own server it has none.
-                Effect::Limits { request_id, of } => {
-                    let own = if entry.codex.is_some() {
-                        Some(LimitsOf::Codex)
-                    } else if entry.agy.is_some() {
-                        Some(LimitsOf::Antigravity)
-                    } else if entry.target.local.is_some() {
-                        None
-                    } else {
-                        Some(LimitsOf::Claude)
-                    };
-                    match of.or(own) {
-                        Some(of) => {
-                            let _ = self.updates.send(Update::LimitsAsked {
-                                session: session.to_owned(),
-                                request_id,
-                                of,
-                            });
-                        }
-                        None => unlimited.push(request_id),
+                Effect::Limits { request_id, of } => match of.or(entry.limits_of()) {
+                    Some(of) => {
+                        let _ = self.updates.send(Update::LimitsAsked {
+                            session: session.to_owned(),
+                            request_id,
+                            of,
+                        });
                     }
-                }
+                    None => unlimited.push(request_id),
+                },
                 Effect::Run {
                     request_id,
                     id,
@@ -1731,6 +1761,12 @@ impl Owner {
         call: AgentRunCall,
         now: Instant,
     ) {
+        if let AgentRunCall::Start { model, .. } = &call
+            && let Some(why) = self.over_limit(model)
+        {
+            self.answer_run(parent, &request_id, &id, Outcome::Error(why));
+            return;
+        }
         let outcome = match call {
             // Without Codex on this machine its models are none, and nothing is started for them.
             AgentRunCall::ListModels if !self.codex_models.installed() => {
@@ -3377,6 +3413,7 @@ impl Owner {
         }
         if now.saturating_duration_since(self.last_pool) >= POOL_EVERY {
             self.pool(now);
+            self.wind_down(now);
         }
         // The tick settles only while a wait may run out of time, or an agent's on the user is yet
         // to be told of (7b.50), or its news waits for its parent.
@@ -3385,6 +3422,104 @@ impl Owner {
         if self.runs.values().any(due) {
             self.settle_runs(now);
         }
+    }
+
+    /// Keeps each engine's newest reading: two given at once may come out of order.
+    fn take_readings(&mut self, new: crate::usage_limits::Readings) {
+        let held = &mut self.readings;
+        let seen = |ms: Option<u64>| ms.unwrap_or(0);
+        if seen(new.claude.as_ref().map(|u| u.seen_ms))
+            >= seen(held.claude.as_ref().map(|u| u.seen_ms))
+        {
+            held.claude = new.claude;
+        }
+        if seen(new.codex.as_ref().map(|u| u.seen_ms))
+            >= seen(held.codex.as_ref().map(|u| u.seen_ms))
+        {
+            held.codex = new.codex;
+        }
+        if seen(new.agy.as_ref().map(|u| u.seen_ms)) >= seen(held.agy.as_ref().map(|u| u.seen_ms)) {
+            held.agy = new.agy;
+        }
+    }
+
+    /// Holds the working sessions to the user's usage limits (7b.51): each that has reached one is
+    /// told once a window to wind down, and an engine they work on whose usage was read a while
+    /// ago is read again. An idle session is told nothing. Codex reports its usage by itself as a
+    /// turn runs, so nothing reads it.
+    fn wind_down(&mut self, now: Instant) {
+        use crate::usage_limits::{AGAIN, EVERY};
+        let now_ms = now_ms();
+        let mut working = BTreeMap::new();
+        for (session, entry) in &mut self.entries {
+            let Some(of) = entry.limits_of().filter(|of| self.limits.on(*of)) else {
+                entry.limits_told = Default::default();
+                continue;
+            };
+            let model = entry.model().map(str::to_owned);
+            let reached = crate::wind_down::reached(
+                &self.limits,
+                &self.readings,
+                of,
+                model.as_deref(),
+                now_ms,
+            );
+            let told = &mut entry.limits_told;
+            told.forget(&reached, &self.readings, of, model.as_deref(), now_ms);
+            if entry.child.is_some() && busy(entry) {
+                working.insert(session.clone(), (of, model, reached));
+            }
+        }
+        let engines: std::collections::HashSet<LimitsOf> =
+            working.values().map(|(of, ..)| *of).collect();
+        for of in engines {
+            let seen_ms = match of {
+                LimitsOf::Claude => self.readings.claude.as_ref().map(|u| u.seen_ms),
+                LimitsOf::Antigravity => self.readings.agy.as_ref().map(|u| u.seen_ms),
+                LimitsOf::Codex => continue,
+            };
+            let old =
+                seen_ms.is_none_or(|ms| u128::from(now_ms.saturating_sub(ms)) >= EVERY.as_millis());
+            let asked = self.limits_asked.get(&of);
+            if old && asked.is_none_or(|at| now.saturating_duration_since(*at) >= AGAIN) {
+                self.limits_asked.insert(of, now);
+                let _ = self.updates.send(Update::LimitsDue(of));
+            }
+        }
+        for (session, (of, model, reached)) in working {
+            // One starting or restarting is looked at again once it is up.
+            if reached.is_empty() || self.reach(&session) != Reach::Now {
+                continue;
+            }
+            let Some(entry) = self.entries.get_mut(&session) else {
+                continue;
+            };
+            let model = model.as_deref();
+            let told = &mut entry.limits_told;
+            let fresh = told.fresh(reached, &self.readings, of, model, now_ms);
+            if fresh.is_empty() {
+                continue;
+            }
+            let text = crate::wind_down::told_text(of, &fresh, now_ms);
+            if let Err(why) = self.prompt_session(&session, text, now) {
+                eprintln!("hive: a session was not told of a usage limit: {why}");
+            }
+        }
+    }
+
+    /// Why no agent starts on `model`, a `start_agent` call's: the user's limit on its engine is
+    /// reached (7b.51). One on the user's own model server has none.
+    fn over_limit(&self, model: &str) -> Option<String> {
+        let (of, model) = if let Some(model) = model.strip_prefix(agent_runs::CODEX_PREFIX) {
+            (LimitsOf::Codex, model)
+        } else {
+            let model = model.strip_prefix(agent_runs::AGY_PREFIX)?;
+            (LimitsOf::Antigravity, model)
+        };
+        let now_ms = now_ms();
+        let reached =
+            crate::wind_down::reached(&self.limits, &self.readings, of, Some(model), now_ms);
+        (!reached.is_empty()).then(|| crate::wind_down::refused_text(of, &reached, now_ms))
     }
 
     fn pool(&mut self, now: Instant) {
@@ -3762,6 +3897,7 @@ mod agent_tests {
                 child: None,
                 target: parent,
                 held: Vec::new(),
+                limits_told: Default::default(),
             },
         );
         Rig {
@@ -5232,6 +5368,7 @@ mod agent_tests {
                 child: None,
                 target,
                 held: Vec::new(),
+                limits_told: Default::default(),
             },
         );
         let now = Instant::now();
@@ -5381,6 +5518,7 @@ mod agent_tests {
                 child: None,
                 target,
                 held: Vec::new(),
+                limits_told: Default::default(),
             },
         );
     }
@@ -5777,6 +5915,168 @@ mod agent_tests {
         r.owner.settle_runs(later);
         let text = r.answer("w1").unwrap();
         assert!(text.contains("still running"), "{text}");
+        r.owner.stop(&agent, Instant::now());
+    }
+
+    /// The user's limit of `share` percent on every engine's week, with each week `used` percent
+    /// used as read `ago` before now.
+    fn limit_weeks(r: &mut Rig, share: u32, used: f64, ago: Duration) {
+        use crate::engine::{CodexUsage, CodexWindow, UsageWindow};
+        let week = crate::wind_down::EngineLimit {
+            week: crate::wind_down::WindowLimit {
+                wind_down: Some(share),
+            },
+            ..Default::default()
+        };
+        let resets_at = Some(now_ms() / 1000 + 86_400);
+        let used = used / 100.0;
+        let seen_ms = now_ms() - ago.as_millis() as u64;
+        let window = CodexWindow {
+            used,
+            minutes: Some(7 * 24 * 60),
+            resets_at,
+        };
+        r.owner
+            .command(Command::UsageLimits(crate::wind_down::UsageLimits {
+                claude: week,
+                codex: week,
+                antigravity: week,
+            }))
+            .unwrap();
+        r.owner
+            .command(Command::UsageReadings(Box::new(
+                crate::usage_limits::Readings {
+                    claude: Some(PlanUsage {
+                        seven_day: Some(UsageWindow { used, resets_at }),
+                        seen_ms,
+                        ..PlanUsage::default()
+                    }),
+                    codex: Some(CodexUsage {
+                        primary: Some(window),
+                        seen_ms,
+                        ..CodexUsage::default()
+                    }),
+                    agy: Some(crate::agy_usage::AgyUsage {
+                        groups: vec![crate::agy_usage::AgyUsageGroup {
+                            name: "Gemini Models".into(),
+                            windows: vec![window],
+                        }],
+                        seen_ms,
+                    }),
+                },
+            )))
+            .unwrap();
+    }
+
+    fn limits_due(r: &mut Rig) -> Vec<LimitsOf> {
+        let mut due = Vec::new();
+        while let Ok(update) = r._updates.try_recv() {
+            if let Update::LimitsDue(of) = update {
+                due.push(of);
+            }
+        }
+        due
+    }
+
+    /// 7b.51 (the user's request of 2026-12-23): a session working past the user's limit is told
+    /// once to wind down, an idle one nothing, and one on the user's own server never.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_working_session_past_the_users_limit_is_told_once() {
+        let mut r = rig();
+        let now = Instant::now();
+        r.owner.spawn("parent", now).unwrap();
+        wake_parent(&mut r);
+        limit_weeks(&mut r, 80, 85.0, Duration::ZERO);
+        r.owner.wind_down(now);
+        assert!(told(&r).is_empty(), "an idle session: {:?}", told(&r));
+
+        r.owner
+            .prompt_session("parent", "Do the work.".into(), now)
+            .unwrap();
+        limit_weeks(&mut r, 90, 85.0, Duration::ZERO);
+        r.owner.wind_down(now);
+        assert_eq!(told(&r).len(), 1, "under the limit");
+        limit_weeks(&mut r, 80, 85.0, Duration::ZERO);
+        r.owner.wind_down(now);
+        r.owner.wind_down(now);
+        assert_eq!(told(&r).len(), 2, "told once: {:?}", told(&r));
+        assert!(
+            told(&r)[1].contains("Claude's weekly limit is 85% used"),
+            "{:?}",
+            told(&r)
+        );
+
+        let entry = r.owner.entries.get_mut("parent").unwrap();
+        entry.limits_told = Default::default();
+        entry.target.local = Some("s".into());
+        r.owner.wind_down(now);
+        assert_eq!(told(&r).len(), 2, "a local session has no limit");
+        r.owner.stop("parent", now);
+    }
+
+    /// The usage is read again while a session works under a limit, once its reading is old, and
+    /// not asked for again at once; with no limit set, or nothing working, never.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_old_reading_is_read_again_only_while_a_limited_session_works() {
+        use crate::usage_limits::{AGAIN, EVERY};
+        let mut r = rig();
+        let now = Instant::now();
+        r.owner.spawn("parent", now).unwrap();
+        wake_parent(&mut r);
+        limit_weeks(&mut r, 80, 10.0, EVERY);
+        r.owner.wind_down(now);
+        assert_eq!(limits_due(&mut r), [], "nothing works");
+        r.owner
+            .prompt_session("parent", "Do the work.".into(), now)
+            .unwrap();
+        r.owner.wind_down(now);
+        r.owner.wind_down(now);
+        assert_eq!(limits_due(&mut r), [LimitsOf::Claude]);
+        r.owner.wind_down(now + AGAIN);
+        assert_eq!(limits_due(&mut r), [LimitsOf::Claude], "it never came");
+        limit_weeks(&mut r, 80, 10.0, Duration::ZERO);
+        r.owner.wind_down(now + AGAIN * 2);
+        assert_eq!(limits_due(&mut r), [], "just read");
+        limit_weeks(&mut r, 80, 99.0, EVERY);
+        assert_eq!(
+            r.owner
+                .readings
+                .claude
+                .as_ref()
+                .unwrap()
+                .seven_day
+                .unwrap()
+                .used,
+            0.1,
+            "an older reading does not replace a newer"
+        );
+        r.owner.readings = Default::default();
+        r.owner
+            .command(Command::UsageLimits(Default::default()))
+            .unwrap();
+        r.owner.wind_down(now + AGAIN * 3);
+        assert_eq!(limits_due(&mut r), [], "no limit set");
+        r.owner.stop("parent", now);
+    }
+
+    /// No agent starts on an engine past the user's limit; one on another model group, or on the
+    /// user's own server, still does.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn no_agent_starts_on_an_engine_past_the_users_limit() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        limit_weeks(&mut r, 80, 80.0, Duration::ZERO);
+        r.call("s1", agy_start(AgentMode::Edits));
+        let refused = r.answer("s1").expect("refused at once");
+        assert!(refused.contains("No agent was started"), "{refused}");
+        assert!(refused.contains("Antigravity's weekly limit"), "{refused}");
+        assert!(r.owner.runs.is_empty() && r.owner.codex_starts.is_empty());
+        assert!(r.owner.over_limit("codex:gpt-6.3-astra").is_some());
+        assert!(r.owner.over_limit("agy:gemini-4-neon").is_some());
+        assert!(r.owner.over_limit("agy:claude-opus-5-6").is_none());
+        assert!(r.owner.over_limit(&server().id).is_none());
+        limit_weeks(&mut r, 81, 80.0, Duration::ZERO);
+        r.call("s2", agy_start(AgentMode::Edits));
+        let agent = r.agent();
         r.owner.stop(&agent, Instant::now());
     }
 

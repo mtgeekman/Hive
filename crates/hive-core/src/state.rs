@@ -119,6 +119,8 @@ pub struct ForEngine {
     artifacts: bool,
     prompt_suggestions: bool,
     auto_compact: crate::settings::AutoCompact,
+    usage_limits: crate::wind_down::UsageLimits,
+    usage_readings: crate::usage_limits::Readings,
     notes: notes::Shared,
     tasks: crate::tasks::Shared,
     task_lists: bool,
@@ -164,6 +166,14 @@ impl ForEngine {
         }
         if let Err(e) = engine.auto_compact(self.auto_compact).await {
             problems.push(format!("auto compact was not given to the engine: {e}"));
+        }
+        if let Err(e) = engine.usage_limits(self.usage_limits).await {
+            problems.push(format!(
+                "the usage limits were not given to the engine: {e}"
+            ));
+        }
+        if let Err(e) = engine.usage_readings(self.usage_readings).await {
+            problems.push(format!("the plans' usage was not given to the engine: {e}"));
         }
         if let Err(e) = engine.serve_editors(self.editors).await {
             problems.push(format!("the CLAUDE.md editors: {e}"));
@@ -1410,6 +1420,8 @@ impl State {
             artifacts: settings.artifacts,
             prompt_suggestions: settings.prompt_suggestions,
             auto_compact: settings.auto_compact,
+            usage_limits: settings.usage_limits,
+            usage_readings: self.usage_readings(),
             notes: self.notes_store(),
             tasks: self.tasks.clone(),
             task_lists: settings.task_lists.is_on(),
@@ -1723,6 +1735,30 @@ impl State {
         let saved = self.settings.change(|s| s.usage_goal = goal);
         saved.map_err(|e| format!("the goal holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
+    }
+
+    /// Sets the user's usage limits (7b.51). The change holds for this run even when the file cannot
+    /// be written, which the error says.
+    pub fn set_usage_limits(
+        &mut self,
+        limits: crate::wind_down::UsageLimits,
+    ) -> Result<Settings, String> {
+        if let Some(problem) = limits.problem() {
+            return Err(problem);
+        }
+        let saved = self.settings.change(|s| s.usage_limits = limits);
+        saved.map_err(|e| format!("the limits hold until Hive closes, but were not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// What Hive holds of each engine's limits, as last read.
+    pub fn usage_readings(&self) -> crate::usage_limits::Readings {
+        let settings = self.settings.settings();
+        crate::usage_limits::Readings {
+            claude: settings.plan_usage.clone(),
+            codex: settings.codex_usage.clone(),
+            agy: self.agy_usage(),
+        }
     }
 
     /// Sets how many preview tabs a project may hold (Phase 7b.8, item 52: 1 to 20); lowering it

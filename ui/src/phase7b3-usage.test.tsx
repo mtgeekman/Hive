@@ -3,6 +3,7 @@
 // and when each starts again on hover. The last report is kept across restarts and says when it
 // was seen until a process Hive runs reports again.
 
+import { NO_LIMITS } from "./chrome/limitShares";
 import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
@@ -55,7 +56,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     composerHeight: null,
     previewWidth: null,
     filePaneHeight: null,
-    usageGoal: null, optimizePrompt: null, defaultModel: null, defaultEffort: null, subTabs: [], chatWidth: null, compactAt: null, defaultMode: null, spendLimits: { day: null, week: null, month: null }, agentsRecent: null, defaultShell: null, hiveLinks: false,
+    usageGoal: null, usageLimits: NO_LIMITS, optimizePrompt: null, defaultModel: null, defaultEffort: null, subTabs: [], chatWidth: null, compactAt: null, defaultMode: null, spendLimits: { day: null, week: null, month: null }, agentsRecent: null, defaultShell: null, hiveLinks: false,
     artifacts: false,
     linkClick: "browser",
     openSites: [],

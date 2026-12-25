@@ -40,11 +40,11 @@ pub const AGAIN: Duration = Duration::from_secs(60);
 /// machine, 28 while it was busy).
 pub const WITHIN: Duration = Duration::from_secs(60);
 
-const FIVE_HOURS: u64 = 5 * 60;
-const WEEK: u64 = 7 * 24 * 60;
+pub(crate) const FIVE_HOURS: u64 = 5 * 60;
+pub(crate) const WEEK: u64 = 7 * 24 * 60;
 
 /// Whose limits.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LimitsOf {
     Claude,
     Codex,
@@ -52,7 +52,7 @@ pub enum LimitsOf {
 }
 
 impl LimitsOf {
-    fn name(self) -> &'static str {
+    pub(crate) fn name(self) -> &'static str {
         match self {
             LimitsOf::Claude => "Claude",
             LimitsOf::Codex => "Codex",
@@ -293,7 +293,7 @@ fn ago(seen_ms: u64, now_ms: u64) -> String {
 }
 
 /// A length of time in its two largest units.
-fn span(secs: u64) -> String {
+pub(crate) fn span(secs: u64) -> String {
     let (days, hours, minutes) = (secs / 86_400, secs / 3600 % 24, secs / 60 % 60);
     match (days, hours, minutes) {
         (0, 0, 0) => "under a minute".into(),

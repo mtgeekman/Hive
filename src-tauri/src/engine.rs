@@ -94,6 +94,18 @@ async fn read_agy_usage(app: AppHandle, hive: Arc<Hive>) {
     if let Ok(Err(e)) | Err(e) = saved {
         eprintln!("hive: {e}");
     }
+    give_readings(&hive).await;
+}
+
+/// Gives the engine each engine's usage as Hive now holds it, for the user's limits (7b.51).
+async fn give_readings(hive: &Arc<Hive>) {
+    let given = match hive.with_state(|state| state.usage_readings()).await {
+        Ok(readings) => hive.engine().usage_readings(readings).await,
+        Err(e) => Err(e),
+    };
+    if let Err(e) = given {
+        eprintln!("hive: the usage limits were not held to the newest reading: {e}");
+    }
 }
 
 /// When a read of Claude's limits last failed, in milliseconds since the Unix epoch; held through
@@ -142,12 +154,7 @@ async fn tell_limits(
     }
     let text = hive
         .with_state(move |state| {
-            let readings = hive_core::usage_limits::Readings {
-                claude: state.settings().plan_usage.clone(),
-                codex: state.settings().codex_usage.clone(),
-                agy: state.agy_usage(),
-            };
-            hive_core::usage_limits::text(of, &readings, now_ms())
+            hive_core::usage_limits::text(of, &state.usage_readings(), now_ms())
         })
         .await
         .unwrap_or_else(|e| format!("Hive could not read the limits it keeps: {e}"));
@@ -312,6 +319,7 @@ async fn keep_usage(app: AppHandle, hive: Arc<Hive>, mut usages: mpsc::Unbounded
                 {
                     eprintln!("hive: {e}");
                 }
+                give_readings(&hive).await;
             }
         }
     }
@@ -337,6 +345,7 @@ async fn keep_plan(app: &AppHandle, hive: &Arc<Hive>, usage: PlanUsage) {
         }
     };
     let _ = app.emit(USAGE_EVENT, &shown);
+    give_readings(hive).await;
 }
 
 /// Forwards the engine's updates until the engine stops. A read or a save here would hold up what
@@ -542,6 +551,20 @@ pub async fn forward(
             } => {
                 let (app, hive) = (app.clone(), hive.clone());
                 tauri::async_runtime::spawn(tell_limits(app, hive, session, request_id, of));
+            }
+            // A session works under one of the user's limits: its engine's usage is read again.
+            Update::LimitsDue(of) => {
+                use hive_core::usage_limits::LimitsOf;
+                let (app, hive) = (app.clone(), hive.clone());
+                match of {
+                    LimitsOf::Claude => {
+                        tauri::async_runtime::spawn(async move { refresh_plan(&app, &hive).await });
+                    }
+                    LimitsOf::Antigravity if usage_due() => {
+                        tauri::async_runtime::spawn(read_agy_usage(app, hive));
+                    }
+                    LimitsOf::Antigravity | LimitsOf::Codex => {}
+                }
             }
             // A call can wait on a page's load for 30 s: it runs on its own.
             Update::Preview(call) => {

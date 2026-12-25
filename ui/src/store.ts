@@ -74,6 +74,7 @@ import {
   type SavedFile,
   type GitStatus,
   type UsageGoal,
+  type UsageLimits,
   type PeriodSpend,
   type SpendLimits,
   type TaskList,
@@ -90,6 +91,7 @@ import { holders, isChat, isChatSession, samePath } from "./chats";
 import { type FocusSet, setKey } from "./focus/sets";
 import { periodStarts } from "./chrome/spendLimits";
 import { goalNotice } from "./chrome/usageGoal";
+import { NO_LIMITS } from "./chrome/limitShares";
 import { type CloseAsked, errorText, type GrewEvent, ipc, type KeyChange, type Unsubscribe } from "./ipc";
 
 /** The terminal dock's height when it first opens, and the least it can be dragged to. */
@@ -199,6 +201,7 @@ const NO_SETTINGS: Settings = {
   defaultMode: null,
   spendLimits: { day: null, week: null, month: null },
   usageGoal: null,
+  usageLimits: NO_LIMITS,
   optimizePrompt: null,
   defaultModel: null,
   defaultEffort: null,
@@ -815,6 +818,8 @@ export type HiveStore = {
   setCompactAt(tokens: number | null): Promise<void>;
   setAgentsRecent(minutes: number | null): Promise<void>;
   setUsageGoal(goal: UsageGoal | null): Promise<void>;
+  /** The user's usage limits, at which working sessions wind down (7b.51). */
+  setUsageLimits(limits: UsageLimits): Promise<void>;
   /** Every session's spend this month and week, for the spend limits (item 211); `null` until read. */
   periodSpend: PeriodSpend | null;
   loadPeriodSpend(): Promise<void>;
@@ -3153,6 +3158,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setUsageGoal(goal) {
       pick({ usageGoal: goal });
       await kept(["usageGoal"], () => ipc().setUsageGoal(goal));
+    },
+    async setUsageLimits(usageLimits) {
+      pick({ usageLimits });
+      await kept(["usageLimits"], () => ipc().setUsageLimits(usageLimits));
     },
     periodSpend: null,
     async loadPeriodSpend() {

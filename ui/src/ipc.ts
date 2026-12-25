@@ -59,7 +59,7 @@ import type {
   Features,
   UserChange,
   UserMessage,
-  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, SavedFile, FileShown, FolderList, ProjectSpends, UsageGoal, PeriodSpend, SpendLimits,
+  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, SavedFile, FileShown, FolderList, ProjectSpends, UsageGoal, UsageLimits, PeriodSpend, SpendLimits,
   ToolDetail,
   ElicitReply,
 } from "./generated/core";
@@ -321,6 +321,7 @@ export interface Ipc {
   /** For how many minutes an ended subagent keeps its tab in the active agents pane (item 238). */
   setAgentsRecent(minutes: number | null): Promise<Settings>;
   setUsageGoal(goal: UsageGoal | null): Promise<Settings>;
+  setUsageLimits(limits: UsageLimits): Promise<Settings>;
   /** Flashes the taskbar for a notice, unless the window has the focus. */
   flashWindow(): Promise<void>;
   /** What a project's editor now holds, so a session's tools read what the user sees; null as it closes. */
@@ -661,6 +662,7 @@ export const tauriIpc: Ipc = {
   setCompactAt: (tokens) => invoke("set_compact_at", { tokens }),
   setAgentsRecent: (minutes) => invoke("set_agents_recent", { minutes }),
   setUsageGoal: (goal) => invoke("set_usage_goal", { goal }),
+  setUsageLimits: (limits) => invoke("set_usage_limits", { limits }),
   flashWindow: () => invoke("flash_window"),
   claudeMdEditor: (project, editor) => invoke("claude_md_editor", { project, editor }),
   claudeMdRead: (kind, root) => invoke("claude_md_read", { kind, root }),

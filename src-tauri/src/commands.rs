@@ -454,6 +454,24 @@ pub async fn set_usage_goal(hive: Hold<'_>, goal: Option<UsageGoal>) -> Result<S
         .await?
 }
 
+/// Sets the user's usage limits (7b.51), kept across restarts; the engine holds the same at once.
+/// The user's own act: no session tool reaches it.
+#[tauri::command]
+pub async fn set_usage_limits(
+    hive: Hold<'_>,
+    limits: hive_core::wind_down::UsageLimits,
+) -> Result<Settings, String> {
+    let _both = hive.both_copies().await;
+    let (saved, held) = hive
+        .with_state(move |state| {
+            let saved = state.set_usage_limits(limits);
+            (saved, state.settings().usage_limits)
+        })
+        .await?;
+    hive.engine().usage_limits(held).await?;
+    saved
+}
+
 /// Flashes the taskbar for a notice, unless the window has the focus.
 #[tauri::command]
 pub fn flash_window(window: Window) {

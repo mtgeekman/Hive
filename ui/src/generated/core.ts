@@ -626,6 +626,11 @@ artifacts: boolean,
  */
 usageGoal: UsageGoal | null, 
 /**
+ * Since version 39 (7b.51, the user's request of 2026-12-23): the share of each engine's
+ * limits at which working sessions wind down. Only the user sets it; no session tool does.
+ */
+usageLimits: UsageLimits, 
+/**
  * Since version 10 (item 165): what the Optimize button asks; `None` is
  * [`DEFAULT_OPTIMIZE_PROMPT`].
  */
@@ -1768,6 +1773,16 @@ notify: boolean,
  * How close counts, in percentage points ([`GOAL_WITHIN`]).
  */
 within: number, };
+
+export type WindowLimit = { 
+/**
+ * The share used, in percent, at which working sessions wind down; `None` is off.
+ */
+windDown: number | null, };
+
+export type EngineLimit = { fiveHour: WindowLimit, week: WindowLimit, };
+
+export type UsageLimits = { claude: EngineLimit, codex: EngineLimit, antigravity: EngineLimit, };
 
 export type AutoCompact = { on: boolean, 
 /**

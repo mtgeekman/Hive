@@ -987,6 +987,9 @@ pub enum Update {
         request_id: String,
         of: crate::usage_limits::LimitsOf,
     },
+    /// A session works on an engine the user set a limit on, and its usage was read a while ago
+    /// (7b.51): the shell reads it again and gives it with [`Engine::usage_readings`].
+    LimitsDue(crate::usage_limits::LimitsOf),
     /// A session called a preview tool: the shell runs it and answers.
     Preview(Box<PreviewCall>),
     /// A session's tool changed a project's task list (7b.33): the list now, for an open pane.
@@ -1423,6 +1426,10 @@ enum Command {
     PromptSuggestions(bool),
     /// Auto compact while idle as Hive's settings hold it (7b.47, t721).
     AutoCompact(crate::settings::AutoCompact),
+    /// The user's usage limits as Hive's settings hold them (7b.51).
+    UsageLimits(crate::wind_down::UsageLimits),
+    /// Each engine's usage as last read (7b.51).
+    UsageReadings(Box<crate::usage_limits::Readings>),
     /// Whether the CLI's sessions run on the claude.ai login, as the shell last read it.
     Subscription(bool),
     /// The notes store the window state holds, for the project's tools.
@@ -1717,6 +1724,21 @@ impl Engine {
     /// look at the running sessions.
     pub async fn auto_compact(&self, auto: crate::settings::AutoCompact) -> Result<(), String> {
         self.call(Command::AutoCompact(auto)).await
+    }
+
+    /// The user's usage limits (7b.51), as Hive's settings hold them: from the owner's next look
+    /// at the working sessions.
+    pub async fn usage_limits(&self, limits: crate::wind_down::UsageLimits) -> Result<(), String> {
+        self.call(Command::UsageLimits(limits)).await
+    }
+
+    /// Each engine's usage as Hive holds it (7b.51): given at the start and after every read or
+    /// report. One older than the owner's is left out.
+    pub async fn usage_readings(
+        &self,
+        readings: crate::usage_limits::Readings,
+    ) -> Result<(), String> {
+        self.call(Command::UsageReadings(Box::new(readings))).await
     }
 
     /// Whether the CLI's sessions run on the claude.ai login (item 164), which says what a process

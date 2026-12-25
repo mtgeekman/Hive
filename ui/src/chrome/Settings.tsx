@@ -22,6 +22,7 @@ import { defaultShell, type SettingsSection, useHive } from "../store";
 import { comboOf, keyLabel, terminalKey } from "../terminal/shortcut";
 import "./settings.css";
 import { SPEND_COUNTS } from "./spendLimits";
+import { UsageLimitsTable } from "./UsageLimits";
 
 /** Grounds offered beside a colour of the user's own; the first is Hive's own. */
 export const GROUNDS = [
@@ -1026,6 +1027,7 @@ function UsageSettings() {
         14% a day uses 98% of the plan in a week. The 7d bar shows what is left of today's goal in green, and what is over it in red. A day counts from when the 7-day window started, not from
         midnight. Usage is as of the CLI's last report, after a reply in a session Hive runs, and nothing is stopped by the goal.
       </p>
+      <UsageLimitsTable />
     </>
   );
 }

@@ -171,6 +171,7 @@ fn main() -> std::process::ExitCode {
                 links::hive_version,
                 commands::skill_findings,
                 commands::set_usage_goal,
+                commands::set_usage_limits,
                 commands::flash_window,
                 commands::claude_md_editor,
                 commands::project_spend,
