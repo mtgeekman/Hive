@@ -6,7 +6,9 @@
 // search's match does. Esc closes the list before the notes, the search bar and the sheet. Not
 // 7b.2's Up in the composer, which recalls an earlier message's text to send again. Since 7b.31
 // (the user's request, 2026-11-12) the list has a search box: typing leaves only the messages whose
-// whole text holds what is typed, matched in core without regard to case.
+// whole text holds what is typed, matched in core without regard to case. Since 7b.51 (the user's
+// request, 2026-12-26) the messages Hive itself sends a session (an agent's news or request, a usage
+// limit) are left out, of the buttons too, until the list's checkbox shows them.
 
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Tip } from "../chrome/Tip";
@@ -25,7 +27,9 @@ export const SEARCH_PAUSE_MS = 150;
 export const BELOW_ALL = Number.MAX_SAFE_INTEGER;
 
 export function MessageJumps({ session }: { session: string }) {
-  const messages = useHive((s) => s.messages[session]) ?? NO_MESSAGES;
+  const all = useHive((s) => s.messages[session]) ?? NO_MESSAGES;
+  const showHives = useHive((s) => s.settings?.showHiveMessages ?? false);
+  const messages = useMemo(() => (showHives ? all : all.filter((m) => !m.fromHive)), [all, showHives]);
   const top = useHive((s) => s.tops[session]) ?? BELOW_ALL;
   const open = useHive((s) => s.messagesOpen === session);
   const jumpTo = useHive((s) => s.jumpTo);
@@ -62,7 +66,7 @@ export function MessageJumps({ session }: { session: string }) {
           className="jump jump-list"
           aria-label="List your messages"
           aria-expanded={open}
-          disabled={messages.length === 0}
+          disabled={all.length === 0}
           onClick={() => (open ? closeMessages() : openMessages(session))}
         />
       </Tip>
@@ -75,7 +79,7 @@ export function MessageJumps({ session }: { session: string }) {
           onClick={() => below && void jumpTo(session, below)}
         />
       </Tip>
-      {open && <MessageList session={session} messages={messages} onPick={(m) => void jumpTo(session, m)} />}
+      {open && <MessageList session={session} messages={messages} hives={all.some((m) => m.fromHive)} onPick={(m) => void jumpTo(session, m)} />}
     </div>
   );
 }
@@ -86,8 +90,10 @@ export function MessageJumps({ session }: { session: string }) {
  * ([`SEARCH_PAUSE_MS`], review finding 9: each search walks the session's prompts under its lock),
  * and an answer for an earlier query than the last is dropped.
  */
-function MessageList({ session, messages, onPick }: { session: string; messages: UserMessage[]; onPick: (m: UserMessage) => void }) {
+function MessageList({ session, messages, hives, onPick }: { session: string; messages: UserMessage[]; hives: boolean; onPick: (m: UserMessage) => void }) {
   const now = useNow();
+  const showHives = useHive((s) => s.settings?.showHiveMessages ?? false);
+  const setShowHives = useHive((s) => s.setShowHiveMessages);
   const list = useRef<HTMLOListElement>(null);
   const [query, setQuery] = useState("");
   // The ids matching `query`, as core answered for it; null while no answer for it has come.
@@ -147,17 +153,27 @@ function MessageList({ session, messages, onPick }: { session: string; messages:
         <p className="jump-none" role="status">The search could not run: {failed}</p>
       ) : none ? (
         <p className="jump-none" role="status">No message of yours holds that.</p>
+      ) : messages.length === 0 ? (
+        <p className="jump-none" role="status">Only Hive has sent messages here.</p>
       ) : null}
       <ol ref={list} className="jump-messages">
         {shown.map((m) => (
           <li key={m.item}>
             <button type="button" className="jump-message" onClick={() => onPick(m)}>
+              {m.fromHive && <span className="jump-message-hive">Hive</span>}
               <span className="jump-message-line">{m.line}</span>
               {m.time && <span className="jump-message-time">{ago(Date.parse(m.time), now)}</span>}
             </button>
           </li>
         ))}
       </ol>
+      {/* Only in a session Hive has sent something to. */}
+      {hives && (
+        <label className="jump-hives">
+          <input type="checkbox" checked={showHives} onChange={(e) => setShowHives(e.target.checked)} />
+          Show Hive&apos;s messages
+        </label>
+      )}
     </div>
   );
 }

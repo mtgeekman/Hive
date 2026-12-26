@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
+use crate::agent_runs::FROM_HIVE;
 use crate::engine::{CodexWindow, UsageWindow};
 use crate::usage_limits::{FIVE_HOURS, LimitsOf, Readings, WEEK, span};
 
@@ -334,7 +335,7 @@ fn said(of: LimitsOf, line: Line, reached: &[Reached], now_ms: u64) -> String {
 /// The message a working session is told to wind down with.
 pub fn told_text(of: LimitsOf, reached: &[Reached], now_ms: u64) -> String {
     format!(
-        "[From Hive, not the user: a usage limit the user set is reached.]\n\n{} Finish the step \
+        "{FROM_HIVE}: a usage limit the user set is reached.]\n\n{} Finish the step \
          you are on, save what is done (commit it where this project's rules allow), write down \
          where things stand and what is next, then stop. Start nothing new, agents included. If \
          the user writes after this message, what they ask comes first.",

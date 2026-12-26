@@ -183,6 +183,7 @@ pub fn typescript() -> String {
         crate::settings::AutoCompact::decl(&cfg),
         crate::settings::RailRecent::decl(&cfg),
         crate::settings::Unasked::decl(&cfg),
+        crate::settings::ToolFolds::decl(&cfg),
         crate::tool_catalog::Holder::decl(&cfg),
         crate::tool_catalog::ToolSwitch::decl(&cfg),
         crate::tool_catalog::ToolEntry::decl(&cfg),

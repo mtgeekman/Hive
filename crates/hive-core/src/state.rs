@@ -75,6 +75,18 @@ fn records_to_drop(index: &Index, settings: &Settings) -> (Vec<String>, Vec<Stri
     )
 }
 
+/// The sessions no longer on disk whose choice to fold tool calls is kept (7b.51), with
+/// [`records_to_drop`]'s guard.
+fn folds_to_drop(index: &Index, settings: &Settings) -> Vec<String> {
+    if index.projects.is_empty() || !index.problems.is_empty() {
+        return Vec::new();
+    }
+    let ids = settings.tool_folds.sessions.keys();
+    ids.filter(|id| overview::session_of(index, id).is_none())
+        .cloned()
+        .collect()
+}
+
 /// The project keys Hive's settings keep something under (the rail's hidden sub-projects, the
 /// shown sub-project tabs, the folded panel parts, the pinned and hidden session tabs, the preview
 /// tabs) that name no project on disk now (deferred from 7b.34, done in 7b.36), with
@@ -93,7 +105,8 @@ fn project_keys_to_drop(index: &Index, settings: &Settings) -> BTreeSet<String> 
         .chain(settings.pinned_sessions.keys())
         .chain(settings.hidden_sessions.keys())
         .chain(settings.preview_tabs.keys())
-        .chain(settings.agents_unasked.keys());
+        .chain(settings.agents_unasked.keys())
+        .chain(settings.tool_folds.projects.keys());
     kept.filter(|key| !present.contains(&key.as_str()))
         .cloned()
         .collect()
@@ -108,6 +121,7 @@ fn forget_project(s: &mut Settings, key: &str) {
     s.hidden_sessions.remove(key);
     s.preview_tabs.remove(key);
     s.agents_unasked.remove(key);
+    s.tool_folds.projects.remove(key);
 }
 
 /// What [`State::for_engine`] holds.
@@ -410,7 +424,13 @@ impl State {
         let (agents, local, compacted) = records_to_drop(&self.index, self.settings.settings());
         // A gone project's keys go too (7b.36), from every setting kept by project.
         let projects = project_keys_to_drop(&self.index, self.settings.settings());
-        if agents.is_empty() && local.is_empty() && compacted.is_empty() && projects.is_empty() {
+        let folds = folds_to_drop(&self.index, self.settings.settings());
+        if agents.is_empty()
+            && local.is_empty()
+            && compacted.is_empty()
+            && projects.is_empty()
+            && folds.is_empty()
+        {
             return;
         }
         let saved = self.settings.change(|s| {
@@ -422,6 +442,9 @@ impl State {
             }
             for id in &compacted {
                 s.auto_compactions.remove(id);
+            }
+            for id in &folds {
+                s.tool_folds.sessions.remove(id);
             }
             for key in &projects {
                 forget_project(s, key);
@@ -735,6 +758,31 @@ impl State {
         let saved = self.settings.change(|s| s.rail_open = open);
         saved
             .map_err(|e| format!("the rail stays so until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Remembers whether the chat folds a run of tool calls in `session` (7b.51), and in the
+    /// sessions of `project` not picked in themselves. The change holds for this run even when the
+    /// file cannot be written, which the error says.
+    pub fn set_tool_folds(
+        &mut self,
+        project: &str,
+        session: &str,
+        fold: bool,
+    ) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| {
+            s.tool_folds.projects.insert(project.to_owned(), fold);
+            s.tool_folds.sessions.insert(session.to_owned(), fold);
+        });
+        saved.map_err(|e| format!("the choice holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Remembers whether the list of your messages shows Hive's too (7b.51), as
+    /// [`Self::set_show_thinking`] keeps its choice.
+    pub fn set_show_hive_messages(&mut self, show: bool) -> Result<Settings, String> {
+        let saved = self.settings.change(|s| s.show_hive_messages = show);
+        saved.map_err(|e| format!("the choice holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }
 
@@ -1255,6 +1303,7 @@ impl State {
             // Their automatic compactions' tags (7b.47 close).
             for id in &sessions {
                 s.auto_compactions.remove(*id);
+                s.tool_folds.sessions.remove(*id);
             }
         });
         // Only pins and hidden tabs of sessions now gone, right for this run and harmless if read

@@ -1686,6 +1686,7 @@
 }
 
 .thinking-head::before,
+.tool-fold-head::before,
 .compaction-head::before,
 .background-head::before,
 .abandoned-head::before {
@@ -1693,10 +1694,44 @@
 }
 
 .thinking-head[aria-expanded="true"]::before,
+.tool-fold-head[aria-expanded="true"]::before,
 .compaction-head[aria-expanded="true"]::before,
 .background-head[aria-expanded="true"]::before,
 .abandoned-head[aria-expanded="true"]::before {
   content: "▾ ";
+}
+
+.tool-fold {
+  display: flex;
+  /* In line with a reply's text, past its hex. */
+  padding-left: 34px;
+}
+
+.tool-fold-head {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.tool-fold-head > * {
+  flex: none;
+}
+
+.tool-fold-head > .tool-fold-names {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-faint);
 }
 
 .thinking-text {

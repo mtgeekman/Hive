@@ -3,6 +3,7 @@
 // read. Rows are memoized on their item, so
 // scrolling and fetching more rows re-render only rows whose item changed.
 
+import type { Part } from "./folds";
 import { copyText, openRowMenu } from "./RowMenu";
 import { AgyImages } from "./AgyImages";
 import { memo, useState } from "react";
@@ -17,7 +18,8 @@ import { ReplyMenu } from "./ChatHandoff";
 import { HandbackRow, ToolRow } from "./ToolRow";
 import { utf8Bytes } from "./whole";
 
-type Props = { session: string; item: Item; root: string | null };
+/** `from` and `to`: the blocks of a reply split by folding (7b.51); all of them without. */
+type Props = { session: string; item: Item; root: string | null } & Partial<Part>;
 
 function Thinking({ session, id, text }: { session: string; id: string; text: string }) {
   const key = rowKey(session, id);
@@ -132,7 +134,7 @@ function Attachments({ session, item }: { session: string; item: Item }) {
   );
 }
 
-export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
+export const ItemRow = memo(function ItemRow({ session, item, root, from = 0, to = Infinity }: Props) {
   const body = item.body;
   switch (body.kind) {
     case "prompt":
@@ -157,7 +159,7 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
             onContextMenu={(e) => {
               // A reply's text, as shown or as its Markdown (7b.45, t550); a tool row has its own.
               const shown = [...e.currentTarget.querySelectorAll(".markdown")].map((m) => m.textContent ?? "").join("\n\n");
-              const source = body.blocks.flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n");
+              const source = body.blocks.slice(from, to).flatMap((b) => (b.kind === "text" ? [b.text] : [])).join("\n\n");
               openRowMenu(e, "Reply", [
                 { label: "Copy", act: () => copyText(shown) },
                 { label: "Copy as Markdown", act: () => copyText(source) },
@@ -165,13 +167,13 @@ export const ItemRow = memo(function ItemRow({ session, item, root }: Props) {
             }}
           >
             {/* A chat's reply goes on to a project from here (7b.40). */}
-            <ReplyMenu session={session} item={item} />
+            {(from === 0 || body.blocks[from]?.kind === "text") && <ReplyMenu session={session} item={item} />}
             {/* A tool call says its own, so a reply that opens with one needs no other. */}
-            {body.blocks[0]?.kind !== "tool" && <RowTime time={item.time} />}
+            {body.blocks[from]?.kind !== "tool" && <RowTime time={item.time} />}
             {body.apiError !== null && <div className="note-row failed">API error: {body.apiError}</div>}
-            {body.blocks.map((block, i) => (
-              <Block key={i} session={session} itemId={item.id} index={i} block={block} root={root} />
-            ))}
+            {body.blocks.map((block, i) =>
+              i < from || i >= to ? null : <Block key={i} session={session} itemId={item.id} index={i} block={block} root={root} />,
+            )}
           </div>
         </div>
       );

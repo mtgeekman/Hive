@@ -16,11 +16,15 @@ import type {
   SiteCard,
   AgentCard,
   ElicitationCard,
+  ToolCall,
 } from "../generated/core";
+import type { Part } from "./folds";
 import { onTheirWay, unlanded } from "./live";
 
 export type Row =
-  | { kind: "item"; item: Item }
+  // `part`: the reply's blocks it shows, when folding split it (7b.51); the whole without one.
+  | { kind: "item"; item: Item; part?: Part }
+  | { kind: "fold"; id: string; items: Item[]; calls: ToolCall[]; open: boolean }
   | { kind: "abandoned"; id: string; items: Item[] }
   | { kind: "background"; id: string; items: Item[] }
   | { kind: "sent"; id: string; prompt: SentPrompt }

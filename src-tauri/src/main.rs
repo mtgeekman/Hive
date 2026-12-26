@@ -140,6 +140,8 @@ fn main() -> std::process::ExitCode {
                 commands::set_subprojects_hidden,
                 commands::set_tasks_finished_shown,
                 commands::set_show_thinking,
+                commands::set_tool_folds,
+                commands::set_show_hive_messages,
                 commands::set_compact_banner,
                 commands::set_prompt_suggestions,
                 commands::set_auto_compact,

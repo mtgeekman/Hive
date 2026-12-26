@@ -47,6 +47,8 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     autoCompactions: {},
     features: { notes: true, commands: true, git: true, preview: true },
     showThinking: false,
+    toolFolds: { projects: {}, sessions: {} },
+    showHiveMessages: false,
     chatFont: null,
     chatFontSize: null,
     chatGround: null,

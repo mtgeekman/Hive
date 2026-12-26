@@ -11,9 +11,11 @@ import { type Rect, useVirtualizer, type VirtualItem } from "@tanstack/react-vir
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type Place, rowKey, sourceKey, useHive } from "../store";
 import { BackgroundRow, ItemRow } from "./ItemRow";
+import { foldRows, rowHolding, rowOfMatch } from "./folds";
 import { chatLook } from "./look";
 import { CardRow, ElicitationRow, ProposalRow, SentRow, SiteRow, AgentCardRow, StreamingRow } from "./LiveRows";
 import { liveRows, type Row, rows } from "./rows";
+import { FoldRow } from "./ToolFold";
 
 /** Pixels from the top at which scrolling up asks for the earlier page. */
 const EARLIER_AT = 400;
@@ -45,7 +47,15 @@ export function keep(session: string, items: VirtualItem[], rect: Rect | null = 
 }
 
 function keyOf(line: Row): string {
-  return line.kind === "item" ? line.item.id : line.id;
+  if (line.kind !== "item") return line.id;
+  // A later piece of a reply folding split has a key of its own (7b.51).
+  return line.part && line.part.from > 0 ? `${line.item.id}#${line.part.from}` : line.item.id;
+}
+
+/** The row keyed `key`, or the one now holding what it showed. */
+function rowAt(lines: Row[], key: string): number {
+  const at = lines.findIndex((line) => keyOf(line) === key);
+  return at >= 0 ? at : rowHolding(lines, key);
 }
 
 /** Where a row is in the file: its item's offset, a folded run's first; a live row is last. */
@@ -55,8 +65,9 @@ function posOf(line: Row): number {
   return Number.MAX_SAFE_INTEGER;
 }
 
-/** The items a row shows: its own, or a folded run's. */
+/** The items a row shows: its own, or a folded run's; an open group's have rows of their own. */
 function itemsOf(line: Row): string[] {
+  if (line.kind === "fold" && line.open) return [];
   return line.kind === "item" ? [line.item.id] : "items" in line ? line.items.map((i) => i.id) : [];
 }
 
@@ -107,7 +118,9 @@ function Abandoned({ session, line, root }: { session: string; line: Extract<Row
 const LineView = memo(function LineView({ session, line, root }: { session: string; line: Row; root: string | null }) {
   switch (line.kind) {
     case "item":
-      return <ItemRow session={session} item={line.item} root={root} />;
+      return <ItemRow session={session} item={line.item} root={root} {...line.part} />;
+    case "fold":
+      return <FoldRow session={session} line={line} />;
     case "abandoned":
       return <Abandoned session={session} line={line} root={root} />;
     case "background":
@@ -150,18 +163,21 @@ function Head({ session, start }: { session: string; start: string }) {
 /**
  * `session` is whose rows the store keeps; `rowsOf`, when they are another session's rows kept
  * under a view's own id (a skill's turn, Phase 7b.3), is the session they act on: their payloads,
- * their expanded state and the sheets they open. `start` heads the first row.
+ * their expanded state and the sheets they open. `start` heads the first row. `folds`: a run of
+ * tool calls folds to one line (7b.51), as the switch by the message box says.
  */
 export function Transcript({
   session,
   root,
   rowsOf,
   start = "The start of this session",
+  folds = false,
 }: {
   session: string;
   root: string | null;
   rowsOf?: string;
   start?: string;
+  folds?: boolean;
 }) {
   const rowSession = rowsOf ?? session;
   const state = useHive((s) => s.sessions[session]);
@@ -183,7 +199,12 @@ export function Transcript({
   const earlier = useHive((s) => s.earlier);
   const scroller = useRef<HTMLDivElement>(null);
   const items = state?.items;
-  const shown = useMemo(() => rows(items ?? []), [items]);
+  const working = folds && live?.turn.kind === "working";
+  const plain = useMemo(() => rows(items ?? []), [items]);
+  const shown = useMemo(
+    () => (folds ? foldRows(plain, (id) => expanded[rowKey(rowSession, id)], working) : plain),
+    [plain, folds, expanded, working, rowSession],
+  );
   const extra = useMemo(() => liveRows(live, overlay, items ?? []), [live, overlay, items]);
   const lines = useMemo(() => (extra.length > 0 ? [...shown, ...extra] : shown), [shown, extra]);
 
@@ -219,7 +240,7 @@ export function Transcript({
     if (placed.current || lines.length === 0) return;
     placed.current = true;
     const saved = useHive.getState().places[session];
-    const index = saved?.anchor ? lines.findIndex((line) => keyOf(line) === saved.anchor) : -1;
+    const index = saved?.anchor ? rowAt(lines, saved.anchor) : -1;
     if (saved && !saved.pinned && index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
     else virtualizer.scrollToEnd();
   }, [lines, session, virtualizer]);
@@ -231,13 +252,24 @@ export function Transcript({
   // A reader at the bottom stays there as the rows at the end change: following on append
   // misses a row on its way replaced by the one read from the transcript, and a reply growing
   // as it streams. Earlier rows added above are left to the anchoring.
-  const first = lines.length > 0 ? keyOf(lines[0]!) : null;
+  // By the first item, not its row: a call that makes the first rows a group adds nothing above.
+  const first = items?.[0]?.id ?? (lines.length > 0 ? keyOf(lines[0]!) : null);
   const firstSeen = useRef<string | null>(null);
   useLayoutEffect(() => {
     const prepended = firstSeen.current !== null && first !== firstSeen.current;
     firstSeen.current = first;
     if (placed.current && !prepended && place.current.pinned) virtualizer.scrollToEnd();
   }, [lines, first, virtualizer]);
+
+  // Folded or shown again by the switch, the row the reader was at stays at the top.
+  const foldsWere = useRef(folds);
+  useLayoutEffect(() => {
+    if (foldsWere.current === folds) return;
+    foldsWere.current = folds;
+    const { pinned, anchor } = place.current;
+    const index = pinned || anchor === null ? -1 : rowAt(lines, anchor);
+    if (index >= 0) virtualizer.scrollToIndex(index, { align: "start" });
+  }, [folds, lines, virtualizer]);
 
   // And when the view itself changes size with no row changed: the terminal dock opening, the
   // working line or a notice above the composer, the composer or the window resized. No scroll
@@ -270,17 +302,20 @@ export function Transcript({
   }, [hitKey, hitWhole, loadPayload, session]);
   const jumped = useRef<string | null>(null);
   const hitItem = hit?.item;
+  const words = search?.query ?? "";
   useLayoutEffect(() => {
     // Closed, the next search goes to its match even with the same words (review RV5).
     if (hitKey === null) jumped.current = null;
     if (hitKey === null || hitItem === undefined || jumped.current === hitKey) return;
-    const index = lines.findIndex((line) => itemsOf(line).includes(hitItem));
+    const index = rowOfMatch(lines, hitItem, words);
     if (index < 0) return;
-    jumped.current = hitKey;
     const line = lines[index]!;
+    // A match in a folded group opens it; its own row is there on the next pass.
+    if (line.kind === "fold") return setExpanded(rowKey(rowSession, line.id), true);
+    jumped.current = hitKey;
     if ("items" in line) setExpanded(rowKey(rowSession, line.id), true);
     virtualizer.scrollToIndex(index, { align: "center" });
-  }, [hitKey, hitItem, lines, virtualizer, setExpanded, rowSession]);
+  }, [hitKey, hitItem, words, lines, virtualizer, setExpanded, rowSession]);
   const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);
 
   // A jump to a message of the user's: its row put at the top once it is there, then the jump is

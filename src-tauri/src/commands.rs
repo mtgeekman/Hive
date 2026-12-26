@@ -1109,6 +1109,25 @@ pub async fn set_show_thinking(hive: Hold<'_>, show: bool) -> Result<Settings, S
         .await?
 }
 
+/// Remembers whether the chat folds a run of tool calls (7b.51).
+#[tauri::command]
+pub async fn set_tool_folds(
+    hive: Hold<'_>,
+    project: String,
+    session: String,
+    fold: bool,
+) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_tool_folds(&project, &session, fold))
+        .await?
+}
+
+/// Remembers whether the list of your messages shows Hive's too (7b.51).
+#[tauri::command]
+pub async fn set_show_hive_messages(hive: Hold<'_>, show: bool) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_show_hive_messages(show))
+        .await?
+}
+
 /// Hides or shows a project's sub-projects in the rail (7b.34).
 #[tauri::command]
 pub async fn set_subprojects_hidden(

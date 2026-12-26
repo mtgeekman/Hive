@@ -501,6 +501,15 @@ agentsUnasked: { [key in string]: Unasked },
  */
 showThinking: boolean, 
 /**
+ * Since version 40 (7b.51, the user's request of 2026-12-26): whether the chat folds a run of
+ * tool calls to one line, as last picked by the message box.
+ */
+toolFolds: ToolFolds, 
+/**
+ * Since version 40 (7b.51): whether the list of your messages shows Hive's too.
+ */
+showHiveMessages: boolean, 
+/**
  * Since version 31 (7b.45, t554, the user's request of 2026-12-04): past the compact mark, a
  * banner over the session's composer too, beside the Context row's Compact and the tab's
  * mark. Off until the user turns it on.
@@ -978,7 +987,11 @@ line: string,
 /**
  * When it was written.
  */
-time: string | null, };
+time: string | null, 
+/**
+ * Hive sent it, not the user (7b.51); its line is then what it tells, not how it opens.
+ */
+fromHive: boolean, };
 
 export type PlanUsage = { fiveHour: UsageWindow | null, sevenDay: UsageWindow | null, 
 /**
@@ -1811,6 +1824,8 @@ export type RailRecent = { on: boolean,
 days: number, };
 
 export type Unasked = "sandboxed" | "full" | "parent";
+
+export type ToolFolds = { projects: { [key in string]: boolean }, sessions: { [key in string]: boolean }, };
 
 export type Holder = "claude" | "codex" | "antigravity" | "chat" | "agent";
 

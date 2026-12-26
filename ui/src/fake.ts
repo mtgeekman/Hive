@@ -842,6 +842,8 @@ export function createFake(options: FakeOptions = {}): Fake {
       railRecent: { on: false, days: 7 },
       agentsUnasked: {},
       showThinking: false,
+      toolFolds: { projects: {}, sessions: {} },
+      showHiveMessages: false,
       compactBanner: false,
       promptSuggestions: false,
       autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },
@@ -1512,6 +1514,17 @@ export function createFake(options: FakeOptions = {}): Fake {
     async setAutoCompact(auto) {
       fake.calls.push(`setAutoCompact ${JSON.stringify(auto)}`);
       fake.settingsState = { ...fake.settingsState, autoCompact: auto };
+      return structuredClone(fake.settingsState);
+    },
+    async setToolFolds(project, session, fold) {
+      fake.calls.push(`setToolFolds ${project} ${session} ${fold}`);
+      const { projects, sessions } = fake.settingsState.toolFolds;
+      fake.settingsState = { ...fake.settingsState, toolFolds: { projects: { ...projects, [project]: fold }, sessions: { ...sessions, [session]: fold } } };
+      return structuredClone(fake.settingsState);
+    },
+    async setShowHiveMessages(show) {
+      fake.calls.push(`setShowHiveMessages ${show}`);
+      fake.settingsState = { ...fake.settingsState, showHiveMessages: show };
       return structuredClone(fake.settingsState);
     },
     async setShowThinking(show) {
@@ -2253,7 +2266,7 @@ export function createFake(options: FakeOptions = {}): Fake {
         const first = item.body.text.split("\n").map((l) => l.trim()).find((l) => l !== "");
         const n = item.body.attachments.length;
         const line = first ?? (n === 1 ? "1 attachment" : `${n} attachments`);
-        return [{ item: item.id, pos: item.pos, line, time: item.time }];
+        return [{ item: item.id, pos: item.pos, line, time: item.time, fromHive: item.body.text.startsWith("[From Hive, not the user") }];
       });
     },
     async userMessagesMatching(session, query) {

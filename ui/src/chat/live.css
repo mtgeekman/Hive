@@ -178,6 +178,29 @@
   white-space: nowrap;
 }
 
+.jump-message-hive {
+  flex: none;
+  font-size: 11px;
+  color: var(--honey);
+}
+
+.jump-hives {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 8px 4px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.fold-switch {
+  color: var(--text-faint);
+}
+
+.fold-switch[aria-pressed="true"] {
+  color: var(--honey);
+}
+
 .jump-message-time {
   flex: none;
   font-size: 11px;

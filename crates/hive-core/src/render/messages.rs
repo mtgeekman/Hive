@@ -2,12 +2,14 @@
 //! what the composer's Up, List and Down step through. Each is a prompt on the active branch,
 //! queued or not. Slash commands are left out (the user's choice), and so are question answers
 //! and permission answers (tool results in a reply), a subagent's report and the CLI's own
-//! notes, none of which is a prompt item.
+//! notes, none of which is a prompt item. A message Hive itself sent (an agent's news or request,
+//! a usage limit) is listed and marked, so the list can leave it out (7b.51).
 
 use serde::Serialize;
 use ts_rs::TS;
 
 use super::{Item, ItemBody};
+use crate::agent_runs::FROM_HIVE;
 
 /// Characters of a message's first line kept for the list.
 pub const MESSAGE_LINE_CHARS: usize = 120;
@@ -24,6 +26,46 @@ pub struct UserMessage {
     pub line: String,
     /// When it was written.
     pub time: Option<String>,
+    /// Hive sent it, not the user (7b.51); its line is then what it tells, not how it opens.
+    pub from_hive: bool,
+}
+
+/// What a message of Hive's tells, for its row: each request an agent makes, else its first words
+/// after the opening every one shares, an agent named by the start of its id.
+fn told(text: &str) -> Option<String> {
+    let news = text.split_once("]\n")?.1;
+    let mut lines = news.lines().map(str::trim).filter(|l| !l.is_empty());
+    let first = lines.next()?;
+    let (who, rest) = match first.strip_prefix("Agent ") {
+        Some(said) => {
+            let at = said.find([' ', '\'']).unwrap_or(said.len());
+            let id: String = said[..at].chars().take(8).collect();
+            (format!("Agent {id}"), &said[at..])
+        }
+        None => (String::new(), first),
+    };
+    let mut asked = lines
+        .clone()
+        .take_while(|l| !l.starts_with("Agent "))
+        .filter_map(|l| l.strip_prefix("It asks (request ")?.split_once("): "))
+        .map(|(_, what)| what);
+    if let Some(what) = asked.next() {
+        let more = match asked.count() {
+            0 => String::new(),
+            n => format!(" (and {n} more)"),
+        };
+        return Some(format!("{who} asks: {what}{more}"));
+    }
+    // "Agent x replied:" says more with the reply's first line.
+    let after = if first.ends_with(':') {
+        lines.next()
+    } else {
+        None
+    };
+    Some(format!(
+        "{who}{rest}{}",
+        after.map_or(String::new(), |l| format!(" {l}"))
+    ))
 }
 
 /// The message an item is, when it is one the user typed and sent.
@@ -34,7 +76,11 @@ pub(super) fn of(item: &Item) -> Option<UserMessage> {
     if item.abandoned {
         return None;
     }
-    let first = prompt.text.lines().map(str::trim).find(|l| !l.is_empty());
+    let from_hive = prompt.text.starts_with(FROM_HIVE);
+    let told = if from_hive { told(&prompt.text) } else { None };
+    let first = told
+        .as_deref()
+        .or_else(|| prompt.text.lines().map(str::trim).find(|l| !l.is_empty()));
     let line = match first {
         Some(line) if line.chars().count() > MESSAGE_LINE_CHARS => {
             let cut: String = line.chars().take(MESSAGE_LINE_CHARS - 1).collect();
@@ -51,6 +97,7 @@ pub(super) fn of(item: &Item) -> Option<UserMessage> {
         pos: item.pos,
         line,
         time: item.time.clone(),
+        from_hive,
     })
 }
 
@@ -99,6 +146,47 @@ mod tests {
         assert!(cut.ends_with('\u{2026}'));
         let exact = "y".repeat(MESSAGE_LINE_CHARS);
         assert_eq!(of(&prompt(&exact, 0, false)).unwrap().line, exact);
+    }
+
+    /// 7b.51 (the user's request of 2026-12-26): a message Hive sent is marked, and its row says
+    /// what it tells in the texts Hive really sends.
+    #[test]
+    fn a_message_of_hives_is_marked_and_says_what_it_tells() {
+        use crate::agent_runs::{asks_user_text, asks_wait_text, reply_text, told_text};
+        let id = "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0";
+        let row = |news: &str| {
+            let m = of(&prompt(&told_text(news), 0, false)).unwrap();
+            assert!(m.from_hive);
+            m.line
+        };
+        let one = "\n\nIt asks (request agy-1): Run a command\n{\"command\":\"ls\"}";
+        assert_eq!(
+            row(&asks_wait_text(id, one)),
+            "Agent 0b1c2d3e asks: Run a command"
+        );
+        let two = format!("{one}\n\nIt asks (request agy-2): Edit a file\n{{}}");
+        assert_eq!(
+            row(&asks_wait_text(id, &two)),
+            "Agent 0b1c2d3e asks: Run a command (and 1 more)"
+        );
+        assert_eq!(
+            row(&reply_text(id, Some("All green.\nMore."), false, 100)),
+            "Agent 0b1c2d3e replied: All green."
+        );
+        assert_eq!(
+            row(&reply_text(id, None, true, 100)),
+            "Agent 0b1c2d3e's turn failed, with no reason given."
+        );
+        assert!(row(&asks_user_text(id)).starts_with("Agent 0b1c2d3e waits on the user"));
+        // One agent's request is not another's: the news of two agents names the first.
+        let both = format!("{}\n\n{}", asks_user_text(id), asks_wait_text("ffff", one));
+        assert!(row(&both).starts_with("Agent 0b1c2d3e waits on the user"));
+        // The user's own words are the user's, even about such a message.
+        let mine = of(&prompt("Why did I get [From Hive, not the user?", 0, false)).unwrap();
+        assert!(!mine.from_hive);
+        // Cut short, it still has a row.
+        let bare = of(&prompt(FROM_HIVE, 0, false)).unwrap();
+        assert_eq!((bare.from_hive, bare.line.as_str()), (true, FROM_HIVE));
     }
 
     #[test]

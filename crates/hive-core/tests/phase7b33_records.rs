@@ -163,6 +163,8 @@ fn a_gone_projects_rail_and_tab_keys_go_at_startup() {
             .unwrap();
         let session = if key.contains("other") { "o" } else { "parent" };
         state.set_session_hidden(key, session, true).unwrap();
+        // And the choice to fold tool calls (7b.51), kept by session too.
+        state.set_tool_folds(key, session, false).unwrap();
     }
     drop(state);
     // Its pinned session tabs and preview tabs too, put in the file as Hive keeps them.
@@ -189,6 +191,14 @@ fn a_gone_projects_rail_and_tab_keys_go_at_startup() {
     assert_eq!(settings.pinned_sessions.keys().collect::<Vec<_>>(), [&kept]);
     assert_eq!(settings.preview_tabs.keys().collect::<Vec<_>>(), [&kept]);
     assert_eq!(settings.agents_unasked.keys().collect::<Vec<_>>(), [&kept]);
+    assert_eq!(
+        settings.tool_folds.projects.keys().collect::<Vec<_>>(),
+        [&kept]
+    );
+    assert_eq!(
+        settings.tool_folds.sessions.iter().collect::<Vec<_>>(),
+        [(&"parent".to_owned(), &false)]
+    );
     let saved = fs::read_to_string(tmp.path().join("Hive").join("settings.json")).unwrap();
     assert!(!saved.contains("other"), "{saved}");
 }

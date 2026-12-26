@@ -39,6 +39,7 @@ import { anyHardStop } from "../chrome/limitShares";
 import { overLimits, type Period, spent } from "../chrome/spendLimits";
 import { ComposerGrip } from "./ComposerGrip";
 import { MessageJumps } from "./Jumps";
+import { FoldSwitch } from "./ToolFold";
 import { listEdit, type ListEdit } from "./lists";
 import { onWay } from "./live";
 import { holders, isChatSession } from "../chats";
@@ -984,6 +985,7 @@ export function Composer({ session }: { session: string }) {
                 ))}
               </select>
             </Tip>
+            <FoldSwitch session={session} />
             <span className="composer-readout mono">{readout}</span>
             {busy && (
               <button type="button" className="button" onClick={() => interrupt(session)}>

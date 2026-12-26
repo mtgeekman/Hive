@@ -11,7 +11,7 @@ import { createFake, type Fake } from "./fake";
 import type { Item, ReplyBlock, SessionPage, ToolCall } from "./generated/core";
 import { setIpc } from "./ipc";
 import { useHive } from "./store";
-import { findTile } from "./testTiles";
+import { findTile, showEveryCall } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
@@ -20,6 +20,7 @@ beforeEach(() => {
   useHive.setState(initial, true);
   fake = createFake({ now: Date.now() });
   setIpc(fake);
+  showEveryCall(fake);
 });
 
 afterEach(() => cleanup());

@@ -188,6 +188,8 @@ export interface Ipc {
   /** Whether the Tasks pane shows finished phases (7b.34). */
   setTasksFinishedShown(shown: boolean): Promise<Settings>;
   setShowThinking(show: boolean): Promise<Settings>;
+  setToolFolds(project: string, session: string, fold: boolean): Promise<Settings>;
+  setShowHiveMessages(show: boolean): Promise<Settings>;
   setCompactBanner(on: boolean): Promise<Settings>;
   setPromptSuggestions(on: boolean): Promise<Settings>;
   setAutoCompact(auto: AutoCompact): Promise<Settings>;
@@ -603,6 +605,8 @@ export const tauriIpc: Ipc = {
   setSubprojectsHidden: (key, hidden) => invoke("set_subprojects_hidden", { key, hidden }),
   setTasksFinishedShown: (shown) => invoke("set_tasks_finished_shown", { shown }),
   setShowThinking: (show) => invoke("set_show_thinking", { show }),
+  setToolFolds: (project, session, fold) => invoke("set_tool_folds", { project, session, fold }),
+  setShowHiveMessages: (show) => invoke("set_show_hive_messages", { show }),
   setCompactBanner: (on) => invoke("set_compact_banner", { on }),
   setPromptSuggestions: (on) => invoke("set_prompt_suggestions", { on }),
   setAutoCompact: (auto) => invoke("set_auto_compact", { auto }),

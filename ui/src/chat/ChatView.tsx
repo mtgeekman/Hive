@@ -30,6 +30,7 @@ import { SearchBar } from "./Search";
 import { Sheet } from "./Sheet";
 import { GroupTabs } from "./GroupTabs";
 import { Tabs } from "./Tabs";
+import { foldsIn } from "./folds";
 import { Transcript } from "./Transcript";
 import { ActiveAgents, useRunningAgents } from "./ActiveAgents";
 import { TerminalDock } from "../terminal/TerminalDock";
@@ -194,6 +195,7 @@ export function ChatView() {
   const overview = useHive((s) => s.overview);
   const sessions = useHive((s) => s.sessions);
   const drafts = useHive((s) => s.drafts);
+  const folds = useHive((s) => view.kind === "session" && foldsIn(s.settings, view.project, view.session));
   const facts = useHive((s) => (view.kind === "session" ? s.facts[view.session] : undefined));
   const back = useHive((s) => s.back);
   const backTo = useHive((s) => s.backTo);
@@ -356,7 +358,7 @@ export function ChatView() {
             {state?.error && <div className="chat-error">{state.error}</div>}
             {state?.loading && state.items.length === 0 && <p className="chat-opening">Opening…</p>}
             <div className="chat-body">
-              <Transcript key={view.session} session={view.session} root={root} />
+              <Transcript key={view.session} session={view.session} root={root} folds={folds} />
               {sheet?.session === view.session && <Sheet sheet={sheet} root={root} />}
               {!chat && <NotesPanel project={view.project} name={name} />}
               <ContextDialog session={view.session} />

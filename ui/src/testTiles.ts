@@ -3,6 +3,7 @@
 // search by accessible name alone finds both; this one keeps to the tiles.
 
 import { act, screen, waitFor } from "@testing-library/react";
+import type { Fake } from "./fake";
 import { useHive } from "./store";
 
 /** The tile of the project named `name`, which must show now. */
@@ -27,4 +28,9 @@ export function markRunning(session: string) {
       },
     })),
   );
+}
+
+/** Shows every tool call of the project named `name` in a row of its own, as before 7b.51's folding. */
+export function showEveryCall(fake: Fake, name = "atlas") {
+  fake.settingsState = { ...fake.settingsState, toolFolds: { projects: { [`E:\\dev\\${name}`]: false }, sessions: {} } };
 }

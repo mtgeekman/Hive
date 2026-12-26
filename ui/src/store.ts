@@ -180,6 +180,8 @@ const NO_SETTINGS: Settings = {
   railRecent: { on: false, days: 7 },
   agentsUnasked: {},
   showThinking: false,
+  toolFolds: { projects: {}, sessions: {} },
+  showHiveMessages: false,
   compactBanner: false,
   promptSuggestions: false,
   autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },
@@ -779,6 +781,9 @@ export type HiveStore = {
   setTasksFinishedShown(shown: boolean): void;
   /** Shows a local model's reasoning as it streams, or the Thinking row (7b.31); kept in settings. */
   setShowThinking(show: boolean): void;
+  /** Folds runs of tool calls in a session, and in its project's sessions not picked in (7b.51). */
+  setToolFolds(project: string, session: string, fold: boolean): void;
+  setShowHiveMessages(show: boolean): void;
   /** The compact banner's switch in Settings (7b.45). */
   setCompactBanner(on: boolean): void;
   /** One of the features' switches in Settings (7b.45, t552), for the sessions that start next. */
@@ -2976,6 +2981,22 @@ export const useHive = create<HiveStore>()((set, get) => {
       // As the rail: it holds for this run even when it cannot be saved.
       ipc()
         .setShowThinking(show)
+        .catch(() => undefined);
+    },
+    setToolFolds(project, session, fold) {
+      const was = get().settings?.toolFolds;
+      pick({ toolFolds: { projects: { ...was?.projects, [project]: fold }, sessions: { ...was?.sessions, [session]: fold } } });
+      // Each group opened or closed by hand starts over, so the switch folds them all.
+      const groups = rowKey(session, "fold:");
+      set({ expanded: Object.fromEntries(Object.entries(get().expanded).filter(([key]) => !key.startsWith(groups))) });
+      ipc()
+        .setToolFolds(project, session, fold)
+        .catch(() => undefined);
+    },
+    setShowHiveMessages(show) {
+      pick({ showHiveMessages: show });
+      ipc()
+        .setShowHiveMessages(show)
         .catch(() => undefined);
     },
     setSubprojectsHidden(key, hidden) {
