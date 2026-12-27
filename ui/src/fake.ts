@@ -8,6 +8,7 @@ import { NO_LIMITS } from "./chrome/limitShares";
 import { setKey } from "./focus/sets";
 import { MODES } from "./chat/live";
 import type {
+  InboxMessage,
   CallRecord,
   ElicitReply,
   HomeInfo,
@@ -201,6 +202,12 @@ export type Fake = Ipc & {
   tasksState: FakeTasks;
   /** A session's task tool changing `project`'s list, as the engine sends it. */
   emitTasks(project: string, list: TaskList): void;
+  /** The messages sessions left, open and closed (7b.52). */
+  inboxState: InboxMessage[];
+  /** A session leaves the user this message. */
+  leaveMessage(message: InboxMessage): void;
+  /** Where a session's chat stood when a message was left, for locateTime. */
+  timePlace: LinePlace | null;
   /** Each project folder's origin remote as its web page, for the repository Suggest (item 204). */
   origins: Record<string, string>;
   /** What the preview's Markdown view reads from a page (7b.47); null as a tab with no page. */
@@ -693,6 +700,8 @@ export function createFake(options: FakeOptions = {}): Fake {
   const viewportHandlers = new Set<(e: { project: string; tab: number; size: { width: number; height: number } | null }) => void>();
   const notesHandlers = new Set<(e: NotesChanged) => void>();
   const tasksHandlers = new Set<(e: TasksChanged) => void>();
+  const inboxHandlers = new Set<(open: InboxMessage[]) => void>();
+  const openInbox = () => structuredClone(fake.inboxState.filter((m) => m.standing === "open").sort((a, b) => b.atMs - a.atMs));
   const linkHandlers = new Set<(e: null) => void>();
   /** A hive:// link read and placed as core does: the project whose tile lists its session. */
   const readLink = (text: string): Followed => {
@@ -848,7 +857,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       promptSuggestions: false,
       autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },
       autoCompactions: {},
-      features: { notes: true, commands: true, git: true, preview: true },
+      features: { notes: true, commands: true, git: true, preview: true, inbox: true },
       chatFont: null,
       chatFontSize: null,
       chatGround: null,
@@ -906,6 +915,12 @@ export function createFake(options: FakeOptions = {}): Fake {
     redirects: {},
     notesState: {},
     tasksState: fakeTasks(),
+    inboxState: [],
+    timePlace: null,
+    leaveMessage(message) {
+      fake.inboxState = [...fake.inboxState.filter((m) => m.id !== message.id), message];
+      inboxHandlers.forEach((h) => h(openInbox()));
+    },
     emitTasks(project, list) {
       tasksHandlers.forEach((h) => h({ project, list: structuredClone(list) }));
     },
@@ -1420,6 +1435,23 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`tasks ${key}`);
       return structuredClone(fake.tasksState.lists[key] ?? { phases: [], sessionsActivate: false });
     },
+    async inbox() {
+      return openInbox();
+    },
+    async readInbox() {
+      fake.calls.push("readInbox");
+      fake.inboxState = fake.inboxState.map((m) => ({ ...m, read: true }));
+      return openInbox();
+    },
+    async closeInbox(id, answered) {
+      fake.calls.push(`closeInbox ${id} ${answered}`);
+      fake.inboxState = fake.inboxState.map((m) => (m.id === id ? { ...m, standing: answered ? ("answered" as const) : ("dismissed" as const) } : m));
+      return openInbox();
+    },
+    async locateTime(session, atMs) {
+      fake.calls.push(`locateTime ${session} ${atMs}`);
+      return fake.timePlace;
+    },
     async taskCounts() {
       fake.calls.push("taskCounts");
       const counts: Record<string, OpenCount> = {};
@@ -1912,6 +1944,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     },
     onNotes: (handler) => listener(notesHandlers, handler),
     onTasks: (handler) => listener(tasksHandlers, handler),
+    onInbox: (handler) => listener(inboxHandlers, handler),
     onLink: (handler) => listener(linkHandlers, () => handler()),
     links: [],
     follow(text) {

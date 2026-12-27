@@ -910,6 +910,26 @@ sessionsActivate: boolean, };
 
 export type OpenCount = { phases: number, tasks: number, };
 
+export type Standing = "open" | "answered" | "dismissed";
+
+export type InboxMessage = { id: string, 
+/**
+ * The key of the project the session is in, or of its chat folder.
+ */
+project: string, session: string, title: string, text: string, 
+/**
+ * The session would like an answer; it did not wait for one.
+ */
+wantsAnswer: boolean, 
+/**
+ * When it was left, or last changed by the session.
+ */
+atMs: number, 
+/**
+ * The user has seen it as it now reads.
+ */
+read: boolean, standing: Standing, };
+
 export type HomeInfo = { kind: HomeKind, data: string, 
 /**
  * The folder Make portable would make; none when it is not offered (portable already, or
@@ -1839,7 +1859,7 @@ export type ToolFolds = { projects: { [key in string]: boolean }, sessions: { [k
 
 export type Holder = "claude" | "codex" | "antigravity" | "chat" | "agent";
 
-export type ToolSwitch = "preview" | "notes" | "commands" | "tasks";
+export type ToolSwitch = "preview" | "notes" | "commands" | "tasks" | "inbox";
 
 export type ToolEntry = { name: string, 
 /**
@@ -1937,7 +1957,11 @@ git: boolean,
 /**
  * The preview pane, and the preview tool server.
  */
-preview: boolean, };
+preview: boolean, 
+/**
+ * The messages sessions leave the user (7b.52), and the tool that leaves them.
+ */
+inbox: boolean, };
 
 export type PeriodSpend = { points: Array<SpendPoint>, 
 /**

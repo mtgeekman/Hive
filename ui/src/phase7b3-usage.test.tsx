@@ -45,7 +45,7 @@ async function start(settings: Pick<Settings, "version" | "timelineZoom" | "plan
     promptSuggestions: false,
     autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },
     autoCompactions: {},
-    features: { notes: true, commands: true, git: true, preview: true },
+    features: { notes: true, commands: true, git: true, preview: true, inbox: true },
     showThinking: false,
     toolFolds: { projects: {}, sessions: {} },
     showHiveMessages: false,

@@ -22,7 +22,7 @@ function web(host: string, path: string): string {
   url.pathname = path;
   return url.toString();
 }
-const ALL = { notes: true, commands: true, git: true, preview: true };
+const ALL = { notes: true, commands: true, git: true, preview: true, inbox: true };
 let made: ReturnType<typeof createFake>;
 const fake = () => made;
 

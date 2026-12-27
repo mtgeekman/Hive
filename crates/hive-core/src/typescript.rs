@@ -91,6 +91,8 @@ pub fn typescript() -> String {
         ProjectNotes::decl(&cfg),
         TaskList::decl(&cfg),
         OpenCount::decl(&cfg),
+        crate::inbox::Standing::decl(&cfg),
+        crate::inbox::InboxMessage::decl(&cfg),
         HomeInfo::decl(&cfg),
         HomeKind::decl(&cfg),
         Phase::decl(&cfg),

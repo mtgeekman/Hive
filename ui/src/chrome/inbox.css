@@ -1,0 +1,156 @@
+/* The messages sessions left the user (7b.52): the header's button and the pane beside the view. */
+
+.chip.inbox-trigger {
+  cursor: pointer;
+}
+
+.chip.inbox-trigger[aria-pressed="true"] {
+  border-color: var(--text-faint);
+}
+
+.chip.inbox-trigger.unread {
+  background: var(--honey-ground);
+  border-color: var(--honey-edge);
+  color: var(--honey-text);
+}
+
+.chip.inbox-trigger .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--honey);
+}
+
+.inbox-pane {
+  flex: 0 0 clamp(280px, 28vw, 400px);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border-left: 1px solid var(--hairline);
+  background: var(--panel);
+}
+
+.inbox-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 16px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.inbox-head h2 {
+  margin: 0;
+  font-family: var(--font-label);
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.inbox-pane > .notes-problem,
+.inbox-empty {
+  margin: 14px 16px;
+}
+
+.inbox-empty {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.inbox-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  list-style: none;
+}
+
+.inbox-message {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--card-edge);
+  border-radius: 10px;
+}
+
+.inbox-message.unread {
+  border-color: var(--honey-edge);
+}
+
+.inbox-from {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-faint);
+}
+
+.inbox-project {
+  flex: none;
+  max-width: 50%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.inbox-session {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.inbox-message h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.inbox-text {
+  margin: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.inbox-wants {
+  margin: 0;
+  font-size: 12px;
+  color: var(--honey-text);
+}
+
+.inbox-message textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  padding: 8px 10px;
+  background: var(--ground);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+}
+
+.inbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.tile-messages,
+.rail-meta.messages {
+  color: var(--honey-text);
+}

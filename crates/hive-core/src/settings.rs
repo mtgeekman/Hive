@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 40;
+pub const SETTINGS_VERSION: u32 = 41;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -636,6 +636,8 @@ pub struct Features {
     pub git: bool,
     /// The preview pane, and the preview tool server.
     pub preview: bool,
+    /// The messages sessions leave the user (7b.52), and the tool that leaves them.
+    pub inbox: bool,
 }
 
 impl Default for Features {
@@ -645,6 +647,7 @@ impl Default for Features {
             commands: true,
             git: true,
             preview: true,
+            inbox: true,
         }
     }
 }
@@ -1043,7 +1046,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 40);
+        assert_eq!(SETTINGS_VERSION, 41);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

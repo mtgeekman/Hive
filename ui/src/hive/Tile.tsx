@@ -23,6 +23,8 @@ type Props = {
   now: number;
   lifted: boolean;
   waiting: boolean;
+  /** How many messages its sessions, its sub-projects' included, left the user (7b.52). */
+  messages: number;
   /** Pinned to the top of the chat's rail. */
   pinned: boolean;
   flash: boolean;
@@ -51,7 +53,7 @@ function plural(n: number, one: string, many: string): string {
 }
 
 /** One project's hex, drawn as a rim hex with an inset fill hex, as on the canvas. */
-export const Tile = memo(function Tile({ tile, subs, subsWaiting, now, lifted, waiting, pinned, flash, dragging, handlers }: Props) {
+export const Tile = memo(function Tile({ tile, subs, subsWaiting, now, lifted, waiting, messages, pinned, flash, dragging, handlers }: Props) {
   const f = freshness(tile.lastActiveMs, now);
   const colors = tint(tile.hue, f, lifted);
   const meta = f > 0.3 ? "#b4becb" : "var(--text-faint)";
@@ -62,6 +64,7 @@ export const Tile = memo(function Tile({ tile, subs, subsWaiting, now, lifted, w
     `${tile.name}, active ${when}` +
     (tile.live > 0 ? `, ${plural(tile.live, "live session", "live sessions")}` : "") +
     (waiting ? ", needs your input" : subWaits ? ", a sub-project needs your input" : "") +
+    (messages > 0 ? `, ${plural(messages, "message", "messages")} for you` : "") +
     (pinned ? ", pinned" : "") +
     (subs && subs.length > 0 ? `, holding ${subs.map((s) => s.name).join(", ")}` : "") +
     ". Enter opens the latest session; Shift and the arrow keys move the tile.";
@@ -106,9 +109,13 @@ export const Tile = memo(function Tile({ tile, subs, subsWaiting, now, lifted, w
             {subs.length > 2 && <span className="tile-sub more">+{subs.length - 2}</span>}
           </span>
         )}
-        <span className="tile-ago" style={{ color: meta }}>
-          {when}
-        </span>
+        {messages > 0 ? (
+          <span className="tile-ago tile-messages">{plural(messages, "message", "messages")}</span>
+        ) : (
+          <span className="tile-ago" style={{ color: meta }}>
+            {when}
+          </span>
+        )}
         {tile.live > 0 && (
           <span className="tile-state live" title={tile.unsaved > 0 ? unsavedWords(tile.unsaved) : undefined}>
             <span className={`live-dot${tile.busy > 0 ? " pulse" : ""}`} />

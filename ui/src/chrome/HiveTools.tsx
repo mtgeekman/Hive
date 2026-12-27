@@ -22,6 +22,7 @@ const SWITCH: Record<ToolSwitch, string> = {
   notes: "Notes",
   commands: "Commands",
   tasks: "Task lists",
+  inbox: "Messages from sessions",
 };
 
 const ASKS: Record<Asks, string | null> = { never: null, sometimes: "Asks sometimes", always: "Always asks" };

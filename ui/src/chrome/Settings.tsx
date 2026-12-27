@@ -799,6 +799,7 @@ const FEATURE_ROWS: readonly [keyof FeatureSet, string][] = [
   ["commands", "Commands"],
   ["git", "Git"],
   ["preview", "Preview"],
+  ["inbox", "Messages from sessions"],
 ];
 
 /** How a session's conversation reads: its font, size, background and width. */

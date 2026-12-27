@@ -1,6 +1,7 @@
 import { Tip } from "./Tip";
 import { useHive } from "../store";
 import { authChip } from "./auth";
+import { InboxButton } from "./Inbox";
 import { AgyUsageBars, CodexUsageBars, Usage } from "./Usage";
 
 function Logo() {
@@ -76,6 +77,7 @@ export function Header() {
             </button>
           </Tip>
         )}
+        <InboxButton />
         <Usage />
         <CodexUsageBars />
         <AgyUsageBars />

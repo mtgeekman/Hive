@@ -85,6 +85,8 @@ pub struct Served {
     pub notes: bool,
     /// The command tools: the commands are on in Settings (7b.45).
     pub commands: bool,
+    /// The message for the user: on in Settings, and never an agent's (7b.52).
+    pub inbox: bool,
 }
 
 impl Served {
@@ -93,6 +95,7 @@ impl Served {
         agents: true,
         notes: true,
         commands: true,
+        inbox: true,
     };
 }
 
@@ -120,6 +123,8 @@ pub enum ProjectTool {
     Run(crate::agent_runs::AgentRunCall),
     /// `usage_limits` (7b.51), on the engine named or the session's own.
     Limits(Option<crate::usage_limits::LimitsOf>),
+    /// `message_user` (7b.52): it runs at once, with no card.
+    Inbox(crate::inbox::Post),
     /// A call on the project's task list (7b.33): it runs at once, with no card.
     Task(crate::tasks::TaskCall),
     ReadNotes,
@@ -241,20 +246,44 @@ const CHAT_INSTRUCTIONS: &str = "These tools work on the user's global instructi
 /// proposals, and what reading them needs. Each call is refused a project's file
 /// ([`chat_target_problem`]). Notes, links, commands, tasks, agent runs and the highlight tools are
 /// left out: a chat has no project, and the editor a highlight is in may be a project's.
-pub const CHAT_TOOLS: [&str; 6] = [
+pub const CHAT_TOOLS: [&str; 7] = [
     "list_skills",
     "list_agents",
     "outline_instructions",
     "read_instructions",
     "propose_instructions",
     crate::usage_limits::TOOL,
+    crate::inbox::TOOL,
 ];
+
+/// Why a session is served no [`crate::inbox::TOOL`].
+pub const NO_INBOX: &str = "message_user is not served: the messages are off in Hive's Settings, or \
+    this session is an agent, whose messages go to the session that started it.";
 
 const CHAT: Server<'static, ProjectTool> = Server {
     name: SERVER,
     instructions: CHAT_INSTRUCTIONS,
     tools: &chat_tools,
     read: &chat_tool,
+};
+
+/// [`CHAT`] with the messages for the user off in Settings (7b.52).
+const CHAT_NO_INBOX: Server<'static, ProjectTool> = Server {
+    name: SERVER,
+    instructions: CHAT_INSTRUCTIONS,
+    tools: &|| {
+        let mut all = chat_tools();
+        if let Some(list) = all.as_array_mut() {
+            list.retain(|t| t["name"] != crate::inbox::TOOL);
+        }
+        all
+    },
+    read: &|name, args| {
+        if name == crate::inbox::TOOL {
+            return Err(NO_INBOX.into());
+        }
+        chat_tool(name, args)
+    },
 };
 
 fn chat_tools() -> Value {
@@ -302,15 +331,19 @@ fn chat_target_problem(name: &str, args: &Value) -> Option<String> {
 /// review finding 2), else those `served` names.
 pub fn codex_tools_for(served: Served, chat: bool) -> Value {
     if chat {
-        host_server::codex_namespace(&CHAT, CHAT_INSTRUCTIONS)
+        let server = if served.inbox { &CHAT } else { &CHAT_NO_INBOX };
+        host_server::codex_namespace(server, CHAT_INSTRUCTIONS)
     } else {
         codex_tools(served)
     }
 }
 
 /// Reads one message from a chat's session (7b.40).
-pub fn handle_chat(message: &Value) -> Handled {
-    host_server::handle(message, &CHAT)
+pub fn handle_chat(message: &Value, inbox: bool) -> Handled {
+    if inbox {
+        return host_server::handle(message, &CHAT);
+    }
+    host_server::handle(message, &CHAT_NO_INBOX)
 }
 
 /// Reads one message from the CLI, every tool served.
@@ -358,6 +391,7 @@ fn tools_served(served: Served) -> Value {
                 && (served.agents || !crate::agent_runs::TOOLS.contains(&name))
                 && (served.notes || !NOTES_TOOLS.contains(&name))
                 && (served.commands || !COMMAND_TOOLS.contains(&name))
+                && (served.inbox || name != crate::inbox::TOOL)
         });
     }
     all
@@ -386,6 +420,9 @@ fn tool_served(served: Served, name: &str, args: &Value) -> Result<ProjectTool, 
         return Err(format!(
             "{name} is not served: the commands are off in Hive's Settings."
         ));
+    }
+    if !served.inbox && name == crate::inbox::TOOL {
+        return Err(NO_INBOX.into());
     }
     tool(name, args)
 }
@@ -419,6 +456,9 @@ fn tool(name: &str, args: &Value) -> Result<ProjectTool, String> {
     }
     if name == crate::usage_limits::TOOL {
         return crate::usage_limits::read_call(args).map(ProjectTool::Limits);
+    }
+    if name == crate::inbox::TOOL {
+        return crate::inbox::read_call(args).map(ProjectTool::Inbox);
     }
     let text = |key: &str| {
         args.get(key)
@@ -991,6 +1031,7 @@ fn tools() -> Value {
     }
     if let Some(list) = all.as_array_mut() {
         list.push(crate::usage_limits::tool());
+        list.push(crate::inbox::tool());
         list.extend(crate::agent_runs::tools());
         list.extend(crate::tasks::tools());
     }
@@ -1103,6 +1144,8 @@ mod tests {
                 "replace_highlighted",
                 // 7b.51.
                 "usage_limits",
+                // 7b.52.
+                "message_user",
                 // The agent tools (item 264).
                 "list_agent_models",
                 "start_agent",
@@ -1991,7 +2034,7 @@ mod tests {
     fn a_chat_is_served_the_global_proposals_only() {
         let list = json!({"method": "tools/list", "jsonrpc": "2.0", "id": 1});
         let init = json!({"method": "initialize", "jsonrpc": "2.0", "id": 0, "params": {}});
-        let Handled::Reply(listed) = handle_chat(&list) else {
+        let Handled::Reply(listed) = handle_chat(&list, true) else {
             panic!("a list is a reply")
         };
         let names: Vec<&str> = listed["result"]["tools"]
@@ -2001,14 +2044,15 @@ mod tests {
             .map(|t| t["name"].as_str().unwrap())
             .collect();
         assert_eq!(names, CHAT_TOOLS);
-        let Handled::Reply(told) = handle_chat(&init) else {
+        let Handled::Reply(told) = handle_chat(&init, true) else {
             panic!("initialize is a reply")
         };
         let told = told["result"]["instructions"].as_str().unwrap();
         assert!(told.contains("belongs to no project"), "{told}");
         let call = |name: &str, args: Value| {
-            handle_chat(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
-                "params": {"name": name, "arguments": args}}))
+            let message = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                "params": {"name": name, "arguments": args}});
+            handle_chat(&message, true)
         };
         let refused = |handled: Handled| match handled {
             Handled::Reply(v) => v["result"]["content"][0]["text"]

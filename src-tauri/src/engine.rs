@@ -34,6 +34,8 @@ pub const CONTEXT_EVENT: &str = "context-usage";
 pub const NOTES_EVENT: &str = "notes-changed";
 /// A session's tool changed a project's task list (7b.33).
 pub const TASKS_EVENT: &str = "tasks-changed";
+/// A session left the user a message, or changed one (7b.52): the open ones now.
+pub const INBOX_EVENT: &str = "inbox-changed";
 /// The user accepted a session's change to a CLAUDE.md (item 161): the editor's text, unsaved.
 pub const CLAUDE_MD_EVENT: &str = "claude-md-edit";
 pub const SKILL_EVENT: &str = "skill-edit";
@@ -358,16 +360,12 @@ pub async fn forward(
 ) {
     let (keep, usages) = mpsc::unbounded_channel();
     tauri::async_runtime::spawn(keep_usage(app.clone(), hive.clone(), usages));
-    let mut waiting = 0;
     while let Some(update) = updates.recv().await {
         match update {
             Update::State(state) => {
                 let _ = app.emit(LIVE_EVENT, &*state);
                 let now = hive.engine().needing_you();
-                if now != waiting {
-                    attention(&app, waiting, now);
-                    waiting = now;
-                }
+                attention(&app, |held| held.waiting = now);
             }
             Update::Text(delta) => {
                 let _ = app.emit(TEXT_EVENT, delta);
@@ -488,6 +486,10 @@ pub async fn forward(
             }
             Update::Notes { project, notes } => {
                 let _ = app.emit(NOTES_EVENT, NotesChanged { project, notes });
+            }
+            Update::Inbox(open) => {
+                count_inbox(&app, &open);
+                let _ = app.emit(INBOX_EVENT, open);
             }
             Update::Tasks { project, list } => {
                 let _ = app.emit(TASKS_EVENT, TasksChanged { project, list });
@@ -658,26 +660,77 @@ async fn read_growth(app: &AppHandle, hive: &Arc<Hive>, session: String) {
     );
 }
 
-/// Flashes the taskbar button when more sessions wait than did and the window is in the
-/// background, and keeps the badge on the button while any waits.
-fn attention(app: &AppHandle, before: u32, now: u32) {
+/// What the taskbar button asks the user for.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct Asking {
+    /// The sessions waiting on the user.
+    waiting: u32,
+    /// The messages sessions left that the user has not read (7b.52).
+    unread: u32,
+}
+
+impl Asking {
+    fn total(self) -> u32 {
+        self.waiting + self.unread
+    }
+
+    /// The badge's words, for a screen reader.
+    fn words(self) -> String {
+        let sessions = match self.waiting {
+            0 => None,
+            1 => Some("1 session needs you".to_owned()),
+            n => Some(format!("{n} sessions need you")),
+        };
+        let messages = match self.unread {
+            0 => None,
+            1 => Some("1 unread message".to_owned()),
+            n => Some(format!("{n} unread messages")),
+        };
+        [sessions, messages]
+            .into_iter()
+            .flatten()
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+}
+
+static ASKING: Mutex<Asking> = Mutex::new(Asking {
+    waiting: 0,
+    unread: 0,
+});
+
+/// Counts the unread of the messages now open, for the taskbar (7b.52).
+pub fn count_inbox(app: &AppHandle, open: &[hive_core::inbox::InboxMessage]) {
+    let unread = open.iter().filter(|m| !m.read).count() as u32;
+    attention(app, |held| held.unread = unread);
+}
+
+/// Flashes the taskbar button when there is more for the user than there was and the window is in
+/// the background, and keeps the badge on the button while there is anything.
+fn attention(app: &AppHandle, change: impl FnOnce(&mut Asking)) {
+    let (before, now) = {
+        let mut held = lock(&ASKING);
+        let before = *held;
+        change(&mut held);
+        (before, *held)
+    };
+    if now == before {
+        return;
+    }
     let Some(window) = app.get_window("main") else {
         return;
     };
-    if now > before && !window.is_focused().unwrap_or(false) {
+    if now.total() > before.total() && !window.is_focused().unwrap_or(false) {
         let _ = window.request_user_attention(Some(UserAttentionType::Informational));
     }
-    if now == 0 {
+    if now.total() == 0 {
         let _ = window.request_user_attention(None);
     }
-    let description = match now {
-        0 => String::new(),
-        1 => "1 session needs you".to_owned(),
-        n => format!("{n} sessions need you"),
-    };
     tauri::async_runtime::spawn_blocking(move || {
+        // As it is by now, so of two changes at once the later is what stays.
+        let now = *lock(&ASKING);
         // The badge is a convenience; a taskbar that refuses it changes nothing else.
-        if let Err(e) = hive_platform::set_badge(&window, now, &description) {
+        if let Err(e) = hive_platform::set_badge(&window, now.total(), &now.words()) {
             eprintln!("hive: the taskbar badge was not set: {e}");
         }
     });
@@ -685,7 +738,22 @@ fn attention(app: &AppHandle, before: u32, now: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::Follows;
+    use super::{Asking, Follows};
+
+    #[test]
+    fn the_badge_counts_and_names_sessions_and_messages() {
+        let say = |waiting, unread| {
+            let asking = Asking { waiting, unread };
+            (asking.total(), asking.words())
+        };
+        assert_eq!(say(0, 0), (0, String::new()));
+        assert_eq!(say(1, 0), (1, "1 session needs you".into()));
+        assert_eq!(
+            say(2, 1),
+            (3, "2 sessions need you, 1 unread message".into())
+        );
+        assert_eq!(say(0, 3), (3, "3 unread messages".into()));
+    }
 
     #[test]
     fn one_read_at_a_time_for_a_session_and_others_are_free() {

@@ -212,6 +212,7 @@ fn with_the_task_lists_off_the_server_lists_no_task_tools() {
         agents: true,
         notes: true,
         commands: true,
+        inbox: true,
     })
     .to_string();
     assert!(

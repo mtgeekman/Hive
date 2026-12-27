@@ -9,6 +9,7 @@ import {
   type PointerEvent,
 } from "react";
 import type { Cell, Region, Tile as TileData } from "../generated/core";
+import { byProject } from "../chrome/inboxCounts";
 import { useNow } from "../clock";
 import { previewCovered, useHive } from "../store";
 import { type Camera, fit, toScreen, toWorld, visible, zoomAt, ZOOM_STEP } from "./camera";
@@ -130,6 +131,8 @@ export function HiveView({ active }: { active: boolean }) {
   // A sub-project waiting on the user glows on its project's tile too (7b.19 review 3), which
   // says so in its own words (the re-review: Enter opens the project's own session).
   const waitingSubs = waitingProjects;
+  const inbox = useHive((s) => s.inbox);
+  const messages = useMemo(() => byProject(inbox), [inbox]);
   const waitingSessions = useMemo(() => new Set(waiting.map((w) => w.session)), [waiting]);
   const notes = useHive((s) => s.notes);
   const pinnedList = useHive((s) => s.overview?.pinned);
@@ -703,6 +706,7 @@ export function HiveView({ active }: { active: boolean }) {
               now={now}
               lifted={(hover === tile.key || railHover === tile.key) && !dragging}
               waiting={waitingProjects.has(tile.key)}
+              messages={[tile, ...(subs.get(tile.key) ?? [])].reduce((n, t) => n + (messages.get(t.key) ?? 0), 0)}
               pinned={pinnedProjects.has(tile.key)}
               flash={flash === tile.key}
               dragging={dragging === tile.key || settling.has(tile.key)}

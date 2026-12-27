@@ -279,6 +279,7 @@ impl Rig {
                 | Update::Tasks { .. }
                 | Update::LimitsAsked { .. }
                 | Update::LimitsDue(_)
+                | Update::Inbox(_)
                 | Update::CodexUsage(_)
                 | Update::CodexModels(_)
                 | Update::AgentFolder { .. }

@@ -5,6 +5,8 @@
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type {
+  InboxMessage,
+  LinePlace,
   AgyChoices,
   AutoCompact,
   RailRecent,
@@ -200,6 +202,14 @@ export interface Ipc {
   tasks(key: string): Promise<TaskList>;
   /** How many items are still to do in each project's list that has any. */
   taskCounts(): Promise<Record<string, OpenCount>>;
+  /** The messages sessions left the user (7b.52): the open ones, newest first; so each answers. */
+  inbox(): Promise<InboxMessage[]>;
+  /** The pane is in front of the user: every open one is read. */
+  readInbox(): Promise<InboxMessage[]>;
+  /** The user answered or dismissed one. */
+  closeInbox(id: string, answered: boolean): Promise<InboxMessage[]>;
+  /** Where an open session's chat stood at a time, for a message's place in it. */
+  locateTime(session: string, atMs: number): Promise<LinePlace | null>;
   /** The user's change to a project's task list: the list after it. */
   changeTasks(key: string, change: UserChange): Promise<TaskList>;
   /** Replaces a project's notes and wiki link (empty for none); refused for a link that is not http or https. */
@@ -433,6 +443,8 @@ export interface Ipc {
   onNotes(handler: (change: NotesChanged) => void): Promise<Unsubscribe>;
   /** A session's task tool changed a project's list (7b.33). */
   onTasks(handler: (change: TasksChanged) => void): Promise<Unsubscribe>;
+  /** A session left the user a message, or changed one (7b.52): the open ones now. */
+  onInbox(handler: (open: InboxMessage[]) => void): Promise<Unsubscribe>;
   /** The user accepted a session's change to a CLAUDE.md: the text the editor is to hold, unsaved. */
   onClaudeMdEdit(handler: (edit: { project: string; file: ClaudeMdKind; text: string }) => void): Promise<Unsubscribe>;
   onSkillEdit(handler: (edit: { project: string; file: SkillFile; text: string }) => void): Promise<Unsubscribe>;
@@ -512,7 +524,7 @@ export interface Ipc {
   /** A hive:// link from the chat, read and placed as a followed one is. */
   readLink(text: string): Promise<import("./generated/core").Followed>;
   /** Where a line of an open session shows; its history is read whole first. */
-  locateLine(session: string, uuid: string): Promise<import("./generated/core").LinePlace | null>;
+  locateLine(session: string, uuid: string): Promise<LinePlace | null>;
   /** hive:// links on (the scheme's key written for this program) or off (taken away). */
   setHiveLinks(on: boolean): Promise<Settings>;
   /** The program hive:// links start, when registered. */
@@ -614,6 +626,10 @@ export const tauriIpc: Ipc = {
   notes: () => invoke("notes"),
   tasks: (key) => invoke("tasks", { key }),
   taskCounts: () => invoke("task_counts"),
+  inbox: () => invoke("inbox"),
+  readInbox: () => invoke("read_inbox"),
+  closeInbox: (id, answered) => invoke("close_inbox", { id, answered }),
+  locateTime: (session, atMs) => invoke("locate_time", { session, atMs }),
   changeTasks: (key, change) => invoke("change_tasks", { key, change }),
   setNotes: (key, text, link) => invoke("set_notes", { key, text, link }),
   setRepo: (key, repo) => invoke("set_repo", { key, repo }),
@@ -734,6 +750,7 @@ export const tauriIpc: Ipc = {
   answerElicitation: (session, requestId, reply) => invoke("answer_elicitation", { session, requestId, reply }),
   onNotes: (handler) => subscribe("notes-changed", handler),
   onTasks: (handler) => subscribe("tasks-changed", handler),
+  onInbox: (handler) => subscribe("inbox-changed", handler),
   onClaudeMdEdit: (handler) => subscribe("claude-md-edit", handler),
   onSkillEdit: (handler) => subscribe("skill-edit", handler),
   onAgentEdit: (handler) => subscribe("agent-edit", handler),

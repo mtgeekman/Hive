@@ -289,6 +289,7 @@ mod tests {
                 agents: true,
                 notes: true,
                 commands: true,
+                inbox: true,
             }),
         ] {
             let description = namespace["description"].as_str().unwrap();
@@ -334,7 +335,8 @@ mod tests {
         // 7b.35 F: the instructions cut to routing (908 and 1,803 before).
         // 7b.40: measured at 313 and 3,512.
         const CHAT_INSTRUCTIONS_MAX: usize = 350;
-        const CHAT_TOOLS_MAX: usize = 3_600;
+        // 7b.52: 500 more for message_user, as below.
+        const CHAT_TOOLS_MAX: usize = 4_100;
         let budgets: [(&str, Handler, usize, usize); 6] = [
             // 2026-12-16: an agent's message for its parent, measured at 248 and 311 (643 as Codex takes it).
             (
@@ -369,7 +371,8 @@ mod tests {
                 800,
                 // 7b.35 G: the eighteen editor tools merged into seven (19,540 before). 200 more
                 // for message_agent's answer (2026-12-16, the user's choice).
-                14_600,
+                // 500 more for message_user (7b.52, 2026-12-27, the user's choice).
+                15_100,
             ),
             (
                 "hive-project, task lists off",
@@ -381,12 +384,14 @@ mod tests {
                             agents: true,
                             notes: true,
                             commands: true,
+                            inbox: true,
                         },
                     ))
                 },
                 600,
                 // 7b.35 G, as above (16,585 before); 200 more for message_agent's answer.
-                11_600,
+                // And 500 for message_user, as above.
+                12_100,
             ),
             (
                 // 7b.35 H: the task lists off, and nothing to run an agent on.
@@ -399,16 +404,18 @@ mod tests {
                             agents: false,
                             notes: true,
                             commands: true,
+                            inbox: true,
                         },
                     ))
                 },
                 500,
-                7_600,
+                // 500 more for message_user, as above.
+                8_100,
             ),
             (
                 // 7b.40: a chat's session, the global proposals only.
                 "hive-project, chat",
-                &|m| reply(crate::project_tools::handle_chat(m)),
+                &|m| reply(crate::project_tools::handle_chat(m, true)),
                 CHAT_INSTRUCTIONS_MAX,
                 CHAT_TOOLS_MAX,
             ),
@@ -435,7 +442,8 @@ mod tests {
                 "hive-project",
                 crate::project_tools::codex_tools(crate::project_tools::Served::ALL),
                 // 200 more for message_agent's answer (2026-12-16, the user's choice).
-                15_600,
+                // And 500 for message_user (2026-12-27).
+                16_100,
             ),
             ("hive-agent", crate::agent_tools::codex_tools(), 700),
         ] {

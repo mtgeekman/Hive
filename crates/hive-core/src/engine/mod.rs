@@ -60,6 +60,8 @@ mod phase7b4_review_tests;
 #[cfg(test)]
 mod phase7b4_tests;
 #[cfg(test)]
+mod phase7b52_tests;
+#[cfg(test)]
 mod phase7b6_review_tests;
 #[cfg(test)]
 mod phase7b6_tests;
@@ -997,6 +999,8 @@ pub enum Update {
     LimitsDue(crate::usage_limits::LimitsOf),
     /// A session called a preview tool: the shell runs it and answers.
     Preview(Box<PreviewCall>),
+    /// A session left the user a message, or changed one (7b.52): the open ones now.
+    Inbox(Vec<crate::inbox::InboxMessage>),
     /// A session's tool changed a project's task list (7b.33): the list now, for an open pane.
     Tasks {
         project: String,
@@ -1445,6 +1449,8 @@ enum Command {
     ServeNotes(crate::notes::Shared),
     /// The task lists the window state holds, for the project's task tools (7b.33).
     ServeTasks(crate::tasks::Shared),
+    /// The messages sessions leave the user, which the window state holds (7b.52).
+    ServeInbox(crate::inbox::Shared),
     /// The Settings switch for the task lists (7b.33): a process started from then on is served
     /// the task tools or not; one running keeps what it started with.
     TaskLists(bool),
@@ -1789,6 +1795,11 @@ impl Engine {
     /// the task tools on its project's list.
     pub async fn serve_tasks(&self, tasks: crate::tasks::Shared) -> Result<(), String> {
         self.call(Command::ServeTasks(tasks)).await
+    }
+
+    /// The messages sessions leave the user (7b.52), for the tool that leaves them.
+    pub async fn serve_inbox(&self, inbox: crate::inbox::Shared) -> Result<(), String> {
+        self.call(Command::ServeInbox(inbox)).await
     }
 
     /// The Settings switch for the task lists (7b.33).

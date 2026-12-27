@@ -12,6 +12,7 @@
 
 import { RailChat } from "./ChatHex";
 import { type KeyboardEvent, type MouseEvent, type PointerEvent, useEffect, useMemo, useRef, useState } from "react";
+import { byProject, messagesText } from "../chrome/inboxCounts";
 import { Tip } from "../chrome/Tip";
 import { useNow } from "../clock";
 import { RAIL_RECENT_DAYS, type RailRecent, type Tile } from "../generated/core";
@@ -75,6 +76,8 @@ export function Rail({ current = null, home = false, hidden = false }: { current
   const openProject = useHive((s) => s.openProject);
   const now = useNow();
   const waiting = useMemo(() => new Set(waitingList.map((w) => w.project)), [waitingList]);
+  const inbox = useHive((s) => s.inbox);
+  const messages = useMemo(() => byProject(inbox), [inbox]);
   const { blocks, grouped } = useMemo(() => railGroups(tiles ?? [], userGroups ?? [], regions ?? [], pinned ?? [], folded ?? []), [tiles, userGroups, regions, pinned, folded]);
   const sections = useMemo(() => railSections(ungrouped(tiles ?? [], grouped), pinned ?? [], waiting), [tiles, grouped, pinned, waiting]);
   const subs = useMemo(() => subProjects(tiles ?? []), [tiles]);
@@ -244,7 +247,8 @@ export function Rail({ current = null, home = false, hidden = false }: { current
     const live = tile.live + hidden.reduce((n, s) => n + s.live, 0);
     const busy = tile.busy + hidden.reduce((n, s) => n + s.busy, 0);
     const code = codes.get(tile.key) ?? "";
-    const state = needs ? "needs you" : live > 0 ? `${live} live` : null;
+    const left = [tile, ...hidden].reduce((n, t) => n + (messages.get(t.key) ?? 0), 0);
+    const state = needs ? "needs you" : left > 0 ? messagesText(left) : live > 0 ? `${live} live` : null;
     const label = `${tile.name}${sub ? ", a sub-project" : ""}${here ? " (current project)" : ""}${state ? `, ${state}` : ""}`;
     return (
       <Tip key={tile.key} text={open ? "" : tile.name}>
@@ -277,11 +281,11 @@ export function Rail({ current = null, home = false, hidden = false }: { current
               {code}
             </span>
           </span>
-          {(needs || live > 0) && <span className={`rail-mark${needs ? " waiting" : ""}${busy > 0 && !needs ? " pulse" : ""}`} aria-hidden="true" />}
+          {(needs || left > 0 || live > 0) && <span className={`rail-mark${needs || left > 0 ? " waiting" : ""}${busy > 0 && !needs && left === 0 ? " pulse" : ""}`} aria-hidden="true" />}
           {open && (
             <span className="rail-text" aria-hidden="true">
               <span className="rail-name">{tile.name}</span>
-              <span className={`rail-meta${needs ? " waiting" : tile.live > 0 ? " live" : ""}`} title={tile.unsaved > 0 ? unsavedWords(tile.unsaved) : undefined}>{state ?? ago(tile.lastActiveMs, now)}</span>
+              <span className={`rail-meta${needs ? " waiting" : left > 0 ? " messages" : tile.live > 0 ? " live" : ""}`} title={tile.unsaved > 0 ? unsavedWords(tile.unsaved) : undefined}>{state ?? ago(tile.lastActiveMs, now)}</span>
             </span>
           )}
         </button>

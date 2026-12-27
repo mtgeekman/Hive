@@ -15,7 +15,7 @@ import { findTile } from "./testTiles";
 
 const initial = useHive.getState();
 let fake: Fake;
-const ALL: Features = { notes: true, commands: true, git: true, preview: true };
+const ALL: Features = { notes: true, commands: true, git: true, preview: true, inbox: true };
 
 beforeEach(() => {
   useHive.setState(initial, true);

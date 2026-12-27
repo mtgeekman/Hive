@@ -4,6 +4,7 @@ import { working } from "./chat/live";
 import { HandoffDialog } from "./chat/Handoff";
 import { Banners } from "./chrome/Banners";
 import { Header } from "./chrome/Header";
+import { InboxPane } from "./chrome/Inbox";
 import { SettingsPage } from "./chrome/Settings";
 import { FocusView } from "./focus/FocusView";
 import { setKey } from "./focus/sets";
@@ -242,6 +243,7 @@ export function App() {
             <ChatView />
           </div>
         )}
+        <InboxPane />
       </div>
       {/* The chat draws its own, under the conversation (item 242). */}
       {view.kind === "focus" && <TerminalDock key={view.project} project={view.project} />}

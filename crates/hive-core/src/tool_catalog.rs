@@ -38,6 +38,8 @@ pub enum ToolSwitch {
     Commands,
     /// Features' Task lists.
     Tasks,
+    /// Features' Messages from sessions.
+    Inbox,
 }
 
 /// How often a tool asks the user.
@@ -253,6 +255,11 @@ const PROJECT: &[(&str, &str, Ask)] = &[
     ),
     LIMITS,
     (
+        crate::inbox::TOOL,
+        "Leaves you a message in the Messages pane, which stays until you reply or dismiss it.",
+        NEVER,
+    ),
+    (
         "list_agent_models",
         "Lists what an agent can run on: your model servers, Codex's and Antigravity's models.",
         NEVER,
@@ -412,6 +419,7 @@ pub fn catalog() -> Vec<ToolGroup> {
     let agents = take(&crate::agent_runs::TOOLS);
     let tasks = take(&crate::tasks::TOOLS);
     let limits = take(&[crate::usage_limits::TOOL]);
+    let inbox = take(&[crate::inbox::TOOL]);
     let mut messages = entries(
         crate::agent_tools::SERVER,
         AGENT,
@@ -441,6 +449,7 @@ pub fn catalog() -> Vec<ToolGroup> {
             ..group("Agents on other models", None, agents)
         },
         group("Task list", Some(ToolSwitch::Tasks), tasks),
+        group("Messages to you", Some(ToolSwitch::Inbox), inbox),
         group("Usage limits", None, limits),
         ToolGroup {
             note: Some(
@@ -482,7 +491,7 @@ mod tests {
         let all: Vec<ToolEntry> = catalog().into_iter().flat_map(|s| s.tools).collect();
         assert_eq!(
             all.len(),
-            39,
+            40,
             "usage_limits, on two servers, is listed once"
         );
         for tool in &all {
@@ -553,6 +562,7 @@ mod tests {
             ("CLAUDE.md, skills and agent files", 7, 0, 2),
             ("Agents on other models", 6, 1, 0),
             ("Task list", 5, 1, 0),
+            ("Messages to you", 1, 0, 0),
             ("Usage limits", 1, 0, 0),
             ("An agent's message to its parent", 1, 0, 0),
         ]

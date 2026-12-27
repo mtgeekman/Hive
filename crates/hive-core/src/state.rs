@@ -137,6 +137,7 @@ pub struct ForEngine {
     usage_readings: crate::usage_limits::Readings,
     notes: notes::Shared,
     tasks: crate::tasks::Shared,
+    inbox: crate::inbox::Shared,
     task_lists: bool,
     features: crate::settings::Features,
     editors: crate::claude_md::Editors,
@@ -210,6 +211,11 @@ impl ForEngine {
         if let Err(e) = engine.serve_tasks(self.tasks).await {
             problems.push(format!(
                 "the task lists were not given to the engine, so no task tools: {e}"
+            ));
+        }
+        if let Err(e) = engine.serve_inbox(self.inbox).await {
+            problems.push(format!(
+                "the messages were not given to the engine, so sessions leave none: {e}"
             ));
         }
         problems
@@ -318,7 +324,9 @@ pub struct State {
     notes_notice: Option<String>,
     /// Each project's task list (7b.33), shared with the session engine for the task tools.
     tasks: crate::tasks::Shared,
+    inbox: crate::inbox::Shared,
     tasks_notice: Option<String>,
+    inbox_notice: Option<String>,
     /// Where this start keeps its files, when the user should hear it (7b.46): a first start
     /// that could not be portable, or a move to portable that left part of the profile.
     home_notice: Option<String>,
@@ -371,6 +379,8 @@ impl State {
         let notes = Arc::new(parking_lot::Mutex::new(notes));
         let (tasks, tasks_notice) = crate::tasks::TasksStore::load(layout_dir);
         let tasks = Arc::new(parking_lot::Mutex::new(tasks));
+        let (inbox, inbox_notice) = crate::inbox::InboxStore::load(layout_dir);
+        let inbox = Arc::new(parking_lot::Mutex::new(inbox));
         let mut state = Self {
             picked: HashSet::new(),
             root,
@@ -388,6 +398,8 @@ impl State {
             notes_notice,
             tasks,
             tasks_notice,
+            inbox,
+            inbox_notice,
             home_notice: None,
             own: Vec::new(),
             save_error: None,
@@ -554,6 +566,7 @@ impl State {
             &mut self.settings_notice,
             &mut self.notes_notice,
             &mut self.tasks_notice,
+            &mut self.inbox_notice,
             &mut self.home_notice,
         ] {
             if held.as_deref() == Some(notice) {
@@ -572,6 +585,7 @@ impl State {
             .or(self.settings_notice.as_deref())
             .or(self.notes_notice.as_deref())
             .or(self.tasks_notice.as_deref())
+            .or(self.inbox_notice.as_deref())
             .or(self.home_notice.as_deref());
         let agents: HashSet<String> = self
             .settings
@@ -1473,6 +1487,7 @@ impl State {
             usage_readings: self.usage_readings(),
             notes: self.notes_store(),
             tasks: self.tasks.clone(),
+            inbox: self.inbox.clone(),
             task_lists: settings.task_lists.is_on(),
             features: settings.features,
             editors: self.editors.clone(),
@@ -2203,6 +2218,29 @@ impl State {
             return Err(format!("there is no project {key}"));
         }
         self.notes.lock().keep_commands(key, commands, press_enter)
+    }
+
+    /// The messages sessions left the user (7b.52): the open ones, newest first.
+    pub fn inbox(&self) -> Vec<crate::inbox::InboxMessage> {
+        self.inbox.lock().open()
+    }
+
+    /// The user has the Messages pane in front of them: the open ones, each read.
+    pub fn read_inbox(&self) -> Result<Vec<crate::inbox::InboxMessage>, String> {
+        let mut inbox = self.inbox.lock();
+        inbox.read_all()?;
+        Ok(inbox.open())
+    }
+
+    /// The user answered or dismissed one: the open ones after it.
+    pub fn close_inbox(
+        &self,
+        id: &str,
+        answered: bool,
+    ) -> Result<Vec<crate::inbox::InboxMessage>, String> {
+        let mut inbox = self.inbox.lock();
+        inbox.close(id, answered)?;
+        Ok(inbox.open())
     }
 
     /// A project's task list (7b.33): empty when it has none.
@@ -3200,6 +3238,30 @@ impl Window {
         let shared = self.with(|s| s.session(id))?;
         read_history(&shared).map_err(|e| format!("cannot read session {id}: {e}"))?;
         Ok(hold(&shared).model().locate(uuid))
+    }
+
+    /// Where a session's chat stood at `at_ms` (7b.52): the last item written by then, its history
+    /// read whole first; `None` when the session's items carry no times, or none is that old.
+    pub fn locate_time(
+        &self,
+        id: &str,
+        at_ms: u64,
+    ) -> Result<Option<crate::links::LinePlace>, String> {
+        let shared = self.with(|s| s.session(id))?;
+        read_history(&shared).map_err(|e| format!("cannot read session {id}: {e}"))?;
+        let items = hold(&shared).model().items();
+        let by_then = |time: &str| {
+            crate::skill_fork::epoch_ms(time)
+                .is_some_and(|t| u64::try_from(t).is_ok_and(|t| t <= at_ms))
+        };
+        Ok(items
+            .iter()
+            .rev()
+            .find(|i| !i.abandoned && i.time.as_deref().is_some_and(by_then))
+            .map(|i| crate::links::LinePlace {
+                item: i.id.clone(),
+                pos: i.pos,
+            }))
     }
 
     /// The ids of the messages of [`State::user_messages`] whose whole text holds `query`, for the

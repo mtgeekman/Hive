@@ -28,6 +28,7 @@ import {
   targetFor,
 } from "./chat/live";
 import {
+  type InboxMessage,
   type ToolDetail,
   type AttachmentRef,
   type Cell,
@@ -186,7 +187,7 @@ const NO_SETTINGS: Settings = {
   promptSuggestions: false,
   autoCompact: { on: false, idleMinutes: 10, claudeAt: 200000, codexAt: 180000 },
   autoCompactions: {},
-  features: { notes: true, commands: true, git: true, preview: true },
+  features: { notes: true, commands: true, git: true, preview: true, inbox: true },
   chatFont: null,
   chatFontSize: null,
   chatGround: null,
@@ -604,6 +605,20 @@ export type HiveStore = {
   readGit(root: string, worktree?: string | null): Promise<string | null>;
   /** Opens or closes the task list's pane beside the shown project's chat (7b.33). */
   setTasksOpen(open: boolean): void;
+  /** The messages sessions left the user (7b.52): the open ones, newest first. */
+  inbox: InboxMessage[];
+  inboxFailed: string | null;
+  inboxOpen: boolean;
+  setInboxOpen(open: boolean): void;
+  /** What the user has typed in reply to each, by its id, kept while the pane is closed. */
+  inboxDrafts: Record<string, string>;
+  setInboxDraft(id: string, text: string): void;
+  readInbox(): void;
+  closeInbox(id: string, answered: boolean): Promise<void>;
+  /** Sends a reply to the session that left a message; why a usage limit holds it, if one does. */
+  replyInbox(message: InboxMessage, text: string, pastLimit?: boolean): Promise<string | null>;
+  /** Opens the session at the place the message was left from. */
+  showInbox(message: InboxMessage): Promise<void>;
   /** Each project's task list read this run (7b.33), by key. */
   tasks: Record<string, TaskList>;
   /** Why a project's list could not be read, by key; the pane says so. */
@@ -1286,6 +1301,17 @@ export function previewIsOpen(s: Room & Pick<HiveStore, "settings">): boolean {
 }
 
 /** Whether a feature the user may turn off is on in Settings (7b.45, t552); on until read. */
+/** The most of a message a reply quotes, in characters. */
+const QUOTE_CHARS = 600;
+
+/** What a reply to a session's message is sent as (7b.52): the message quoted, then the words. */
+export function replyText(message: Pick<InboxMessage, "title" | "text">, text: string): string {
+  const chars = [...message.text];
+  const quoted = chars.length > QUOTE_CHARS ? `${chars.slice(0, QUOTE_CHARS).join("").trimEnd()}…` : message.text;
+  const lines = [message.title, ...quoted.split("\n")].map((line) => `> ${line}`.trimEnd());
+  return `In reply to the message you left me:\n\n${lines.join("\n")}\n\n${text.trim()}`;
+}
+
 export function featureOn(s: Pick<HiveStore, "settings">, name: keyof Features): boolean {
   return s.settings?.features?.[name] ?? true;
 }
@@ -1932,6 +1958,27 @@ export const useHive = create<HiveStore>()((set, get) => {
     command().catch((e: unknown) => set({ error: errorText(e) }));
   }
 
+  /** The events on the messages (7b.52) so far: an answer one came before may be older than it. */
+  let inboxEvents = 0;
+  /** The calls on the messages, one after another, so their answers come in order. */
+  let inboxCalls: Promise<void> = Promise.resolve();
+  function inboxCall(call: () => Promise<InboxMessage[]>, failed = (why: string) => set({ error: why })): Promise<void> {
+    inboxCalls = inboxCalls.then(async () => {
+      try {
+        let events = inboxEvents;
+        let inbox = await call();
+        while (events !== inboxEvents) {
+          events = inboxEvents;
+          inbox = await ipc().inbox();
+        }
+        set({ inbox, inboxFailed: null });
+      } catch (e) {
+        failed(errorText(e));
+      }
+    });
+    return inboxCalls;
+  }
+
   /** A read of Codex's models is under way (7b.29): a second asking waits for it. */
   let codexReading = false;
   /** A Codex session's process listed the models this run (7b.31), which no read of the cache replaces. */
@@ -2296,6 +2343,50 @@ export const useHive = create<HiveStore>()((set, get) => {
     gitCommitTaken() {
       set({ gitCommitPending: null });
     },
+    inbox: [],
+    inboxFailed: null,
+    inboxOpen: false,
+    inboxDrafts: {},
+    setInboxOpen: (inboxOpen) => set({ inboxOpen }),
+    setInboxDraft(id, text) {
+      set({ inboxDrafts: { ...get().inboxDrafts, [id]: text } });
+    },
+    readInbox() {
+      void inboxCall(() => ipc().readInbox());
+    },
+    async closeInbox(id, answered) {
+      await inboxCall(() => ipc().closeInbox(id, answered));
+      if (get().inbox.some((m) => m.id === id)) return;
+      set({ inboxDrafts: Object.fromEntries(Object.entries(get().inboxDrafts).filter(([k]) => k !== id)) });
+    },
+    async replyInbox(message, text, pastLimit = false) {
+      const { session } = message;
+      // A session not opened this run is read first: its transcript says the model and mode it
+      // goes on with, as the composer's send has them.
+      get().loadSession(session);
+      await queued(session, async () => {});
+      if (!pastLimit) {
+        const why = await get().pastLimit(session);
+        if (why !== null) return why;
+      }
+      if (await get().send(session, replyText(message, text), [], false, undefined, pastLimit)) await get().closeInbox(message.id, true);
+      return null;
+    },
+    async showInbox({ project, session, atMs }) {
+      get().openSession(project, session);
+      // After the open, in the session's own queue: core has it open by then.
+      await queued(session, async () => {});
+      let place: LinePlace | null;
+      try {
+        place = await ipc().locateTime(session, atMs);
+      } catch (e) {
+        set({ error: errorText(e) });
+        return;
+      }
+      const view = get().view;
+      if (place === null || view.kind !== "session" || view.session !== session) return;
+      await get().jumpTo(session, place);
+    },
     setTasksOpen(open) {
       const view = get().view;
       if (view.kind !== "session") return;
@@ -2602,6 +2693,11 @@ export const useHive = create<HiveStore>()((set, get) => {
         ipc().onContext((breakdown) => set({ contexts: { ...get().contexts, [breakdown.session]: breakdown } })),
         // A session's task tool changed a project's list (7b.33): at once, with no card.
         ipc().onTasks(({ project, list }) => set({ tasks: { ...get().tasks, [project]: list }, taskCounts: withCount(get().taskCounts, project, list) })),
+        // A session left the user a message (7b.52).
+        ipc().onInbox((inbox) => {
+          inboxEvents++;
+          set({ inbox, inboxFailed: null });
+        }),
         // An accepted proposal changed a project's notes (Phase 7b.7).
         ipc().onNotes(({ project, notes }) =>
           set({
@@ -2735,6 +2831,11 @@ export const useHive = create<HiveStore>()((set, get) => {
           .notes()
           .then((notes) => set({ notes: { ...notes, ...get().notes } }))
           .catch((e) => set({ error: errorText(e), notesFailed: errorText(e) }));
+        // The messages sessions left (7b.52).
+        void inboxCall(
+          () => ipc().inbox(),
+          (inboxFailed) => set({ inboxFailed }),
+        );
         // The Tasks buttons' counts (7b.33); a list read since is newer.
         ipc()
           .taskCounts()
@@ -3253,7 +3354,7 @@ export const useHive = create<HiveStore>()((set, get) => {
       await kept(["autoCompact"], () => ipc().setAutoCompact(auto));
     },
     async setFeature(name, on) {
-      const features = { ...(get().settings?.features ?? { notes: true, commands: true, git: true, preview: true }), [name]: on };
+      const features = { ...(get().settings?.features ?? { notes: true, commands: true, git: true, preview: true, inbox: true }), [name]: on };
       pick({ features });
       // Its panel goes with it, or Esc would close the hidden one first (7b.45 review finding 4).
       if (!on && name === "notes") set({ notesOpen: null });

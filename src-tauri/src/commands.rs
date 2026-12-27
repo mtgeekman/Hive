@@ -9,6 +9,7 @@ use std::sync::Arc;
 use hive_core::claude_md::{ClaudeMd, ClaudeMdKind, EditorState};
 use hive_core::engine::{Choice, LiveState, Outgoing, Process, SiteAnswer, Target};
 use hive_core::focus::{Focus, Placement};
+use hive_core::inbox::InboxMessage;
 use hive_core::layout::Cell;
 use hive_core::live::Whereabouts;
 use hive_core::notes::{ProjectCommand, ProjectNotes};
@@ -321,6 +322,48 @@ pub async fn set_timeline_zoom(hive: Hold<'_>, px: u32) -> Result<Settings, Stri
 #[tauri::command]
 pub async fn notes(hive: Hold<'_>) -> Result<BTreeMap<String, ProjectNotes>, String> {
     hive.with_state(|state| state.notes()).await
+}
+
+/// The messages sessions left the user (7b.52), and the taskbar badge brought up to them.
+#[tauri::command]
+pub async fn inbox(app: AppHandle, hive: Hold<'_>) -> Result<Vec<InboxMessage>, String> {
+    let open = hive.with_state(|state| state.inbox()).await?;
+    crate::engine::count_inbox(&app, &open);
+    Ok(open)
+}
+
+/// The user has the Messages pane in front of them (7b.52): every open one is read.
+#[tauri::command]
+pub async fn read_inbox(app: AppHandle, hive: Hold<'_>) -> Result<Vec<InboxMessage>, String> {
+    let open = hive.with_state(|state| state.read_inbox()).await??;
+    crate::engine::count_inbox(&app, &open);
+    Ok(open)
+}
+
+/// The user answered or dismissed a message (7b.52): the open ones after it.
+#[tauri::command]
+pub async fn close_inbox(
+    app: AppHandle,
+    hive: Hold<'_>,
+    id: String,
+    answered: bool,
+) -> Result<Vec<InboxMessage>, String> {
+    let open = hive
+        .with_state(move |state| state.close_inbox(&id, answered))
+        .await??;
+    crate::engine::count_inbox(&app, &open);
+    Ok(open)
+}
+
+/// Where an open session's chat stood at a time (7b.52): a message's place in it.
+#[tauri::command]
+pub async fn locate_time(
+    hive: Hold<'_>,
+    session: String,
+    at_ms: u64,
+) -> Result<Option<hive_core::links::LinePlace>, String> {
+    hive.with_window(move |window| window.locate_time(&session, at_ms))
+        .await?
 }
 
 /// A project's task list (7b.33).

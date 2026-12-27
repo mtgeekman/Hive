@@ -243,6 +243,8 @@ struct Owner {
     notes: Option<notes::Shared>,
     /// The task lists the window state holds, served with the project's tools (7b.33).
     tasks: Option<crate::tasks::Shared>,
+    /// The messages sessions leave the user (7b.52).
+    inbox: Option<crate::inbox::Shared>,
     /// The Settings switch for the task lists (7b.33): off, a process starts with no task tools.
     task_lists: bool,
     /// The features' switches (7b.45), copied onto each session as it starts.
@@ -356,6 +358,7 @@ impl Owner {
             subscription: false,
             notes: None,
             tasks: None,
+            inbox: None,
             task_lists: false,
             features: crate::settings::Features::default(),
             editors: None,
@@ -574,6 +577,10 @@ impl Owner {
             }
             Command::ServeTasks(store) => {
                 self.tasks = Some(store);
+                Ok(())
+            }
+            Command::ServeInbox(store) => {
+                self.inbox = Some(store);
                 Ok(())
             }
             Command::TaskLists(on) => {
@@ -1222,6 +1229,7 @@ impl Owner {
         // The project's tools are served on the project's notes, once the store is here.
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.inbox = self.inbox.clone();
         entry.live.features = self.features;
         entry.live.agent_tools = agents;
         entry.live.chat = entry.target.chat;
@@ -1270,6 +1278,7 @@ impl Owner {
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.inbox = self.inbox.clone();
         entry.live.features = self.features;
         entry.live.agent_tools = agents;
         entry.live.chat = entry.target.chat;
@@ -1331,6 +1340,7 @@ impl Owner {
         entry.live.state.agent_of = entry.target.agent_of.clone();
         entry.live.notes_at = entry.target.project.clone().zip(self.notes.clone());
         entry.live.tasks = self.tasks.clone().filter(|_| self.task_lists);
+        entry.live.inbox = self.inbox.clone();
         entry.live.features = self.features;
         entry.live.chat = entry.target.chat;
         // The agent tools while there is something to run an agent on, as for any session (7b.39;
@@ -1706,6 +1716,9 @@ impl Owner {
                 Effect::Context(usage) => {
                     let breakdown = ContextBreakdown::read(session, &usage, now_ms());
                     let _ = self.updates.send(Update::Context(Box::new(breakdown)));
+                }
+                Effect::Inbox(open) => {
+                    let _ = self.updates.send(Update::Inbox(open));
                 }
                 Effect::Tasks { project, list } => {
                     let _ = self.updates.send(Update::Tasks { project, list });

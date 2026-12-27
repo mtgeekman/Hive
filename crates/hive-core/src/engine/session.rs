@@ -68,6 +68,8 @@ pub(super) enum Effect {
         project: String,
         list: crate::tasks::TaskList,
     },
+    /// A session left the user a message, or changed one (7b.52): the open ones now.
+    Inbox(Vec<crate::inbox::InboxMessage>),
     /// An agent tool call for the owner to run (item 264): allowed, or one that starts nothing.
     Run {
         request_id: String,
@@ -210,6 +212,8 @@ pub(super) struct LiveSession {
     pub notes_at: Option<(String, notes::Shared)>,
     /// The task lists, served with the project's tools on the project of `notes_at` (7b.33).
     pub tasks: Option<crate::tasks::Shared>,
+    /// The messages sessions leave the user (7b.52), served with the project's tools.
+    pub inbox: Option<crate::inbox::Shared>,
     /// Whether the agent tools are served (7b.35): set by the owner before each start, as there
     /// is something to run an agent on; served until it says otherwise.
     pub agent_tools: bool,
@@ -281,6 +285,7 @@ impl LiveSession {
             auto_done: false,
             auto_named: Vec::new(),
             notes_at: None,
+            inbox: None,
             tasks: None,
             agent_tools: true,
             features: crate::settings::Features::default(),
@@ -1301,6 +1306,11 @@ impl LiveSession {
         }]
     }
 
+    /// Whether the session may leave the user a message (7b.52): an agent's go to its parent.
+    fn leaves_messages(&self) -> bool {
+        self.features.inbox && self.inbox.is_some() && !self.is_agent
+    }
+
     /// The project server's optional tools this session is served (7b.33, 7b.35).
     pub fn served(&self) -> project_tools::Served {
         project_tools::Served {
@@ -1308,6 +1318,7 @@ impl LiveSession {
             agents: self.agent_tools,
             notes: self.features.notes,
             commands: self.features.commands,
+            inbox: self.leaves_messages(),
         }
     }
 
@@ -1317,7 +1328,7 @@ impl LiveSession {
     fn project_message(&mut self, request_id: &str, message: &Value) -> Vec<Effect> {
         let reply = |value: Value| Effect::Send(Outbound::Answer(Answer::mcp(request_id, value)));
         let handled = if self.chat {
-            project_tools::handle_chat(message)
+            project_tools::handle_chat(message, self.leaves_messages())
         } else {
             project_tools::handle_with(message, self.served())
         };
@@ -1361,6 +1372,25 @@ impl LiveSession {
             let none = Outcome::Error("Hive serves no notes to this session.".into());
             return vec![reply(host_server::result(&id, &none))];
         };
+        // A message for the user is left at once, with no card (7b.52).
+        if let ProjectTool::Inbox(post) = tool {
+            let Some(inbox) = self.inbox.as_ref().filter(|_| self.leaves_messages()) else {
+                let none = Outcome::Error(project_tools::NO_INBOX.into());
+                return vec![reply(host_server::result(&id, &none))];
+            };
+            let mut inbox = inbox.lock();
+            return match inbox.post(project, &self.state.session, post, now_ms()) {
+                Ok(posted) => {
+                    let mut out =
+                        vec![reply(host_server::result(&id, &Outcome::Text(posted.text)))];
+                    if posted.changed {
+                        out.push(Effect::Inbox(inbox.open()));
+                    }
+                    out
+                }
+                Err(why) => vec![reply(host_server::result(&id, &Outcome::Error(why)))],
+            };
+        }
         // A change to the task list runs at once, with no card (7b.33, decided 2026-11-15).
         if let ProjectTool::Task(call) = tool {
             let Some(tasks) = &self.tasks else {
@@ -1459,6 +1489,10 @@ impl LiveSession {
         let change = match tool {
             ProjectTool::Task(_) => {
                 let misplaced = Outcome::Error("A task call reached the notes.".into());
+                return vec![reply(host_server::result(&id, &misplaced))];
+            }
+            ProjectTool::Inbox(_) => {
+                let misplaced = Outcome::Error("A message reached the notes.".into());
                 return vec![reply(host_server::result(&id, &misplaced))];
             }
             ProjectTool::Limits(_) => {
