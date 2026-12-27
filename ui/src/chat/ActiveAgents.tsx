@@ -356,7 +356,7 @@ export function ActiveAgents({ session, project, root }: { session: string; proj
       ) : null}
       {shown !== null && (
         <>
-          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.some((a) => a.session === shown.id && a.mode !== "readOnly") === true}
+          <AgentStatus job={shown} rows={rows} window={windowOf(shown)} decides={decides && live?.agents.some((a) => a.session === shown.id) === true}
             agyFull={full && live?.agents.some((a) => a.session === shown.id && a.mode === "everything" && a.model.startsWith("agy:")) === true}
             mode={runs.find((a) => a.session === shown.id)?.mode ?? null}
           />
@@ -390,13 +390,13 @@ const UNASKED: { value: "" | Unasked; label: string }[] = [
  * Codex agent already running keeps what it started with; an Antigravity agent, which has no
  * sandbox, is allowed everything with no card under full access as the setting stands, and asks
  * under the others (2026-12-16). Under the last, the session that started an agent may answer its
- * cards, as the user may: one started with edits too (2026-12-24), a read-only one never.
+ * cards, as the user may, whatever it was started with (read only too since 2026-12-27).
  */
 function UnaskedChoice({ project }: { project: string }) {
   const unasked = useHive((s) => s.settings?.agentsUnasked?.[project] ?? null);
   const setAgentsUnasked = useHive((s) => s.setAgentsUnasked);
   return (
-    <label className="agents-unasked" title="A read-only agent always asks you. Antigravity agents have no sandbox: they still ask when set to run sandboxed.">
+    <label className="agents-unasked" title="The session that started an agent can allow a request once or deny it, a read-only agent's too. You can still answer first. Antigravity agents have no sandbox: they still ask when set to run sandboxed.">
       When an agent asks permission
       <select value={unasked ?? ""} onChange={(e) => void setAgentsUnasked(project, e.target.value === "" ? null : (e.target.value as Unasked))}>
         {UNASKED.map((o) => (

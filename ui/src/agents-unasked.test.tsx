@@ -94,7 +94,8 @@ describe("how a project's agents run", () => {
     edits.unmount();
     act(() => useHive.setState({ live: { s: parent("readOnly") } }));
     const again = render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);
-    expect(screen.getByRole("status", { name: "Agent status" }).textContent).not.toContain("answers its requests");
+    // Since 2026-12-27, the user's choice.
+    expect(screen.getByRole("status", { name: "Agent status" }).textContent).toContain("answers its requests");
     again.unmount();
     act(() => useHive.setState({ settings: { ...settings, agentsUnasked: { "E:\\p": "full" } }, live: { s: parent("everything") } }));
     render(<ActiveAgents session="s" project={"E:\\p"} root={null} />);

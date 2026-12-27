@@ -702,24 +702,31 @@ fn cut_said(text: &str, max: usize) -> String {
     )
 }
 
-/// The most of a request's input `asks_text` shows, in characters.
-pub const ASK_CHARS: usize = 400;
-
 /// What an agent whose project lets its parent decide asks (2026-12-16): each open permission
-/// card, by its request id, with how to answer it; `None` with none open.
-pub fn asks_text(cards: &[crate::engine::PermissionCard]) -> Option<String> {
+/// card, by its request id, with how to answer it; `None` with none open. A request's input is
+/// all its card holds, since the parent decides by it (400 characters until 2026-12-27), and one
+/// past that says so. `mode`: a read-only agent's request reaches past what it was started for.
+pub fn asks_text(cards: &[crate::engine::PermissionCard], mode: AgentMode) -> Option<String> {
     let mut out = String::new();
     for card in cards.iter().filter(|c| c.questions.is_empty()) {
         let what = card.title.as_deref().unwrap_or(&card.tool);
         out.push_str(&format!(
             "\n\nIt asks (request {}): {what}\n{}",
-            card.request_id,
-            cut_said(&card.input, ASK_CHARS)
+            card.request_id, card.input
         ));
+        // Cut on a character's edge, at most 3 bytes short.
+        if card.input.len() + 3 >= crate::render::PREVIEW_BYTES {
+            out.push_str("\n[Its input may go on past this. If you cannot tell all it does, deny it, or leave it to the user.]");
+        }
     }
     (!out.is_empty()).then(|| {
+        let read_only = if mode == AgentMode::ReadOnly {
+            " You started it read only: deny what would change anything."
+        } else {
+            ""
+        };
         format!(
-            "{out}\n\nThe user's project setting lets you decide: message_agent with answer allow or deny and the request's id. The user may answer first."
+            "{out}\n\nThe user's project setting lets you decide: message_agent with answer allow or deny and the request's id.{read_only} The user may answer first."
         )
     })
 }
@@ -784,40 +791,57 @@ mod tests {
     }
 
     /// 2026-12-16: what an agent asks its parent is each open permission card by its request
-    /// id, its input cut; a question card is the user's alone, and with none open, nothing.
+    /// id, with all of its input; a question card is the user's alone, and with none open, nothing.
     #[test]
     fn asks_text_names_each_permission_request_and_no_question() {
-        let card =
-            |id: &str, questions: Vec<crate::engine::Question>| crate::engine::PermissionCard {
+        let card = |id: &str, input: usize, questions: Vec<crate::engine::Question>| {
+            crate::engine::PermissionCard {
                 request_id: id.into(),
                 tool_use_id: None,
                 tool: "run_command".into(),
                 title: Some("Antigravity asks to run python x.py".into()),
                 description: None,
-                input: "y".repeat(ASK_CHARS + 50),
+                input: "y".repeat(input),
                 rule: None,
                 blocked_path: None,
                 since_ms: 0,
                 agent_id: None,
                 questions,
-            };
+            }
+        };
         let question: crate::engine::Question = serde_json::from_value(
             json!({"question": "Which?", "options": [], "multiSelect": false}),
         )
         .unwrap();
-        assert_eq!(asks_text(&[]), None);
-        assert_eq!(asks_text(&[card("q1", vec![question.clone()])]), None);
-        let text = asks_text(&[card("agy-1", Vec::new()), card("q1", vec![question])]).unwrap();
+        let edits = AgentMode::Edits;
+        assert_eq!(asks_text(&[], edits), None);
+        assert_eq!(
+            asks_text(&[card("q1", 9, vec![question.clone()])], edits),
+            None
+        );
+        let cards = [
+            card("agy-1", 3_000, Vec::new()),
+            card("q1", 9, vec![question]),
+        ];
+        let text = asks_text(&cards, edits).unwrap();
         assert!(text.contains("request agy-1"), "{text}");
         assert!(!text.contains("request q1"), "{text}");
         assert!(
             text.contains("python x.py") && text.contains("answer allow or deny"),
             "{text}"
         );
+        assert!(text.contains(&"y".repeat(3_000)), "all the card holds");
+        assert!(!text.contains("may go on past this"), "{text}");
+        assert!(!text.contains("read only"), "{text}");
+        let read_only = asks_text(&cards, AgentMode::ReadOnly).unwrap();
         assert!(
-            !text.contains(&"y".repeat(ASK_CHARS + 1)),
-            "the input is cut"
+            read_only.contains("You started it read only"),
+            "{read_only}"
         );
+        // A card's own cut may fall up to 3 bytes short of the limit.
+        let long = card("agy-2", crate::render::PREVIEW_BYTES - 3, Vec::new());
+        let long = asks_text(&[long], edits).unwrap();
+        assert!(long.contains("may go on past this"), "{long}");
     }
 
     fn read_ok(name: &str, args: Value) -> AgentRunCall {

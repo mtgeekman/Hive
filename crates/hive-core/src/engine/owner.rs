@@ -1953,7 +1953,8 @@ impl Owner {
                 let context = entry.and_then(|e| e.live.context).zip(window);
                 let asks = entry
                     .filter(|_| self.parent_decides(&agent))
-                    .and_then(|e| agent_runs::asks_text(&e.live.state.cards))
+                    .zip(view.as_ref())
+                    .and_then(|(e, v)| agent_runs::asks_text(&e.live.state.cards, v.mode))
                     .unwrap_or_default();
                 // Shown here, a request returns no later wait early (review finding 3).
                 let open: Vec<String> = entry
@@ -2061,10 +2062,10 @@ impl Owner {
         }
     }
 
-    /// Whether the session that started `agent` may answer its requests (2026-12-16): started
-    /// with edits or everything, in a project whose agents the user lets their parent decide for,
-    /// as the setting stands now. Edits since 2026-12-24: the parent could have started it with
-    /// everything. A read-only agent's requests stay the user's.
+    /// Whether the session that started `agent` may answer its requests (2026-12-16): in a project
+    /// whose agents the user lets their parent decide for, as the setting stands now, whatever the
+    /// mode it was started with (edits since 2026-12-24, read only since 2026-12-27): the parent
+    /// could have started it with everything.
     fn parent_decides(&self, agent: &str) -> bool {
         let Some(entry) = self.entries.get(agent) else {
             return false;
@@ -2072,8 +2073,7 @@ impl Owner {
         let Some(parent) = entry.target.agent_of.as_deref() else {
             return false;
         };
-        self.view_of(parent, agent)
-            .is_some_and(|run| matches!(run.mode, AgentMode::Edits | AgentMode::Everything))
+        self.view_of(parent, agent).is_some()
             && entry
                 .target
                 .project
@@ -2990,11 +2990,14 @@ impl Owner {
     /// Each agent's state on its parent's list, and each wait whose reply came, whose agent ended
     /// or whose time ran out answered (item 264).
     fn settle_runs(&mut self, now: Instant) {
-        let deciding: BTreeSet<String> = self
+        // The agents whose parent may decide, each with the mode it was started with.
+        let deciding: BTreeMap<String, AgentMode> = self
             .runs
-            .keys()
-            .filter(|agent| self.parent_decides(agent))
-            .cloned()
+            .iter()
+            .filter(|(agent, _)| self.parent_decides(agent))
+            .filter_map(|(agent, run)| {
+                Some((agent.clone(), self.view_of(&run.parent, agent)?.mode))
+            })
             .collect();
         let mut answers = Vec::new();
         let mut views = Vec::new();
@@ -3053,9 +3056,8 @@ impl Owner {
                 .cloned()
                 .collect();
             let asks = deciding
-                .contains(agent)
-                .then(|| agent_runs::asks_text(&fresh))
-                .flatten();
+                .get(agent)
+                .and_then(|mode| agent_runs::asks_text(&fresh, *mode));
             let mut answered = false;
             for wait in std::mem::take(&mut run.waiting) {
                 let replied = turns >= wait.reply_turn;
@@ -3168,8 +3170,8 @@ impl Owner {
                             .or_default()
                             .push(agent_runs::asks_wait_text(agent, asks));
                     } else if !told
-                        && deciding.contains(agent)
-                        && agent_runs::asks_text(&live.state.cards).is_some()
+                        && deciding.contains_key(agent)
+                        && live.state.cards.iter().any(|c| c.questions.is_empty())
                     {
                         // agent_status listed it: the parent knows.
                         run.asking = Some((since, true));
@@ -7156,15 +7158,16 @@ mod agent_tests {
         r.owner.stop(&agent, Instant::now());
     }
 
-    /// An agent started with edits or everything, in a project set to let its parent decide, is its
-    /// parent's to answer for (edits since 2026-12-24); a read-only one stays the user's.
+    /// An agent in a project set to let its parent decide is its parent's to answer for, whatever
+    /// it was started with (edits since 2026-12-24, read only since 2026-12-27).
     #[tokio::test(flavor = "multi_thread")]
-    async fn an_agent_that_may_write_in_a_deciding_project_is_its_parents_to_answer() {
+    async fn an_agent_in_a_deciding_project_is_its_parents_to_answer() {
         use crate::settings::Unasked;
         for (how, mode, expected) in [
             (Unasked::Parent, AgentMode::Everything, true),
             (Unasked::Parent, AgentMode::Edits, true),
-            (Unasked::Parent, AgentMode::ReadOnly, false),
+            (Unasked::Parent, AgentMode::ReadOnly, true),
+            (Unasked::Full, AgentMode::ReadOnly, false),
             (Unasked::Full, AgentMode::Edits, false),
             (Unasked::Full, AgentMode::Everything, false),
         ] {
