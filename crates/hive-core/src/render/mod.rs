@@ -26,6 +26,7 @@ use ts_rs::TS;
 
 pub use build::{Diagnostics, SessionMeta, Transcript};
 pub(crate) use build::{bash_output, command_output, patch_lines, text_of, tool_result_text};
+pub(crate) use messages::hive_line;
 pub use messages::{MESSAGE_LINE_CHARS, UserMessage};
 pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 
@@ -101,6 +102,11 @@ pub struct Prompt {
     /// `source_uuid`. Hive gives each message it sends an id, which the CLI keeps, so the row
     /// Hive shows while a message is on its way finds the one read from the transcript.
     pub source: Option<String>,
+    /// What it tells, when Hive sent it and not the user (`messages::hive_line`): the chat shows
+    /// such a message as this one line until it is opened (7b.51).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub told: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, TS)]

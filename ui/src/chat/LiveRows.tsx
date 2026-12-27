@@ -25,6 +25,7 @@ import { Tip } from "../chrome/Tip";
 import { cardKey, type HiveStore, sessionEngine, useHive } from "../store";
 import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
 import { giveBack } from "./Composer";
+import { FromHive } from "./ItemRow";
 import { RowTime } from "./RowTime";
 import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
@@ -56,9 +57,13 @@ export function SentRow({ session, prompt }: { session: string; prompt: SentProm
   return (
     <div className="prompt sent">
       <RowTime time={new Date(prompt.sentMs).toISOString()} />
-      <div className="prompt-bubble">
-        {prompt.joinedTurn && <div className="prompt-note">Sent while {codex ? "Codex" : "Claude"} was working</div>}
-        <div className="prompt-text">{prompt.text}</div>
+      <div className={`prompt-bubble${prompt.told ? " from-hive" : ""}`}>
+        {prompt.joinedTurn && !prompt.told && <div className="prompt-note">Sent while {codex ? "Codex" : "Claude"} was working</div>}
+        {prompt.told ? (
+          <FromHive session={session} id={prompt.uuid} told={prompt.told} text={prompt.text} />
+        ) : (
+          <div className="prompt-text">{prompt.text}</div>
+        )}
         {attached ? (
           <div className="attachments">
             {attached.map((a, i) => (

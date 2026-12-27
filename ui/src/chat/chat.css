@@ -1276,6 +1276,31 @@
   overflow-wrap: anywhere;
 }
 
+/* A message Hive sent the session: one line until opened (7b.51). */
+.prompt-bubble.from-hive {
+  padding: 6px 12px;
+}
+
+.from-hive-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: left;
+}
+
+.from-hive-head > .from-hive-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .prompt-note {
   font-size: 12px;
   color: var(--text-muted);
@@ -1688,6 +1713,7 @@
 .thinking-head::before,
 .tool-fold-head::before,
 .compaction-head::before,
+.from-hive-head::before,
 .background-head::before,
 .abandoned-head::before {
   content: "▸ ";
@@ -1696,6 +1722,7 @@
 .thinking-head[aria-expanded="true"]::before,
 .tool-fold-head[aria-expanded="true"]::before,
 .compaction-head[aria-expanded="true"]::before,
+.from-hive-head[aria-expanded="true"]::before,
 .background-head[aria-expanded="true"]::before,
 .abandoned-head[aria-expanded="true"]::before {
   content: "▾ ";

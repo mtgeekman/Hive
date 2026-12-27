@@ -796,6 +796,11 @@ pub struct SentPrompt {
     pub sent_ms: u64,
     /// Sent while a turn ran: it joins that turn (probe p23).
     pub joined_turn: bool,
+    /// What it tells, when Hive sent it and not the user (`messages::hive_line`): the chat shows
+    /// such a message as this one line until it is opened (7b.51).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub told: Option<String>,
 }
 
 /// A foreground shell call and the task naming its output file.

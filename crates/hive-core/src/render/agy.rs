@@ -110,6 +110,7 @@ fn item_of(entry: Entry, pos: u64, len: u64) -> Item {
     let id = format!("agy:{}", entry.id());
     let body = match entry {
         Entry::Prompt { id, text, .. } => ItemBody::Prompt(Prompt {
+            told: super::hive_line(&text),
             text,
             attachments: Vec::new(),
             queued: false,

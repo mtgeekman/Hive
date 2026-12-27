@@ -65,7 +65,12 @@ export type Prompt = { text: string, attachments: Array<AttachmentRef>, queued: 
  * `source_uuid`. Hive gives each message it sends an id, which the CLI keeps, so the row
  * Hive shows while a message is on its way finds the one read from the transcript.
  */
-source: string | null, };
+source: string | null, 
+/**
+ * What it tells, when Hive sent it and not the user (`messages::hive_line`): the chat shows
+ * such a message as this one line until it is opened (7b.51).
+ */
+told?: string | null, };
 
 export type AttachmentRef = { 
 /**
@@ -1676,7 +1681,12 @@ export type SentPrompt = { uuid: string, text: string, attachments: number, sent
 /**
  * Sent while a turn ran: it joins that turn (probe p23).
  */
-joinedTurn: boolean, };
+joinedTurn: boolean, 
+/**
+ * What it tells, when Hive sent it and not the user (`messages::hive_line`): the chat shows
+ * such a message as this one line until it is opened (7b.51).
+ */
+told?: string | null, };
 
 export type LiveJob = { taskId: string, toolUseId: string | null, 
 /**

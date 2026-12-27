@@ -462,6 +462,7 @@ impl LiveSession {
         self.auto_kept = None;
         self.state.sent.push(SentPrompt {
             uuid,
+            told: crate::render::hive_line(&input.text),
             text: input.text.clone(),
             attachments: input.attachments.len() as u32,
             sent_ms: now_ms(),

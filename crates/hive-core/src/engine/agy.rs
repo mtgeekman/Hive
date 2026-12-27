@@ -248,6 +248,7 @@ impl AgySession {
             .count();
         live.state.sent.push(SentPrompt {
             uuid: uuid.to_owned(),
+            told: crate::render::hive_line(&text),
             text,
             attachments: u32::try_from(images).unwrap_or(u32::MAX),
             sent_ms: now_ms(),

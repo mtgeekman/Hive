@@ -7,7 +7,10 @@ import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
 import { MessageJumps } from "./chat/Jumps";
 import { foldLine, foldRows, foldsIn, rowHolding, rowOfMatch } from "./chat/folds";
+import { hiveKey, ItemRow } from "./chat/ItemRow";
+import { SentRow } from "./chat/LiveRows";
 import { type Row, rows } from "./chat/rows";
+import { Transcript } from "./chat/Transcript";
 import { FoldRow, FoldSwitch } from "./chat/ToolFold";
 import { createFake, type Fake } from "./fake";
 import type { Item, ReplyBlock, ToolCall, ToolDetail } from "./generated/core";
@@ -205,5 +208,47 @@ describe("in the chat", () => {
     fireEvent.click(screen.getByRole("button", { name: "Fold tools" }));
     expect(within(chat).queryByRole("button", { name: /^2 tool calls/ })).toBeNull();
     expect(row()).not.toBeNull();
+  });
+});
+
+describe("a message of Hive's in the chat", () => {
+  const TEXT = "[From Hive, not the user: news of an agent you started.]\n\nAgent 0b1c2d3e-4f50 waits on an answer.";
+  const TOLD = "Agent 0b1c2d3e asks: Run a command";
+  const item = (id: string, words: string, told?: string): Item => ({
+    id: `line:${id}`,
+    pos: pos++,
+    time: null,
+    abandoned: false,
+    body: { kind: "prompt", text: words, attachments: [], queued: true, source: id, ...(told ? { told } : {}) },
+  });
+
+  test("is one line until opened, on its way and once read, and the user's own shows whole", () => {
+    const sent = { uuid: "u1", text: TEXT, attachments: 0, sentMs: 0, joinedTurn: true, told: TOLD };
+    const { rerender, container } = render(<SentRow session="s" prompt={sent} />);
+    const head = () => screen.getByRole("button", { name: new RegExp(TOLD) });
+    expect(head().getAttribute("aria-expanded")).toBe("false");
+    expect(container.textContent).not.toContain("waits on an answer");
+    fireEvent.click(head());
+    expect(container.textContent).toContain("waits on an answer");
+    // The row read from the transcript takes its place, still open.
+    rerender(<ItemRow session="s" item={item("u1", TEXT, TOLD)} root={null} />);
+    expect(container.textContent).toContain("waits on an answer");
+    fireEvent.click(head());
+    expect(container.textContent).not.toContain("waits on an answer");
+    rerender(<ItemRow session="s" item={item("u2", "Fix the rail.")} root={null} />);
+    expect(container.querySelector(".prompt-text")?.textContent).toBe("Fix the rail.");
+    expect(screen.queryByRole("button", { name: /Hive/ })).toBeNull();
+  });
+
+  test("opens for a search's match in it", async () => {
+    const mine = item("u1", TEXT, TOLD);
+    act(() =>
+      useHive.setState({
+        sessions: { s: { items: [mine], more: false, loading: false } as never },
+        search: { session: "s", query: "waits", current: 0, hits: [{ item: mine.id, pos: mine.pos, whole: null }] } as never,
+      }),
+    );
+    render(<Transcript session="s" root={null} />);
+    await waitFor(() => expect(useHive.getState().expanded[hiveKey("s", "u1")]).toBe(true));
   });
 });

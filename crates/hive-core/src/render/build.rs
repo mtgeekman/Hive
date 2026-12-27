@@ -2436,6 +2436,7 @@ impl Transcript {
                             match self.task_notice(&words) {
                                 Some(notice) => notice,
                                 None => RecBody::Prompt(Box::new(Prompt {
+                                    told: super::hive_line(&words),
                                     text: words,
                                     attachments: self.attachments_of(&prompt, &source),
                                     queued: true,
@@ -2661,8 +2662,10 @@ impl Transcript {
             return notice;
         }
         let attachments = self.attachments_of(&content, source);
+        let text = prompt_text(&content, text);
         RecBody::Prompt(Box::new(Prompt {
-            text: prompt_text(&content, text),
+            told: super::hive_line(&text),
+            text,
             attachments,
             queued: false,
             source: None,

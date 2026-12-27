@@ -431,6 +431,7 @@ impl CodexSession {
         live.auto_kept = None;
         live.state.sent.push(SentPrompt {
             uuid: uuid.to_owned(),
+            told: crate::render::hive_line(text),
             text: text.to_owned(),
             attachments: 0,
             sent_ms: now_ms(),

@@ -265,3 +265,21 @@ fn a_hand_back_is_not_a_message_from_another_session() {
         "{items:?}"
     );
 }
+
+/// 7b.51 (the user's request of 2026-12-26): a message Hive sent carries the line the chat folds
+/// it to, sent at rest or while a turn ran; the user's own carries none.
+#[test]
+fn a_message_of_hives_carries_its_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let news = "[From Hive, not the user: news of an agent you started.]\n\nAgent 0b1c2d3e-4f50 waits on an answer.";
+    let path = write(&dir, &[prompt("p1", news), queued("q1", "p1", json!(news))]);
+    let open = OpenTranscript::open(&path).unwrap();
+    let items = open.model().items();
+    let told: Vec<_> = prompts(&items).iter().map(|p| p.told.as_deref()).collect();
+    let line = Some("Agent 0b1c2d3e waits on an answer.");
+    assert_eq!(told, [line, line]);
+
+    let path = write(&dir, &[prompt("p1", "Fix the rail.")]);
+    let open = OpenTranscript::open(&path).unwrap();
+    assert_eq!(prompts(&open.model().items())[0].told, None);
+}

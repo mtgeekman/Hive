@@ -647,6 +647,7 @@ fn item_of(item: &ThreadItem, pos: u64, len: u64, time: Option<String>) -> Optio
         ThreadItem::UserMessage { id, text } => (
             id,
             ItemBody::Prompt(Prompt {
+                told: super::hive_line(text),
                 text: text.clone(),
                 attachments: Vec::new(),
                 queued: false,

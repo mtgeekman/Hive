@@ -48,6 +48,7 @@ fn no_body_field_collides_with_the_tag() {
             attachments: Vec::new(),
             queued: false,
             source: Some("u".into()),
+            told: Some("Agent a asks: Run a command".into()),
         }),
         ItemBody::Reply(Reply {
             model: None,

@@ -68,6 +68,21 @@ fn told(text: &str) -> Option<String> {
     ))
 }
 
+/// The line a message Hive itself sent is shown as, `None` for one of the user's.
+pub(crate) fn hive_line(text: &str) -> Option<String> {
+    text.starts_with(FROM_HIVE)
+        .then(|| cut(&told(text).unwrap_or_else(|| text.lines().next().unwrap_or(text).to_owned())))
+}
+
+/// `line` cut to [`MESSAGE_LINE_CHARS`], ending in an ellipsis when cut.
+fn cut(line: &str) -> String {
+    if line.chars().count() <= MESSAGE_LINE_CHARS {
+        return line.to_owned();
+    }
+    let kept: String = line.chars().take(MESSAGE_LINE_CHARS - 1).collect();
+    format!("{}\u{2026}", kept.trim_end())
+}
+
 /// The message an item is, when it is one the user typed and sent.
 pub(super) fn of(item: &Item) -> Option<UserMessage> {
     let ItemBody::Prompt(prompt) = &item.body else {
@@ -76,18 +91,11 @@ pub(super) fn of(item: &Item) -> Option<UserMessage> {
     if item.abandoned {
         return None;
     }
-    let from_hive = prompt.text.starts_with(FROM_HIVE);
-    let told = if from_hive { told(&prompt.text) } else { None };
-    let first = told
-        .as_deref()
-        .or_else(|| prompt.text.lines().map(str::trim).find(|l| !l.is_empty()));
-    let line = match first {
-        Some(line) if line.chars().count() > MESSAGE_LINE_CHARS => {
-            let cut: String = line.chars().take(MESSAGE_LINE_CHARS - 1).collect();
-            format!("{}\u{2026}", cut.trim_end())
-        }
-        Some(line) => line.to_owned(),
-        None => match prompt.attachments.len() {
+    let first = prompt.text.lines().map(str::trim).find(|l| !l.is_empty());
+    let line = match (&prompt.told, first) {
+        (Some(told), _) => told.clone(),
+        (None, Some(line)) => cut(line),
+        (None, None) => match prompt.attachments.len() {
             1 => "1 attachment".to_owned(),
             n => format!("{n} attachments"),
         },
@@ -97,7 +105,7 @@ pub(super) fn of(item: &Item) -> Option<UserMessage> {
         pos: item.pos,
         line,
         time: item.time.clone(),
-        from_hive,
+        from_hive: prompt.told.is_some(),
     })
 }
 
@@ -124,6 +132,7 @@ mod tests {
             time: Some("2026-10-29T10:00:00.000Z".into()),
             abandoned,
             body: ItemBody::Prompt(Prompt {
+                told: hive_line(text),
                 text: text.into(),
                 attachments: vec![attachment; attachments],
                 queued: false,

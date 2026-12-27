@@ -134,6 +134,28 @@ function Attachments({ session, item }: { session: string; item: Item }) {
   );
 }
 
+/** The key a message of Hive's is opened under: the id it was sent with, so one on its way stays as it was. */
+export const hiveKey = (session: string, id: string) => rowKey(session, `hive:${id}`);
+
+/**
+ * A message Hive sent the session, not the user (7b.51, the user's request of 2026-12-26): one line
+ * saying what it tells, its text under it once opened.
+ */
+export function FromHive({ id, session, told, text }: { id: string; session: string; told: string; text: string }) {
+  const key = hiveKey(session, id);
+  const open = useHive((s) => s.expanded[key] ?? false);
+  const setExpanded = useHive((s) => s.setExpanded);
+  return (
+    <>
+      <button type="button" className="from-hive-head" aria-expanded={open} title={told} onClick={() => setExpanded(key, !open)}>
+        <span className="jump-message-hive">Hive</span>
+        <span className="from-hive-line">{told}</span>
+      </button>
+      {open && <div className="prompt-text">{text}</div>}
+    </>
+  );
+}
+
 export const ItemRow = memo(function ItemRow({ session, item, root, from = 0, to = Infinity }: Props) {
   const body = item.body;
   switch (body.kind) {
@@ -141,9 +163,13 @@ export const ItemRow = memo(function ItemRow({ session, item, root, from = 0, to
       return (
         <div className="prompt">
           <RowTime time={item.time} />
-          <div className="prompt-bubble" onContextMenu={(e) => openRowMenu(e, "Message", [{ label: "Copy", act: () => copyText(body.text) }])}>
-            {body.queued && <div className="prompt-note">Sent while Claude was working</div>}
-            <div className="prompt-text">{body.text}</div>
+          <div className={`prompt-bubble${body.told ? " from-hive" : ""}`} onContextMenu={(e) => openRowMenu(e, "Message", [{ label: "Copy", act: () => copyText(body.text) }])}>
+            {body.queued && !body.told && <div className="prompt-note">Sent while Claude was working</div>}
+            {body.told ? (
+              <FromHive session={session} id={body.source ?? item.id} told={body.told} text={body.text} />
+            ) : (
+              <div className="prompt-text">{body.text}</div>
+            )}
             {body.attachments.length > 0 && <Attachments session={session} item={item} />}
           </div>
         </div>

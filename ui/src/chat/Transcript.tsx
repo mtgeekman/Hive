@@ -10,7 +10,7 @@
 import { type Rect, useVirtualizer, type VirtualItem } from "@tanstack/react-virtual";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { type Place, rowKey, sourceKey, useHive } from "../store";
-import { BackgroundRow, ItemRow } from "./ItemRow";
+import { BackgroundRow, hiveKey, ItemRow } from "./ItemRow";
 import { foldRows, rowHolding, rowOfMatch } from "./folds";
 import { chatLook } from "./look";
 import { CardRow, ElicitationRow, ProposalRow, SentRow, SiteRow, AgentCardRow, StreamingRow } from "./LiveRows";
@@ -314,6 +314,9 @@ export function Transcript({
     if (line.kind === "fold") return setExpanded(rowKey(rowSession, line.id), true);
     jumped.current = hitKey;
     if ("items" in line) setExpanded(rowKey(rowSession, line.id), true);
+    // And so is a message of Hive's, which shows one line until then.
+    if (line.kind === "item" && line.item.body.kind === "prompt" && line.item.body.told)
+      setExpanded(hiveKey(rowSession, line.item.body.source ?? line.item.id), true);
     virtualizer.scrollToIndex(index, { align: "center" });
   }, [hitKey, hitItem, words, lines, virtualizer, setExpanded, rowSession]);
   const found = useMemo(() => new Set((hits ?? []).map((h) => h.item)), [hits]);
