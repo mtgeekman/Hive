@@ -32,7 +32,8 @@ use crate::render::{
 use crate::settings::{
     CHAT_WIDTHS, COMMANDS_FOLD, COMPACT_AT_DEFAULT, COMPACT_ATS, COMPOSER_HEIGHTS,
     FILE_PANE_HEIGHT_DEFAULT, FILE_PANE_HEIGHTS, LinkClick, PANEL_PARTS, PREVIEW_WIDTH_DEFAULT,
-    PREVIEW_WIDTHS, PreviewTabs, Settings, TERMINAL_KEY,
+    PREVIEW_WIDTHS, PreviewTabs, RIGHT_PANEL_WIDTH_DEFAULT, RIGHT_PANEL_WIDTHS, Settings,
+    TERMINAL_KEY,
 };
 use crate::side_job::TaskOutput;
 use crate::state::{Counters, PAGE_ITEMS, SessionPage, SkillView};
@@ -288,6 +289,11 @@ pub fn typescript() -> String {
         "export const PREVIEW_WIDTH_MIN = {};\nexport const PREVIEW_WIDTH_MAX = {};\nexport const PREVIEW_WIDTH_DEFAULT = {PREVIEW_WIDTH_DEFAULT};\n",
         PREVIEW_WIDTHS.start(),
         PREVIEW_WIDTHS.end()
+    );
+    out += &format!(
+        "export const RIGHT_PANEL_WIDTH_MIN = {};\nexport const RIGHT_PANEL_WIDTH_MAX = {};\nexport const RIGHT_PANEL_WIDTH_DEFAULT = {RIGHT_PANEL_WIDTH_DEFAULT};\n",
+        RIGHT_PANEL_WIDTHS.start(),
+        RIGHT_PANEL_WIDTHS.end()
     );
     out += &format!(
         "export const AGENTS_RECENT_MIN = {};\nexport const AGENTS_RECENT_MAX = {};\nexport const AGENTS_RECENT_DEFAULT = {};\n",

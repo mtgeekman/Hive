@@ -9,6 +9,7 @@
 import { type ReactNode, useState } from "react";
 import { Tip } from "../chrome/Tip";
 import { FilePane } from "./FilePane";
+import { PanelGrip, usePanelWidth } from "./PanelGrip";
 import { useNow } from "../clock";
 import type { LiveJob, LiveState, PanelPart, SessionSummary, SideJob } from "../generated/core";
 import { leftBehind } from "../focus/ring";
@@ -149,6 +150,7 @@ export function RightPanel({
   const sheet = useHive((s) => (s.sheet?.session === session ? s.sheet : null));
   const openSheet = useHive((s) => s.openSheet);
   const now = useNow();
+  const { style, grip } = usePanelWidth();
   const [allJobs, setAllJobs] = useState(false);
   const [allFiles, setAllFiles] = useState(false);
   const shown = summary ? status(summary, live, now) : null;
@@ -168,7 +170,8 @@ export function RightPanel({
     );
   }
   return (
-    <aside className="right-panel" aria-label="This session">
+    <aside className="right-panel" aria-label="This session" style={style}>
+      <PanelGrip {...grip} />
       <Tip text="Fold the right panel">
         <button type="button" className="panel-fold" aria-label="Fold the right panel" aria-expanded={true} onClick={() => void setFolded(project, "panel", true)} />
       </Tip>

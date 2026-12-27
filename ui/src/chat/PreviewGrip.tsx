@@ -11,9 +11,9 @@ import { useHive } from "../store";
 import { useGrip } from "./useGrip";
 
 /** The pane's least width while the window has room. The stylesheet has it as `--preview-min`. */
-const PANE_MIN = 320;
+export const PANE_MIN = 320;
 /** The conversation's least width beside the pane. The stylesheet has it as `--chat-min`. */
-const CHAT_MIN = 360;
+export const CHAT_MIN = 360;
 
 /** The two limits as `.chat-view` hands them to the stylesheet (7b.13, item 117): this is their one copy. */
 export const PANE_LIMITS = { "--preview-min": `${PANE_MIN}px`, "--chat-min": `${CHAT_MIN}px` } as CSSProperties;

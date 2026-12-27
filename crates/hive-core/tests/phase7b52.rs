@@ -4,6 +4,7 @@
 use std::fs;
 
 use hive_core::claude_paths::ClaudeRoot;
+use hive_core::settings::RIGHT_PANEL_WIDTHS;
 use hive_core::state::{State, Window};
 use serde_json::json;
 
@@ -54,4 +55,26 @@ fn a_messages_time_finds_the_last_row_written_by_then() {
     let last = at(ten + 3 * 3_600_000).unwrap();
     assert!(first.contains("p1"), "{first}");
     assert!(working != first && working != last, "{working} {last}");
+}
+
+#[test]
+fn the_right_panels_width_is_kept_across_a_restart_and_refused_outside_its_range() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        State::open(
+            ClaudeRoot::at(dir.path().join("claude")),
+            &dir.path().join("hive"),
+        )
+    };
+    let mut state = open();
+    assert_eq!(state.settings().right_panel_width, None);
+    state.set_right_panel_width(Some(500)).unwrap();
+    for px in [RIGHT_PANEL_WIDTHS.start() - 1, RIGHT_PANEL_WIDTHS.end() + 1] {
+        assert!(state.set_right_panel_width(Some(px)).is_err(), "{px}");
+    }
+    drop(state);
+    let mut again = open();
+    assert_eq!(again.settings().right_panel_width, Some(500));
+    again.set_right_panel_width(None).unwrap();
+    assert_eq!(again.settings().right_panel_width, None);
 }

@@ -48,7 +48,7 @@ import type {
   Search,
   SearchHit,
 } from "./generated/core";
-import { PANEL_PARTS, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
+import { PANEL_PARTS, RIGHT_PANEL_WIDTH_MAX, RIGHT_PANEL_WIDTH_MIN, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
 import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, Holder, ProjectSpends, SavedFile, Skill, SkillFile, TabsView } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
@@ -866,6 +866,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       terminalKey: null,
       composerHeight: null,
       previewWidth: null,
+      rightPanelWidth: null,
       filePaneHeight: null,
       usageGoal: null,
       usageLimits: NO_LIMITS,
@@ -1641,6 +1642,12 @@ export function createFake(options: FakeOptions = {}): Fake {
       fake.calls.push(`setComposerHeight ${px}`);
       if (px !== null && (px < 52 || px > 2000)) throw `${px} pixels is not a height the composer keeps (52 to 2000)`;
       fake.settingsState = { ...fake.settingsState, version: 4, composerHeight: px };
+      return structuredClone(fake.settingsState);
+    },
+    async setRightPanelWidth(px) {
+      fake.calls.push(`setRightPanelWidth ${px}`);
+      if (px !== null && (px < RIGHT_PANEL_WIDTH_MIN || px > RIGHT_PANEL_WIDTH_MAX)) throw `${px} pixels is not a width the right panel keeps`;
+      fake.settingsState = { ...fake.settingsState, rightPanelWidth: px };
       return structuredClone(fake.settingsState);
     },
     async setPreviewWidth(share) {

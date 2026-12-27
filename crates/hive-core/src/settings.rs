@@ -18,7 +18,7 @@ use crate::layout::write_whole;
 use crate::versioned::{self, Words};
 
 /// The schema written today.
-pub const SETTINGS_VERSION: u32 = 41;
+pub const SETTINGS_VERSION: u32 = 42;
 
 /// What the CLAUDE.md pane's Optimize button asks a session, until the user says otherwise (item
 /// 165). The editor's tools let it read what the user sees and propose changes on a card.
@@ -154,6 +154,11 @@ pub struct Settings {
     /// [`PREVIEW_WIDTH_DEFAULT`].
     #[serde(default)]
     pub preview_width: Option<u32>,
+    /// Since version 42 (7b.52, the user's request of 2026-12-27): the width in pixels of the panel
+    /// at the window's right, a session's own and the Messages pane that takes its place, as last
+    /// dragged ([`RIGHT_PANEL_WIDTHS`]), one for all projects; `None` is [`RIGHT_PANEL_WIDTH_DEFAULT`].
+    #[serde(default)]
+    pub right_panel_width: Option<u32>,
     /// Since version 9 (item 154): the file browser's height in pixels as last dragged
     /// ([`FILE_PANE_HEIGHTS`]), one for all projects; `None` is [`FILE_PANE_HEIGHT_DEFAULT`].
     #[serde(default)]
@@ -507,6 +512,10 @@ pub const COMPOSER_HEIGHTS: std::ops::RangeInclusive<u32> = 52..=2000;
 pub const PREVIEW_WIDTHS: std::ops::RangeInclusive<u32> = 100..=900;
 /// The preview pane's share until the user drags it.
 pub const PREVIEW_WIDTH_DEFAULT: u32 = 450;
+/// The right panel's widths Hive keeps, in pixels.
+pub const RIGHT_PANEL_WIDTHS: std::ops::RangeInclusive<u32> = 260..=900;
+/// The right panel's width until the user drags it.
+pub const RIGHT_PANEL_WIDTH_DEFAULT: u32 = 320;
 /// A daily goal's share, and how close to it a notice comes, in percent and points.
 pub const GOAL_PER_DAY: std::ops::RangeInclusive<u32> = 1..=100;
 pub const GOAL_WITHIN: std::ops::RangeInclusive<u32> = 1..=50;
@@ -1046,7 +1055,7 @@ mod tests {
         .unwrap();
         let (store, notice) = SettingsStore::load(dir.path());
         assert_eq!(notice, None);
-        assert_eq!(SETTINGS_VERSION, 41);
+        assert_eq!(SETTINGS_VERSION, 42);
         let s = store.settings();
         let tabs = &s.preview_tabs["E:\\dev\\atlas"];
         assert_eq!(tabs.pages, vec!["http://localhost:5173/".to_owned()]);

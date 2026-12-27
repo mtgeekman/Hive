@@ -20,6 +20,9 @@ export const COMPOSER_MAX = 2000;
 export const PREVIEW_WIDTH_MIN = 100;
 export const PREVIEW_WIDTH_MAX = 900;
 export const PREVIEW_WIDTH_DEFAULT = 450;
+export const RIGHT_PANEL_WIDTH_MIN = 260;
+export const RIGHT_PANEL_WIDTH_MAX = 900;
+export const RIGHT_PANEL_WIDTH_DEFAULT = 320;
 export const AGENTS_RECENT_MIN = 10;
 export const AGENTS_RECENT_MAX = 30;
 export const AGENTS_RECENT_DEFAULT = 15;
@@ -586,6 +589,12 @@ composerHeight: number | null,
  * [`PREVIEW_WIDTH_DEFAULT`].
  */
 previewWidth: number | null, 
+/**
+ * Since version 42 (7b.52, the user's request of 2026-12-27): the width in pixels of the panel
+ * at the window's right, a session's own and the Messages pane that takes its place, as last
+ * dragged ([`RIGHT_PANEL_WIDTHS`]), one for all projects; `None` is [`RIGHT_PANEL_WIDTH_DEFAULT`].
+ */
+rightPanelWidth: number | null, 
 /**
  * Since version 9 (item 154): the file browser's height in pixels as last dragged
  * ([`FILE_PANE_HEIGHTS`]), one for all projects; `None` is [`FILE_PANE_HEIGHT_DEFAULT`].

@@ -1,12 +1,14 @@
 // The messages sessions left the user (7b.52, the user's request of 2026-12-26), over every
 // project: a decision or a surprise an hour into a long run, which would scroll away in the chat.
 // Each stays until the user replies or dismisses it. A reply goes to the session that left it as
-// a message of the user's, quoting it. The pane is a column of its own beside the view, so it
-// covers nothing, the preview's page included.
+// a message of the user's, quoting it. In a session the pane takes the right panel's place and width
+// (the user's choice of 2026-12-27), so no page of the preview, a native surface, lies over it; in
+// the Hive view and Focus, which have no such panel, it is a column of its own, at the same width.
 
 import { type KeyboardEvent, useEffect, useState } from "react";
 import { holders } from "../chats";
 import { sessionName } from "../chat/Tabs";
+import { PanelGrip, usePanelWidth } from "../chat/PanelGrip";
 import { RowTime } from "../chat/RowTime";
 import type { InboxMessage } from "../generated/core";
 import { featureOn, projectName, useHive } from "../store";
@@ -45,6 +47,7 @@ export function InboxPane() {
 }
 
 function Pane() {
+  const { style, grip } = usePanelWidth();
   const inbox = useHive((s) => s.inbox);
   const failed = useHive((s) => s.inboxFailed);
   const readInbox = useHive((s) => s.readInbox);
@@ -67,7 +70,8 @@ function Pane() {
     setInboxOpen(false);
   };
   return (
-    <section className="inbox-pane" aria-label="Messages from sessions" onKeyDown={onKeyDown}>
+    <section className="right-panel inbox-pane" aria-label="Messages from sessions" style={style} onKeyDown={onKeyDown}>
+      <PanelGrip {...grip} />
       <div className="inbox-head">
         <h2>Messages</h2>
         <button type="button" className="button bare" onClick={() => setInboxOpen(false)}>

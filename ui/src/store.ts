@@ -196,6 +196,7 @@ const NO_SETTINGS: Settings = {
   terminalKey: null,
   composerHeight: null,
   previewWidth: null,
+  rightPanelWidth: null,
   filePaneHeight: null,
   chatWidth: null,
   compactAt: null,
@@ -832,6 +833,8 @@ export type HiveStore = {
   setComposerHeight(px: number | null): Promise<void>;
   /** The preview pane's share of the chat's width, one for all projects; `null` for its default. */
   setPreviewWidth(share: number | null): Promise<void>;
+  /** The right panel's width in pixels, one for all projects; `null` for its default. */
+  setRightPanelWidth(px: number | null): Promise<void>;
   setFilePaneHeight(px: number | null): Promise<void>;
   /** How wide the conversation runs, in thousandths from its column to full width (item 189). */
   setChatWidth(share: number | null): Promise<void>;
@@ -3315,6 +3318,10 @@ export const useHive = create<HiveStore>()((set, get) => {
     async setFilePaneHeight(px) {
       pick({ filePaneHeight: px });
       await kept(["filePaneHeight"], () => ipc().setFilePaneHeight(px));
+    },
+    async setRightPanelWidth(px) {
+      pick({ rightPanelWidth: px });
+      await kept(["rightPanelWidth"], () => ipc().setRightPanelWidth(px));
     },
     async setPreviewWidth(share) {
       pick({ previewWidth: share });

@@ -330,6 +330,8 @@ export interface Ipc {
   /** The composer's height as dragged, in pixels; `null` for its default. */
   setComposerHeight(px: number | null): Promise<Settings>;
   setPreviewWidth(share: number | null): Promise<Settings>;
+  /** The right panel's width as dragged, in pixels; `null` for its default. */
+  setRightPanelWidth(px: number | null): Promise<Settings>;
   setFilePaneHeight(px: number | null): Promise<Settings>;
   setChatWidth(share: number | null): Promise<Settings>;
   setCompactAt(tokens: number | null): Promise<Settings>;
@@ -681,6 +683,7 @@ export const tauriIpc: Ipc = {
   setTerminalKey: (combo) => invoke("set_terminal_key", { combo }),
   setComposerHeight: (px) => invoke("set_composer_height", { px }),
   setPreviewWidth: (share) => invoke("set_preview_width", { share }),
+  setRightPanelWidth: (px) => invoke("set_right_panel_width", { px }),
   setFilePaneHeight: (px) => invoke("set_file_pane_height", { px }),
   setChatWidth: (share) => invoke("set_chat_width", { share }),
   setCompactAt: (tokens) => invoke("set_compact_at", { tokens }),

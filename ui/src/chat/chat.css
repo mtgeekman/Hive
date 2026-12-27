@@ -2092,10 +2092,14 @@
 
 /* The right panel. */
 
+/* The width as dragged (--panel-width, PanelGrip.tsx), less when the window has no room for it: the
+   conversation and a side pane keep their least. It neither shrinks nor grows otherwise, so a side
+   pane's divider follows the pointer. The Messages pane is one too, outside a chat as well. */
 .right-panel {
+  --panel-room: calc(100% - var(--chat-min, 360px));
   position: relative;
-  flex: 1 1 280px;
-  max-width: 320px;
+  flex: 0 0 max(260px, min(var(--panel-width, 320px), var(--panel-room)));
+  min-width: 0;
   min-height: 0;
   border-left: 1px solid var(--hairline);
   background: var(--panel);
@@ -2219,6 +2223,7 @@
    section's header. */
 .panel-fold {
   position: absolute;
+  z-index: 7;
   top: 14px;
   left: 0;
   width: 14px;
@@ -2248,7 +2253,6 @@
 
 .right-panel.folded {
   flex: 0 0 22px;
-  max-width: 22px;
   padding: 0;
   overflow: hidden;
 }
@@ -2956,10 +2960,6 @@
   min-width: var(--chat-min);
 }
 
-.chat-view:has(.active-agents) .right-panel:not(.folded) {
-  flex: 0 0 320px;
-}
-
 .active-agents .sheet-conversation,
 .active-agents .sheet-body {
   flex: 1 1 auto;
@@ -3022,14 +3022,8 @@
   min-width: var(--chat-min);
 }
 
-/* Out of the divider's way: it neither shrinks nor grows, so what the pane gives or takes is the
-   conversation's alone and the divider follows the pointer. */
-.chat-view:has(.preview) .right-panel:not(.folded) {
-  flex: 0 0 320px;
-}
-
-.chat-view:has(.claude-md-pane) .right-panel:not(.folded) {
-  flex: 0 0 320px;
+.chat-view:has(.side-pane) .right-panel {
+  --panel-room: calc(100% - var(--chat-min) - var(--preview-min));
 }
 
 /* The divider: on the conversation's side of the pane's edge, as the page is a native surface
@@ -3051,6 +3045,11 @@
 .preview-grip.dragging {
   background: var(--honey-edge);
   outline: none;
+}
+
+/* The right panel's own divider, inside its edge and under its fold button. */
+.preview-grip.panel-grip {
+  left: 0;
 }
 
 .preview-bar {
@@ -4015,10 +4014,6 @@
 .chat-view:has(.tasks-pane) .chat-main {
   flex: 1 1 var(--chat-min);
   min-width: var(--chat-min);
-}
-
-.chat-view:has(.tasks-pane) .right-panel:not(.folded) {
-  flex: 0 0 320px;
 }
 
 .task-move-dialog {

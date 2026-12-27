@@ -1058,6 +1058,13 @@ pub async fn set_preview_width(hive: Hold<'_>, share: Option<u32>) -> Result<Set
         .await?
 }
 
+/// Keeps the right panel's width as dragged, in pixels; `None` for its default.
+#[tauri::command]
+pub async fn set_right_panel_width(hive: Hold<'_>, px: Option<u32>) -> Result<Settings, String> {
+    hive.with_state(move |state| state.set_right_panel_width(px))
+        .await?
+}
+
 /// Clears the banner's notice the user dismissed, by its text.
 #[tauri::command]
 pub async fn dismiss_notice(hive: Hold<'_>, notice: String) -> Result<Overview, String> {

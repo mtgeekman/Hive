@@ -36,6 +36,7 @@ import { ActiveAgents, useRunningAgents } from "./ActiveAgents";
 import { TerminalDock } from "../terminal/TerminalDock";
 import { CHAT_NAME, chatSessions, isChat } from "../chats";
 import { Spend } from "../chrome/Spend";
+import { InboxPane } from "../chrome/Inbox";
 import { InstructionsButton } from "../chrome/Instructions";
 import { ChatHex } from "./ChatHex";
 import { ChatHandoffDialog, FromChatBanner } from "./ChatHandoff";
@@ -374,6 +375,8 @@ export function ChatView() {
         </div>
         {!chat && <TerminalDock key={view.project} project={view.project} />}
       </div>
+      {/* Open, it takes the right panel's place, which the stylesheet hides. */}
+      <InboxPane />
       <RightPanel key={view.session} session={view.session} project={view.project} summary={summary} root={root} />
     </div>
   );

@@ -1,4 +1,4 @@
-/* The messages sessions left the user (7b.52): the header's button and the pane beside the view. */
+/* The messages sessions left the user (7b.52): the header's button and the pane. */
 
 .chip.inbox-trigger {
   cursor: pointer;
@@ -21,13 +21,9 @@
   background: var(--honey);
 }
 
-.inbox-pane {
-  flex: 0 0 clamp(280px, 28vw, 400px);
-  display: flex;
-  flex-direction: column;
-  min-height: 0;
-  border-left: 1px solid var(--hairline);
-  background: var(--panel);
+/* It is a `.right-panel`, with that panel's width; in a session the panel itself waits hidden. */
+.inbox-pane + .right-panel {
+  display: none;
 }
 
 .inbox-head {
@@ -38,11 +34,14 @@
   border-bottom: 1px solid var(--hairline);
 }
 
-.inbox-head h2 {
+.inbox-pane .inbox-head h2 {
   margin: 0;
   font-family: var(--font-label);
   font-size: 15px;
   font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  color: var(--text);
 }
 
 .inbox-pane > .notes-problem,

@@ -34,8 +34,8 @@ use crate::render::{
 };
 use crate::settings::{
     self, CHAT_FONT_SIZES, CHAT_WIDTHS, COMPACT_ATS, COMPOSER_HEIGHTS, FILE_PANE_HEIGHTS,
-    LinkClick, PREVIEW_WIDTHS, Settings, SettingsStore, TERMINAL_KEY, UsageGoal, font_problem,
-    is_colour, key_problem,
+    LinkClick, PREVIEW_WIDTHS, RIGHT_PANEL_WIDTHS, Settings, SettingsStore, TERMINAL_KEY,
+    UsageGoal, font_problem, is_colour, key_problem,
 };
 use crate::side_job::{self, TaskOutput};
 use crate::skill_fork;
@@ -946,6 +946,24 @@ impl State {
             ));
         }
         let saved = self.settings.change(|s| s.preview_width = share);
+        saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
+        Ok(self.settings())
+    }
+
+    /// Keeps the right panel's width as dragged (7b.52), or `None` for its default. Refused outside
+    /// [`RIGHT_PANEL_WIDTHS`]. The change holds for this run even when the file cannot be written,
+    /// which the error says.
+    pub fn set_right_panel_width(&mut self, px: Option<u32>) -> Result<Settings, String> {
+        if let Some(px) = px
+            && !RIGHT_PANEL_WIDTHS.contains(&px)
+        {
+            return Err(format!(
+                "{px} pixels is not a width the right panel keeps ({} to {})",
+                RIGHT_PANEL_WIDTHS.start(),
+                RIGHT_PANEL_WIDTHS.end()
+            ));
+        }
+        let saved = self.settings.change(|s| s.right_panel_width = px);
         saved.map_err(|e| format!("the width holds until Hive closes, but was not saved: {e}"))?;
         Ok(self.settings())
     }

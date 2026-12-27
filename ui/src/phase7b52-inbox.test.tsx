@@ -63,6 +63,20 @@ describe("the messages sessions leave", () => {
     expect(within(pane()!).getByText("Schema choice")).toBeDefined();
   });
 
+  test("in a session the pane stands in the right panel's place, and is a column elsewhere", async () => {
+    const tile = await atlas();
+    fireEvent.click(button());
+    expect(pane()!.parentElement!.className).toBe("workspace");
+    act(() => useHive.getState().openSession(tile.key, tile.sessions[0]!.id));
+    // Straight before the panel, which the stylesheet then hides (`.inbox-pane + .right-panel`).
+    await waitFor(() => expect(pane()!.nextElementSibling?.getAttribute("aria-label")).toBe("This session"));
+    expect(pane()!.classList.contains("right-panel")).toBe(true);
+    expect(screen.getAllByRole("region", { name: "Messages from sessions" })).toHaveLength(1);
+    fireEvent.click(within(pane()!).getByRole("button", { name: "Close" }));
+    expect(pane()).toBeNull();
+    expect(screen.getByRole("complementary", { name: "This session" })).toBeDefined();
+  });
+
   test("a reply goes to its session quoting it, and takes it away", async () => {
     const tile = await atlas();
     const session = tile.sessions[0]!.id;
@@ -161,5 +175,48 @@ describe("the messages sessions leave", () => {
   test("a long message is quoted by its start", () => {
     const quoted = replyText({ title: "T", text: `${"x".repeat(700)}` }, " ok ");
     expect(quoted).toContain(`> ${"x".repeat(600)}…\n\nok`);
+  });
+});
+
+describe("the right panel's divider", () => {
+  const rect = (left: number, width: number) => ({ left, right: left + width, width, top: 0, bottom: 800, height: 800, x: left, y: 0, toJSON: () => ({}) });
+  const kept = () => fake.calls.filter((c) => c.startsWith("setRightPanelWidth"));
+  const drag = (grip: HTMLElement, to: number) => {
+    fireEvent.pointerDown(grip, { button: 0, pointerId: 1, clientX: 1080 });
+    fireEvent.pointerMove(grip, { buttons: 1, pointerId: 1, clientX: to });
+    fireEvent.pointerUp(grip, { pointerId: 1, clientX: to });
+  };
+  /** A 1400 px chat, its panel 320 px wide at the right. */
+  async function open() {
+    const tile = await atlas();
+    act(() => useHive.getState().openSession(tile.key, tile.sessions[0]!.id));
+    const panel = await screen.findByRole("complementary", { name: "This session" });
+    vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(rect(1080, 320));
+    vi.spyOn(panel.parentElement!, "getBoundingClientRect").mockReturnValue(rect(0, 1400));
+    return { panel, grip: within(panel).getByRole("separator", { name: "Right panel width" }) };
+  }
+
+  test("a drag keeps the width, which Messages opens at too, and a double click the default", async () => {
+    const { panel, grip } = await open();
+    expect(panel.style.getPropertyValue("--panel-width")).toBe("320px");
+    drag(grip, 900);
+    expect(kept()).toEqual(["setRightPanelWidth 500"]);
+    await waitFor(() => expect(panel.style.getPropertyValue("--panel-width")).toBe("500px"));
+    fireEvent.click(button());
+    expect(pane()!.style.getPropertyValue("--panel-width")).toBe("500px");
+    fireEvent.doubleClick(within(pane()!).getByRole("separator", { name: "Right panel width" }));
+    await waitFor(() => expect(panel.style.getPropertyValue("--panel-width")).toBe("320px"));
+  });
+
+  test("the limits hold, a side pane keeps its room, and the arrow keys move it", async () => {
+    const { grip } = await open();
+    drag(grip, 1390);
+    drag(grip, 100);
+    fireEvent.keyDown(grip, { key: "ArrowLeft" });
+    fireEvent.keyDown(grip, { key: "ArrowRight" });
+    expect(kept()).toEqual(["setRightPanelWidth 260", "setRightPanelWidth 900", "setRightPanelWidth 340", "setRightPanelWidth 300"]);
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    drag(grip, 100);
+    expect(kept().at(-1)).toBe("setRightPanelWidth 720");
   });
 });

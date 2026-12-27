@@ -243,7 +243,8 @@ export function App() {
             <ChatView />
           </div>
         )}
-        <InboxPane />
+        {/* A session's view draws its own, over its right panel. */}
+        {view.kind !== "session" && <InboxPane />}
       </div>
       {/* The chat draws its own, under the conversation (item 242). */}
       {view.kind === "focus" && <TerminalDock key={view.project} project={view.project} />}

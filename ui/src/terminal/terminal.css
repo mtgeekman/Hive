@@ -313,10 +313,6 @@
   min-width: var(--chat-min);
 }
 
-.chat-view:has(.git-room) .right-panel:not(.folded) {
-  flex: 0 0 320px;
-}
-
 .git-pane {
   flex: 1 1 auto;
   min-width: 0;

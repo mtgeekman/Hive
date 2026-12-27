@@ -152,6 +152,7 @@ fn main() -> std::process::ExitCode {
                 commands::set_terminal_key,
                 commands::set_composer_height,
                 commands::set_preview_width,
+                commands::set_right_panel_width,
                 commands::set_file_pane_height,
                 commands::set_chat_width,
                 commands::set_compact_at,
