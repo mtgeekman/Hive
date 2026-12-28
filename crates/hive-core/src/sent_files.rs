@@ -149,7 +149,14 @@ fn leads_away(
                 rest.next();
                 here.pop();
             }
-            path = here.join(rest.as_path()).join(parts.as_path());
+            // A drive's path stands alone, which `join` knows only where there are drives.
+            let whole = target.to_string_lossy().chars().nth(1) == Some(':');
+            path = if whole {
+                target
+            } else {
+                here.join(rest.as_path())
+            }
+            .join(parts.as_path());
             continue 'whole;
         }
         return false;
