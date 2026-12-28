@@ -22,6 +22,9 @@
 //!   transcripts, 2.1.316, 2026-11-02).
 //! - AskUserQuestion: `questions`, and `answers`, an object from each question's text to the
 //!   answer (probe p29, 2.1.305).
+//! - SendUserFile: `caption`, `display`, and `attachments`, each with `path` (whole), `size`,
+//!   `isImage`, and on newer versions `media_type`, `file_uuid` and more (the user's transcripts,
+//!   2.1.160 to 2.1.357, 2026-12-27).
 //! - A background task's id: a shell's `backgroundTaskId`, a Monitor's `taskId` (p18, p19b).
 
 use std::fmt;
@@ -71,6 +74,19 @@ pub struct ToolUseResult {
     /// A Code Mode script's run (`evalId` on a REPL result, 2.1.323 on): its output comes later,
     /// in a `repl-eval` event naming the same number (7b.33).
     pub eval: Option<u32>,
+    /// SendUserFile: the files sent, how many of them could not be read, and what was said of them.
+    pub sent: Vec<SentFile>,
+    pub sent_left_out: u32,
+    pub caption: Option<String>,
+    /// The result carries a `message` of its own, so files beside it are not the whole of it.
+    pub message: bool,
+}
+
+/// One file a SendUserFile call sent: its whole path, and its size then.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SentFile {
+    pub path: String,
+    pub size: Option<u64>,
 }
 
 /// One finding of a ReportFindings call. Each is the CLI's own text, `None` when it does not say.
@@ -331,6 +347,47 @@ impl Shape for Findings {
     }
 }
 
+impl Shape for SentFile {
+    /// A file with no path is nothing to open: [`SentFiles`] counts it.
+    fn object<'de, A: MapAccess<'de>>(mut map: A) -> Result<Option<Self>, A::Error> {
+        let (mut path, mut size) = (None, None);
+        while let Some(key) = map.next_key::<String>()? {
+            match key.as_str() {
+                "path" => path = map.next_value::<Lenient<String>>()?.0,
+                "size" => size = map.next_value::<Lenient<u64>>()?.0,
+                _ => {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+        }
+        Ok(path
+            .filter(|p| !p.trim().is_empty())
+            .map(|path| SentFile { path, size }))
+    }
+}
+
+/// SendUserFile's list: the files that read, and a count of those that did not.
+struct SentFiles {
+    read: Vec<SentFile>,
+    left_out: u32,
+}
+
+impl Shape for SentFiles {
+    fn list<'de, A: SeqAccess<'de>>(mut seq: A) -> Result<Option<Self>, A::Error> {
+        let mut files = SentFiles {
+            read: Vec::new(),
+            left_out: 0,
+        };
+        while let Some(Lenient(item)) = seq.next_element::<Lenient<SentFile>>()? {
+            match item {
+                Some(file) => files.read.push(file),
+                None => files.left_out += 1,
+            }
+        }
+        Ok(Some(files))
+    }
+}
+
 /// An object of texts, such as AskUserQuestion's answers: an entry whose value is not text is
 /// skipped.
 struct Texts(Vec<(String, String)>);
@@ -424,6 +481,14 @@ impl Shape for ToolUseResult {
                         r.findings_left_out = findings.left_out;
                     }
                 }
+                "attachments" => {
+                    if let Some(files) = map.next_value::<Lenient<SentFiles>>()?.0 {
+                        r.sent = files.read;
+                        r.sent_left_out = files.left_out;
+                    }
+                }
+                "caption" => r.caption = map.next_value::<Lenient<String>>()?.0,
+                "message" => r.message = map.next_value::<Lenient<String>>()?.0.is_some(),
                 "answers" => {
                     r.answers = map
                         .next_value::<Lenient<Texts>>()?
@@ -585,6 +650,39 @@ mod tests {
                 .answers
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn files_sent_keep_their_paths_and_sizes_and_count_what_did_not_read() {
+        let r = read(json!({
+            "caption": "The plan", "display": "render", "rendered_locally": true,
+            "attachments": [
+                {"path": "F:\\g\\plan.html", "size": 48959, "isImage": false,
+                 "media_type": "text/html", "pathValidated": true, "file_uuid": "u"},
+                {"path": "F:\\g\\a.png", "size": "big", "thumbnail": {"width": 400}},
+                {"size": 3},
+                {"path": " "},
+                "not an object",
+            ],
+        }))
+        .unwrap();
+        assert_eq!(r.caption.as_deref(), Some("The plan"));
+        assert_eq!(r.sent_left_out, 3);
+        assert_eq!(
+            r.sent,
+            [
+                SentFile {
+                    path: "F:\\g\\plan.html".into(),
+                    size: Some(48959),
+                },
+                SentFile {
+                    path: "F:\\g\\a.png".into(),
+                    size: None,
+                },
+            ]
+        );
+        let other = read(json!({"attachments": "none", "caption": 3})).unwrap();
+        assert_eq!((other.sent.len(), other.caption), (0, None));
     }
 
     /// RR7: a shell's own task id wins over another the result names, whichever comes first.

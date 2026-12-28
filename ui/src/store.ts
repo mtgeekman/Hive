@@ -420,7 +420,9 @@ export function sourceKey(session: string, source: PayloadRef): string {
 }
 
 /** An image opened whole over the window (Phase 7b.3), and its name. */
-export type ViewedImage = { session: string; image: AttachmentRef; label: string };
+export type ViewedImage = { session: string; image: AttachmentRef; label: string } | ViewedSent;
+/** A file a session sent the user (7b.52), open whole over the window: a picture, or text. */
+export type ViewedSent = { sent: string; as: "picture" | "text"; label: string };
 
 /** The key a row's expanded state is kept under, so it survives the row scrolling away. */
 export function rowKey(session: string, id: string): string {

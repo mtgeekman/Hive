@@ -26,7 +26,7 @@ function isWork(block: ReplyBlock): boolean {
   if (block.kind === "text") return block.text.trim() === "";
   if (block.kind !== "tool") return false;
   const detail = block.result?.detail?.kind;
-  return detail !== "answers" && detail !== "findings";
+  return detail !== "answers" && detail !== "findings" && detail !== "sent";
 }
 
 type Piece = { item: Item } & Part;

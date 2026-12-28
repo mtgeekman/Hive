@@ -34,8 +34,8 @@ use super::{
     Answered, AttachmentRef, Background, CallRecord, Change, ChangedFile, Command, Compaction,
     ERROR_CHARS, Finding, Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES,
     PREVIEW_BYTES, PayloadRef, Preview, Prompt, RECENT_CALLS, Reply, ReplyBlock, Report,
-    SUBJECT_BYTES, SessionFacts, SideJob, Skill, SkillTurn, SkillWaiting, ToolCall, ToolDetail,
-    ToolOutcome, Unreadable,
+    SUBJECT_BYTES, SentFile, SessionFacts, SideJob, Skill, SkillTurn, SkillWaiting, ToolCall,
+    ToolDetail, ToolOutcome, Unreadable,
 };
 use crate::transcript::line::{self, Body, Line, Meta, UnknownReason};
 use crate::transcript::read::Chunk;
@@ -2845,6 +2845,21 @@ fn detail(r: &ToolUseResult) -> Option<ToolDetail> {
             level: r.level.clone(),
             findings,
             left_out: r.findings_left_out,
+        });
+    }
+    // Files with a message beside them are another tool's, whose message the card would drop.
+    if !r.sent.is_empty() && !r.message {
+        return Some(ToolDetail::Sent {
+            caption: r.caption.clone().filter(|c| !c.trim().is_empty()),
+            files: r
+                .sent
+                .iter()
+                .map(|f| SentFile {
+                    path: f.path.clone(),
+                    size: f.size,
+                })
+                .collect(),
+            left_out: r.sent_left_out,
         });
     }
     if !r.answers.is_empty() {

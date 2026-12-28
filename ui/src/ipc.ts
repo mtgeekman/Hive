@@ -61,7 +61,7 @@ import type {
   Features,
   UserChange,
   UserMessage,
-  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, SavedFile, FileShown, FolderList, ProjectSpends, UsageGoal, UsageLimits, PeriodSpend, SpendLimits,
+  Search, SessionsMoved, ClaudeMd, ClaudeMdKind, EditorState, Skill, SkillFile, SkillsHeld, AgentEntry, AgentFile, AgentsHeld, SavedFile, FileShown, SentNow, FolderList, ProjectSpends, UsageGoal, UsageLimits, PeriodSpend, SpendLimits,
   ToolDetail,
   ElicitReply,
 } from "./generated/core";
@@ -369,6 +369,14 @@ export interface Ipc {
   saveFile(root: string, relative: string, text: string, version: string): Promise<FileShown>;
   /** Shows a project's file or folder in Explorer; an empty `relative` is the project's own. */
   revealInExplorer(root: string, relative: string): Promise<void>;
+  /** What is at each path a session sent the user now (7b.52), in the order asked. */
+  sentFiles(paths: string[]): Promise<SentNow[]>;
+  /** A sent picture, as a `data:` address. */
+  sentPicture(path: string): Promise<string>;
+  /** A sent text file, from its start. */
+  sentText(path: string): Promise<FileShown>;
+  /** Shows a sent file in Explorer. */
+  revealSent(path: string): Promise<void>;
   setArtifacts(on: boolean): Promise<Settings>;
   /** Turns the task lists on or off (7b.33). */
   setTaskLists(on: boolean): Promise<Settings>;
@@ -709,6 +717,10 @@ export const tauriIpc: Ipc = {
   deleteEntries: (root, relatives) => invoke("delete_entries", { root, relatives }),
   saveFile: (root, relative, text, version) => invoke("save_file", { root, relative, text, version }),
   revealInExplorer: (root, relative) => invoke("reveal_in_explorer", { root, relative }),
+  sentFiles: (paths) => invoke("sent_files", { paths }),
+  sentPicture: (path) => invoke("sent_picture", { path }),
+  sentText: (path) => invoke("sent_text", { path }),
+  revealSent: (path) => invoke("reveal_sent", { path }),
   setArtifacts: (on) => invoke("set_artifacts", { on }),
   setTaskLists: (on) => invoke("set_task_lists", { on }),
   setOptimizePrompt: (prompt) => invoke("set_optimize_prompt", { prompt }),

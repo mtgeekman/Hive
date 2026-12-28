@@ -1051,6 +1051,50 @@ pub async fn reveal_in_explorer(root: String, relative: String) -> Result<(), St
     .map_err(|e| e.to_string())
 }
 
+/// What is at each path a session sent the user now (7b.52), for its card in the chat. Core's
+/// `sent_files` decides which open; none is written or run.
+#[tauri::command]
+pub async fn sent_files(paths: Vec<String>) -> Result<Vec<hive_core::sent_files::SentNow>, String> {
+    blocking(move || {
+        Ok(paths
+            .iter()
+            .map(|p| hive_core::sent_files::look(p))
+            .collect())
+    })
+    .await
+}
+
+/// A picture a session sent the user, as a `data:` address.
+#[tauri::command]
+pub async fn sent_picture(path: String) -> Result<String, String> {
+    use base64::Engine as _;
+    blocking(move || {
+        let (bytes, media_type) =
+            hive_core::sent_files::picture(&path).map_err(std::io::Error::other)?;
+        Ok(format!(
+            "data:{media_type};base64,{}",
+            base64::engine::general_purpose::STANDARD.encode(bytes)
+        ))
+    })
+    .await
+}
+
+/// A text file a session sent the user, from its start.
+#[tauri::command]
+pub async fn sent_text(path: String) -> Result<FileShown, String> {
+    blocking(move || hive_core::sent_files::text(&path).map_err(std::io::Error::other)).await
+}
+
+/// Shows a file a session sent the user in Explorer, selected and not opened.
+#[tauri::command]
+pub async fn reveal_sent(path: String) -> Result<(), String> {
+    blocking(move || {
+        let path = hive_core::sent_files::place(&path).map_err(std::io::Error::other)?;
+        hive_platform::reveal(&path)
+    })
+    .await
+}
+
 /// Keeps the preview pane's width as dragged; `None` for its default.
 #[tauri::command]
 pub async fn set_preview_width(hive: Hold<'_>, share: Option<u32>) -> Result<Settings, String> {

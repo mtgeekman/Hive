@@ -15,6 +15,7 @@ import { duration, headLines, relativePath, toolMeta } from "./format";
 import { Thumbnails } from "./Images";
 import { CodeBlock, Markdown } from "./Markdown";
 import { inputLine } from "./rows";
+import { fileName, SentFiles } from "./SentFiles";
 import { RowTime } from "./RowTime";
 import { InWords, isCommand, useWords, WordsButton } from "./Words";
 import { utf8Bytes } from "./whole";
@@ -361,6 +362,33 @@ function AnswersRow({ session, call }: { session: string; call: ToolCall }) {
   );
 }
 
+/** Files the session sent the user (7b.52): what it said of them, then each file. */
+function SentRow({ session, call }: { session: string; call: ToolCall }) {
+  const [open, toggle] = useOpen(session, call.id, true);
+  const detail = call.result?.detail;
+  if (detail?.kind !== "sent") return null;
+  const count = detail.files.length + detail.leftOut;
+  return (
+    <div className="tool">
+      <div className="tool-line">
+        <button type="button" className="tool-head" aria-expanded={open} onClick={toggle}>
+          <span className="tool-name">Sent you</span>{" "}
+          <span className="tool-subject">{count === 1 && detail.files[0] ? fileName(detail.files[0].path) : `${count} files`}</span>
+        </button>
+        <RowTime time={call.time} />
+        <OpenCall session={session} call={call} />
+      </div>
+      {open && (
+        <div className="tool-body sent">
+          {detail.caption !== null && <p className="sent-caption">{detail.caption}</p>}
+          <SentFiles files={detail.files} />
+          {detail.leftOut > 0 && <div className="tool-meta">{detail.leftOut} more could not be read. Open shows the call whole.</div>}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** How a later ReportFindings call says a finding went, in the row's words. */
 function outcomeWords(outcome: string): string {
   if (outcome === "fixed") return "Fixed";
@@ -676,6 +704,8 @@ export const ToolRow = memo(function ToolRow({ session, call, root }: Props) {
       <AnswersRow session={session} call={call} />
     ) : call.result?.detail?.kind === "findings" ? (
       <FindingsRow session={session} call={call} root={root} />
+    ) : call.result?.detail?.kind === "sent" ? (
+      <SentRow session={session} call={call} />
     ) : (
       <PlainRow session={session} call={call} root={root} />
     );

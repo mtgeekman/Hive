@@ -49,7 +49,7 @@ import type {
   SearchHit,
 } from "./generated/core";
 import { PANEL_PARTS, RIGHT_PANEL_WIDTH_MAX, RIGHT_PANEL_WIDTH_MIN, RECENT_CALLS, SEARCH_HITS_MAX, COMMANDS_FOLD } from "./generated/core";
-import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, Holder, ProjectSpends, SavedFile, Skill, SkillFile, TabsView } from "./generated/core";
+import type { AgentEntry, AgentFile, ClaudeMd, ClaudeMdKind, FolderEntry, Holder, ProjectSpends, SavedFile, Skill, SkillFile, TabsView, SentNow } from "./generated/core";
 import { createFakeLive, type FakeLive } from "./fake-live";
 import { createFakeTerminals, type FakeTerminals } from "./fake-terminal";
 import { moved, place, shownIds } from "./focus/field";
@@ -136,6 +136,8 @@ export type Fake = Ipc & {
   agyLists: AgyChoices;
   /** The images `agyImage` answers, by `session/name`; any other is refused, as core does. */
   agyImages: Record<string, string>;
+  /** The files sessions sent the user, by path: what is there now, and what it holds. Any other is gone. */
+  sent: Record<string, { now: SentNow; holds?: string }>;
   /** What `agyUsage` answers (7b.39): none before any read. */
   agyKeptUsage: AgyUsage | null;
   /** Links followed and not yet taken (item 244); `follow` adds one as a later start would. */
@@ -947,6 +949,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       return structuredClone(fake.agyLists);
     },
     agyImages: {},
+    sent: {},
     agyKeptUsage: null,
     async agyUsage() {
       fake.calls.push("agyUsage");
@@ -2091,6 +2094,25 @@ export function createFake(options: FakeOptions = {}): Fake {
         hiddenSessions: still.length > 0 ? { ...hidden, [key]: still } : hidden,
       };
       return structuredClone(fake.settingsState);
+    },
+    async sentFiles(paths) {
+      fake.calls.push(`sentFiles ${paths.join(" ")}`);
+      return paths.map((p) => fake.sent[p]?.now ?? { kind: "other", size: null, modified: null, problem: "This file is gone." });
+    },
+    async sentPicture(path) {
+      fake.calls.push(`sentPicture ${path}`);
+      const holds = fake.sent[path]?.holds;
+      if (holds === undefined) throw "This file is gone.";
+      return holds;
+    },
+    async sentText(path) {
+      fake.calls.push(`sentText ${path}`);
+      const text = fake.sent[path]?.holds;
+      if (text === undefined) throw "This file is gone.";
+      return { text, fullLen: new TextEncoder().encode(text).length, binary: false, version: null };
+    },
+    async revealSent(path) {
+      fake.calls.push(`revealSent ${path}`);
     },
     async revealInExplorer(root, relative) {
       fake.calls.push(`revealInExplorer ${root} ${relative}`);

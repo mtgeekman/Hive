@@ -34,7 +34,7 @@ pub use search::{SEARCH_HITS_MAX, Search, SearchHit};
 pub const ERROR_CHARS: usize = 200;
 
 /// Bumped on any change to the types below that the UI must know about.
-pub const RENDER_MODEL_VERSION: u32 = 16;
+pub const RENDER_MODEL_VERSION: u32 = 17;
 
 /// How much of a tool input or tool result an item carries; the rest is fetched on demand.
 pub const PREVIEW_BYTES: usize = 4096;
@@ -339,6 +339,22 @@ pub enum ToolDetail {
         findings: Vec<Finding>,
         left_out: u32,
     },
+    /// Files the session sent the user (SendUserFile, 7b.52): what it said of them, each file, and
+    /// how many could not be read. What is at each path now is [`crate::sent_files`]'s to say.
+    #[serde(rename_all = "camelCase")]
+    Sent {
+        caption: Option<String>,
+        files: Vec<SentFile>,
+        left_out: u32,
+    },
+}
+
+/// One file a session sent the user: its whole path, and its size in bytes when it was sent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SentFile {
+    pub path: String,
+    pub size: Option<u64>,
 }
 
 /// One finding of a review's report, in the CLI's words; `None` where it does not say. `outcome`

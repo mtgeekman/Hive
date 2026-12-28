@@ -124,6 +124,13 @@ fn texts(item: &Item) -> Vec<Cow<'_, str>> {
                             report_texts(&mut out, level.as_deref(), findings, *left_out);
                             continue;
                         }
+                        if let Some(ToolDetail::Sent { caption, files, .. }) =
+                            call.result.as_ref().and_then(|r| r.detail.as_ref())
+                        {
+                            out.extend(caption.as_deref().map(Cow::Borrowed));
+                            out.extend(files.iter().map(|f| Cow::Borrowed(f.path.as_str())));
+                            continue;
+                        }
                         out.push(Cow::Borrowed(&call.name));
                         out.extend(call.subject.as_deref().map(Cow::Borrowed));
                         out.push(Cow::Borrowed(&call.input.text));

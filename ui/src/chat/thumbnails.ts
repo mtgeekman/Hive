@@ -12,6 +12,8 @@ import { sourceKey } from "../store";
 export const THUMBS_KEPT = 300;
 /** The box a thumbnail fits, in CSS pixels; drawn at the screen's pixel ratio. */
 export const THUMB_BOX = { width: 120, height: 80 };
+/** The same for a picture a session sent the user, which shows larger (`.sent-picture`). */
+export const SENT_BOX = { width: 320, height: 200 };
 
 /**
  * Shrinks an image (base64, as the transcript holds it) to fit `width` by `height` device pixels,
@@ -34,21 +36,35 @@ export function clearThumbnails() {
 
 /** The thumbnail of `image` in session `session`: made once, then kept while it is asked for. */
 export function thumbnail(session: string, image: AttachmentRef): Promise<string> {
-  const key = sourceKey(session, image.source);
+  return keep(sourceKey(session, image.source), async () => {
+    const payload = await ipc().payload(session, image.source);
+    if (payload.kind !== "data") throw new Error("the transcript holds no image there");
+    return fitted(payload.base64, payload.mediaType ?? image.mediaType ?? "image/png", THUMB_BOX);
+  });
+}
+
+/** A picture a session sent (7b.52), small: read from its file, and again once that changed (`modified`). */
+export function sentThumbnail(path: string, modified: number | null): Promise<string> {
+  return keep(`sent|${path}|${modified}`, async () => {
+    const [, type, base64] = /^data:([^;]+);base64,(.*)$/s.exec(await ipc().sentPicture(path)) ?? [];
+    if (type === undefined || base64 === undefined) throw new Error("that file holds no picture");
+    return fitted(base64, type, SENT_BOX);
+  });
+}
+
+function fitted(base64: string, type: string, box: { width: number; height: number }): Promise<string> {
+  const ratio = window.devicePixelRatio || 1;
+  return shrink(base64, type, Math.round(box.width * ratio), Math.round(box.height * ratio));
+}
+
+function keep(key: string, make: () => Promise<string>): Promise<string> {
   const known = kept.get(key);
   if (known) {
     kept.delete(key);
     kept.set(key, known);
     return known;
   }
-  const made = ipc()
-    .payload(session, image.source)
-    .then((payload) => {
-      if (payload.kind !== "data") throw new Error("the transcript holds no image there");
-      const ratio = window.devicePixelRatio || 1;
-      const type = payload.mediaType ?? image.mediaType ?? "image/png";
-      return shrink(payload.base64, type, Math.round(THUMB_BOX.width * ratio), Math.round(THUMB_BOX.height * ratio));
-    });
+  const made = make();
   kept.set(key, made);
   // One that could not be made is asked for again next time, not remembered as failed.
   made.catch(() => {

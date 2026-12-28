@@ -26,8 +26,8 @@ use crate::render::{
     Answered, AttachmentRef, Background, CallRecord, Change, ChangedFile, Command, Compaction,
     Diagnostics, Finding, Handback, Item, ItemBody, Notice, PayloadRef, Preview, Prompt,
     RECENT_CALLS, RENDER_MODEL_VERSION, Reply, ReplyBlock, Report, SEARCH_HITS_MAX, Script, Search,
-    SearchHit, SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome, Unreadable,
-    UserMessage,
+    SearchHit, SentFile, SessionFacts, SideJob, SkillTurn, ToolCall, ToolDetail, ToolOutcome,
+    Unreadable, UserMessage,
 };
 use crate::settings::{
     CHAT_WIDTHS, COMMANDS_FOLD, COMPACT_AT_DEFAULT, COMPACT_ATS, COMPOSER_HEIGHTS,
@@ -207,6 +207,9 @@ pub fn typescript() -> String {
         crate::project_files::FolderEntry::decl(&cfg),
         crate::project_files::FolderList::decl(&cfg),
         crate::project_files::FileShown::decl(&cfg),
+        SentFile::decl(&cfg),
+        crate::sent_files::SentKind::decl(&cfg),
+        crate::sent_files::SentNow::decl(&cfg),
         crate::git::GitFile::decl(&cfg),
         crate::git::GitStatus::decl(&cfg),
         crate::git::DiffLine::decl(&cfg),

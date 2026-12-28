@@ -603,7 +603,7 @@ fn on_a_drive(path: &str) -> bool {
 }
 
 /// Whether `text` starts with a drive: a letter, a colon and a slash either way.
-fn is_drive_path(text: &str) -> bool {
+pub(crate) fn is_drive_path(text: &str) -> bool {
     let b = text.as_bytes();
     b.len() > 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/')
 }
@@ -678,7 +678,7 @@ static CLOSED_FOLDERS: std::sync::RwLock<Vec<String>> = std::sync::RwLock::new(V
 
 /// `path` as Windows resolves it (links, junctions and short names followed), as a key; for a
 /// file not there yet, its folder resolved and its name. `None` when neither resolves.
-fn resolved_key(path: &Path) -> Option<String> {
+pub(crate) fn resolved_key(path: &Path) -> Option<String> {
     let resolved = std::fs::canonicalize(path).ok().or_else(|| {
         let folder = std::fs::canonicalize(path.parent()?).ok()?;
         Some(folder.join(path.file_name()?))

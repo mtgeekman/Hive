@@ -18,7 +18,7 @@ pub const ENTRIES_MAX: usize = 5_000;
 /// The most of a file the sheet is given, in bytes.
 pub const FILE_SHOWN_MAX: u64 = 2 << 20;
 /// How much of a file's start decides whether it is text.
-const SNIFF: usize = 8 << 10;
+pub(crate) const SNIFF: usize = 8 << 10;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -157,7 +157,7 @@ pub fn read_file(root: &Path, relative: &str) -> io::Result<FileShown> {
     Ok(shown(bytes, meta.len()))
 }
 
-fn shown(bytes: Vec<u8>, full_len: u64) -> FileShown {
+pub(crate) fn shown(bytes: Vec<u8>, full_len: u64) -> FileShown {
     let binary = bytes[..bytes.len().min(SNIFF)].contains(&0);
     let whole = full_len == bytes.len() as u64;
     // Only text that reads as UTF-8 is edited: other bytes would come back from the box as U+FFFD

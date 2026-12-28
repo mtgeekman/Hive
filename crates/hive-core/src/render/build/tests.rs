@@ -1486,6 +1486,28 @@ fn rv6_a_clean_review_is_a_review_with_nothing_found() {
     );
 }
 
+/// 7b.52: a file sent to the user is a card's, unless the result says more than the card shows.
+#[test]
+fn files_sent_to_the_user_are_the_calls_detail() {
+    let files = json!([{"path": "F:\\g\\a.png", "size": 5, "isImage": true}, {"size": 1}]);
+    assert_eq!(
+        detail_of(json!({"caption": "Look", "attachments": files})),
+        Some(ToolDetail::Sent {
+            caption: Some("Look".into()),
+            files: vec![SentFile {
+                path: "F:\\g\\a.png".into(),
+                size: Some(5),
+            }],
+            left_out: 1,
+        })
+    );
+    assert_eq!(
+        detail_of(json!({"message": "Read this", "attachments": files})),
+        None
+    );
+    assert_eq!(detail_of(json!({"caption": "x", "attachments": []})), None);
+}
+
 #[test]
 fn rv5_a_level_with_no_findings_list_is_no_review() {
     assert_eq!(detail_of(json!({"level": "high"})), None);

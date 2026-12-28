@@ -1361,6 +1361,80 @@
   border-color: var(--blue-text);
 }
 
+/* Files a session sent the user (7b.52): its pictures as tiles of one size, so a row's height does
+   not move as they load, then the other files a line each. */
+.tool-body.sent {
+  padding: 10px 12px;
+}
+
+.sent-caption {
+  margin: 0 0 8px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.sent-pictures {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.sent-tile {
+  width: 320px;
+  max-width: 100%;
+}
+
+.sent-picture {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  height: 200px;
+  padding: 0;
+  overflow: hidden;
+  background: var(--ground);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  cursor: zoom-in;
+}
+
+.sent-picture img {
+  display: block;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.sent-picture:hover,
+.sent-picture:focus-visible {
+  border-color: var(--blue-text);
+}
+
+.sent-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 28px;
+}
+
+.sent-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sent-line .tool-meta {
+  flex: 1;
+  white-space: nowrap;
+}
+
+.sent-text {
+  width: min(900px, calc(94vw - 20px));
+  max-height: calc(92vh - 60px);
+  overflow: auto;
+}
+
 /* Images Antigravity made for the session (7b.38): under the reply's text; a click shows one larger. */
 .agy-images {
   display: flex;
@@ -2756,6 +2830,11 @@
   border: 0;
   font-size: 12px;
   color: var(--blue);
+}
+
+.sent-line .panel-more {
+  flex: none;
+  margin-top: 0;
 }
 
 /* A session's search (Phase 7b.4): the bar above the composer, and the rows and words it found. */

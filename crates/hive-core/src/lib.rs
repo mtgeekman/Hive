@@ -47,6 +47,7 @@ pub mod preview_tools;
 pub mod project_files;
 pub mod project_tools;
 pub mod render;
+pub mod sent_files;
 pub mod settings;
 pub mod side_job;
 pub mod skill_fork;
