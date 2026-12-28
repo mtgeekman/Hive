@@ -18,7 +18,7 @@ import { useNow } from "../clock";
 import { RAIL_RECENT_DAYS, type RailRecent, type Tile } from "../generated/core";
 import { ago, freshness, tint, unsavedWords } from "../hive/fade";
 import { DRAG_THRESHOLD } from "../hive/geometry";
-import { useHive } from "../store";
+import { inboxShown, useHive } from "../store";
 import { daysWords, filterSections, keepPlaces, keepSections, recentKeeper, movedPins, pinDrop, type RailBlock, railCodes, railGroups, railSections, type Sections, subProjects } from "./railRules";
 import "./chat.css";
 
@@ -76,7 +76,7 @@ export function Rail({ current = null, home = false, hidden = false }: { current
   const openProject = useHive((s) => s.openProject);
   const now = useNow();
   const waiting = useMemo(() => new Set(waitingList.map((w) => w.project)), [waitingList]);
-  const inbox = useHive((s) => s.inbox);
+  const inbox = useHive(inboxShown);
   const messages = useMemo(() => byProject(inbox), [inbox]);
   const { blocks, grouped } = useMemo(() => railGroups(tiles ?? [], userGroups ?? [], regions ?? [], pinned ?? [], folded ?? []), [tiles, userGroups, regions, pinned, folded]);
   const sections = useMemo(() => railSections(ungrouped(tiles ?? [], grouped), pinned ?? [], waiting), [tiles, grouped, pinned, waiting]);

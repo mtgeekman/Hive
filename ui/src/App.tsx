@@ -20,7 +20,7 @@ import { ProjectDialog } from "./chrome/ProjectDialog";
 import { RemoveAgyDialog } from "./chat/RemoveAgy";
 import { RowMenu } from "./chat/RowMenu";
 import { useNoBrowserMenu } from "./browserMenu";
-import { type HiveStore, projectName, useHive } from "./store";
+import { type HiveStore, inboxOpen, projectName, useHive } from "./store";
 import { matches, terminalKey } from "./terminal/shortcut";
 import { TerminalDock } from "./terminal/TerminalDock";
 import "./shell.css";
@@ -203,6 +203,10 @@ export function App() {
       } else if (e.key === "Escape" && view.kind === "session" && useHive.getState().sheet?.session === view.session && !paletteOpen && !e.defaultPrevented) {
         // The sheet over the conversation goes first.
         useHive.getState().closeSheet();
+      } else if (e.key === "Escape" && inboxOpen(useHive.getState()) && !paletteOpen && !e.defaultPrevented) {
+        // The Messages pane is over the right panel, wherever the focus is: it goes before a turn
+        // stops (7b.52).
+        useHive.getState().setInboxOpen(false);
       } else if (e.key === "Escape" && view.kind === "session" && !paletteOpen && !e.defaultPrevented) {
         // While the session in view works, Esc stops its turn (the canvas's "Esc to
         // interrupt"); otherwise it goes back to the hive (decided at the 5b open).

@@ -327,7 +327,10 @@ pub async fn notes(hive: Hold<'_>) -> Result<BTreeMap<String, ProjectNotes>, Str
 /// The messages sessions left the user (7b.52), and the taskbar badge brought up to them.
 #[tauri::command]
 pub async fn inbox(app: AppHandle, hive: Hold<'_>) -> Result<Vec<InboxMessage>, String> {
-    let open = hive.with_state(|state| state.inbox()).await?;
+    let (open, on) = hive
+        .with_state(|state| (state.inbox(), state.settings().features.inbox))
+        .await?;
+    crate::engine::messages_on(&app, on);
     crate::engine::count_inbox(&app, &open);
     Ok(open)
 }
@@ -1853,6 +1856,7 @@ pub async fn set_task_lists(hive: Hold<'_>, on: bool) -> Result<Settings, String
 /// written, which the error says.
 #[tauri::command]
 pub async fn set_features(
+    app: AppHandle,
     hive: Hold<'_>,
     features: hive_core::settings::Features,
 ) -> Result<Settings, String> {
@@ -1860,6 +1864,7 @@ pub async fn set_features(
     let saved = hive
         .with_state(move |state| state.set_features(features))
         .await;
+    crate::engine::messages_on(&app, features.inbox);
     hive.engine().features(features).await?;
     saved?
 }

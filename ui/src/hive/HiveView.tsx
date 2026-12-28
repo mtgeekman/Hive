@@ -11,7 +11,7 @@ import {
 import type { Cell, Region, Tile as TileData } from "../generated/core";
 import { byProject } from "../chrome/inboxCounts";
 import { useNow } from "../clock";
-import { previewCovered, useHive } from "../store";
+import { inboxShown, previewCovered, useHive } from "../store";
 import { type Camera, fit, toScreen, toWorld, visible, zoomAt, ZOOM_STEP } from "./camera";
 import {
   bounds,
@@ -131,7 +131,7 @@ export function HiveView({ active }: { active: boolean }) {
   // A sub-project waiting on the user glows on its project's tile too (7b.19 review 3), which
   // says so in its own words (the re-review: Enter opens the project's own session).
   const waitingSubs = waitingProjects;
-  const inbox = useHive((s) => s.inbox);
+  const inbox = useHive(inboxShown);
   const messages = useMemo(() => byProject(inbox), [inbox]);
   const waitingSessions = useMemo(() => new Set(waiting.map((w) => w.session)), [waiting]);
   const notes = useHive((s) => s.notes);

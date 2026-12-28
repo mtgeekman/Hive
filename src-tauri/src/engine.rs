@@ -667,11 +667,17 @@ struct Asking {
     waiting: u32,
     /// The messages sessions left that the user has not read (7b.52).
     unread: u32,
+    /// The user turned the messages off, so theirs are kept and not asked for.
+    messages_off: bool,
 }
 
 impl Asking {
     fn total(self) -> u32 {
-        self.waiting + self.unread
+        self.waiting + self.messages()
+    }
+
+    fn messages(self) -> u32 {
+        if self.messages_off { 0 } else { self.unread }
     }
 
     /// The badge's words, for a screen reader.
@@ -681,7 +687,7 @@ impl Asking {
             1 => Some("1 session needs you".to_owned()),
             n => Some(format!("{n} sessions need you")),
         };
-        let messages = match self.unread {
+        let messages = match self.messages() {
             0 => None,
             1 => Some("1 unread message".to_owned()),
             n => Some(format!("{n} unread messages")),
@@ -697,12 +703,18 @@ impl Asking {
 static ASKING: Mutex<Asking> = Mutex::new(Asking {
     waiting: 0,
     unread: 0,
+    messages_off: false,
 });
 
 /// Counts the unread of the messages now open, for the taskbar (7b.52).
 pub fn count_inbox(app: &AppHandle, open: &[hive_core::inbox::InboxMessage]) {
     let unread = open.iter().filter(|m| !m.read).count() as u32;
     attention(app, |held| held.unread = unread);
+}
+
+/// Counts the messages on the taskbar only while the user has them on (7b.52).
+pub fn messages_on(app: &AppHandle, on: bool) {
+    attention(app, |held| held.messages_off = !on);
 }
 
 /// Flashes the taskbar button when there is more for the user than there was and the window is in
@@ -743,7 +755,11 @@ mod tests {
     #[test]
     fn the_badge_counts_and_names_sessions_and_messages() {
         let say = |waiting, unread| {
-            let asking = Asking { waiting, unread };
+            let asking = Asking {
+                waiting,
+                unread,
+                messages_off: false,
+            };
             (asking.total(), asking.words())
         };
         assert_eq!(say(0, 0), (0, String::new()));
@@ -753,6 +769,16 @@ mod tests {
             (3, "2 sessions need you, 1 unread message".into())
         );
         assert_eq!(say(0, 3), (3, "3 unread messages".into()));
+        // Messages turned off are neither counted nor named (phase close finding 5).
+        let off = Asking {
+            waiting: 1,
+            unread: 2,
+            messages_off: true,
+        };
+        assert_eq!(
+            (off.total(), off.words()),
+            (1, "1 session needs you".into())
+        );
     }
 
     #[test]

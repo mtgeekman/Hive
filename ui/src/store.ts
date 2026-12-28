@@ -1305,7 +1305,6 @@ export function previewIsOpen(s: Room & Pick<HiveStore, "settings">): boolean {
   return paneShown(s, "preview") && featureOn(s, "preview");
 }
 
-/** Whether a feature the user may turn off is on in Settings (7b.45, t552); on until read. */
 /** The most of a message a reply quotes, in characters. */
 const QUOTE_CHARS = 600;
 
@@ -1317,6 +1316,19 @@ export function replyText(message: Pick<InboxMessage, "title" | "text">, text: s
   return `In reply to the message you left me:\n\n${lines.join("\n")}\n\n${text.trim()}`;
 }
 
+const NO_MESSAGES: InboxMessage[] = [];
+
+/** The messages the tiles and the rail count: none while the user has them turned off (7b.52). */
+export function inboxShown(s: Pick<HiveStore, "settings" | "inbox">): InboxMessage[] {
+  return featureOn(s, "inbox") ? s.inbox : NO_MESSAGES;
+}
+
+/** The Messages pane shows (7b.52). */
+export function inboxOpen(s: Pick<HiveStore, "settings" | "inboxOpen">): boolean {
+  return s.inboxOpen && featureOn(s, "inbox");
+}
+
+/** Whether a feature the user may turn off is on in Settings (7b.45, t552); on until read. */
 export function featureOn(s: Pick<HiveStore, "settings">, name: keyof Features): boolean {
   return s.settings?.features?.[name] ?? true;
 }
@@ -1631,6 +1643,25 @@ export const useHive = create<HiveStore>()((set, get) => {
     if (draft) return draft.cwd;
     const tile = holders(get().overview).find((t) => t.sessions.some((s) => s.id === session));
     return tile?.path ?? null;
+  }
+
+  /**
+   * Waits for `session`, just sent a message, to run: `null` once it does, or why it was refused or
+   * failed to start. `since`: the revision seen before the send, whose refusal is an older one's.
+   */
+  function started(session: string, since: number): Promise<string | null> {
+    return new Promise((resolve) => {
+      let stop = () => {};
+      const look = (): boolean => {
+        const live = get().live[session];
+        if (live?.process.kind === "live") resolve(null);
+        else if (live?.process.kind === "asleep" && live.refused && live.revision > since) resolve(live.notice ?? "The session did not start.");
+        else return false;
+        stop();
+        return true;
+      };
+      if (!look()) stop = useHive.subscribe(look);
+    });
   }
 
   /** What a start or a send names of a session: as its draft, its picks and its transcript have it. */
@@ -2379,7 +2410,13 @@ export const useHive = create<HiveStore>()((set, get) => {
         const why = await get().pastLimit(session);
         if (why !== null) return why;
       }
-      if (await get().send(session, replyText(message, text), [], false, undefined, pastLimit)) await get().closeInbox(message.id, true);
+      const since = get().live[session]?.revision ?? -1;
+      if (!(await get().send(session, replyText(message, text), [], false, undefined, pastLimit))) return null;
+      // The engine takes a send to a sleeping session before it looks whether it may start it: the
+      // message and what was typed go only once a process has the reply.
+      const refused = await started(session, since);
+      if (refused === null) await get().closeInbox(message.id, true);
+      else set({ error: `Your reply did not go, and is still in Messages. ${refused}` });
       return null;
     },
     async showInbox({ project, session, atMs }) {

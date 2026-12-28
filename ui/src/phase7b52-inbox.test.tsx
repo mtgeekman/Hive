@@ -5,7 +5,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { createFake, type Fake } from "./fake";
-import type { InboxMessage } from "./generated/core";
+import type { InboxMessage, LiveState } from "./generated/core";
 import { setIpc } from "./ipc";
 import { replyText, useHive } from "./store";
 import { findTile } from "./testTiles";
@@ -41,6 +41,35 @@ const message = (project: string, session: string, more: Partial<InboxMessage> =
   read: false,
   standing: "open",
   ...more,
+});
+const liveState = (session: string): LiveState => ({
+  session,
+  revision: 900,
+  textSeq: 0,
+  process: { kind: "asleep" },
+  turn: { kind: "idle" },
+  model: null,
+  typedModel: null,
+  mode: null,
+  effort: null,
+  cards: [],
+  decisions: [],
+  sent: [],
+  spendUsd: 0,
+  local: null,
+  agentCards: [],
+  agents: [],
+  agentOf: null,
+  turns: 0,
+  jobs: [],
+  foreground: [],
+  overlay: null,
+  notice: null,
+  refused: null,
+  info: null,
+  sites: [],
+  proposals: [],
+  elicitations: [],
 });
 const button = () => screen.getByRole("button", { name: /^Messages from sessions/ });
 const pane = () => screen.queryByRole("region", { name: "Messages from sessions" });
@@ -101,6 +130,32 @@ describe("the messages sessions leave", () => {
     expect(useHive.getState().inboxDrafts).toEqual({});
   });
 
+  test("a reply whose session is then refused keeps the message and the words", async () => {
+    const tile = await atlas();
+    const session = tile.sessions[0]!.id;
+    act(() => fake.leaveMessage(message(tile.key, session)));
+    fireEvent.click(button());
+    const box = () => screen.getByRole<HTMLTextAreaElement>("textbox", { name: "Reply to Schema choice" });
+    fireEvent.change(box(), { target: { value: "The second." } });
+    // The engine takes the send, then finds the session open in a terminal.
+    const send = vi.spyOn(fake, "send").mockResolvedValue(undefined);
+    fireEvent.click(within(pane()!).getByRole("button", { name: "Reply" }));
+    await waitFor(() => expect(send).toHaveBeenCalled());
+    const live = (more: Partial<LiveState>) => fake.live.emitState({ ...liveState(session), ...more });
+    act(() => live({ revision: 901, process: { kind: "starting" } }));
+    act(() => live({ revision: 902, process: { kind: "asleep" }, refused: { kind: "elsewhere" }, notice: "This session is open in a terminal." }));
+    await waitFor(() => expect(useHive.getState().error).toContain("This session is open in a terminal."));
+    expect(fake.calls).not.toContain("closeInbox m1 true");
+    await waitFor(() => expect(box().disabled).toBe(false));
+    expect(box().value).toBe("The second.");
+    // Once it runs, the same reply goes and the message with it.
+    fireEvent.click(within(pane()!).getByRole("button", { name: "Reply" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    expect(fake.calls).not.toContain("closeInbox m1 true");
+    act(() => live({ revision: 903, process: { kind: "live", pid: 1, sinceMs: 1 } }));
+    await waitFor(() => expect(fake.calls).toContain("closeInbox m1 true"));
+  });
+
   test("a reply that does not go keeps the message and the words", async () => {
     const tile = await atlas();
     act(() => fake.leaveMessage(message(tile.key, tile.sessions[0]!.id)));
@@ -116,6 +171,8 @@ describe("the messages sessions leave", () => {
     vi.spyOn(fake, "pastLimit").mockResolvedValue("Claude is at 95% of its week.");
     fireEvent.click(within(pane()!).getByRole("button", { name: "Reply" }));
     fireEvent.click(await screen.findByRole("button", { name: "Send anyway" }));
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    act(() => fake.live.emitState({ ...liveState(tile.sessions[0]!.id), process: { kind: "live", pid: 1, sinceMs: 1 } }));
     await waitFor(() => expect(fake.calls).toContain("closeInbox m1 true"));
     expect(send.mock.calls.map((c) => c[2])).toEqual([false, true]);
   });
@@ -154,7 +211,18 @@ describe("the messages sessions leave", () => {
     expect(pane()).toBeNull();
     expect(useHive.getState().view.kind).toBe("session");
     fireEvent.click(button());
+    // From the header's button, where opening it leaves the focus: no turn stops, nothing leaves.
+    const interrupt = vi.fn();
+    act(() => useHive.setState({ interrupt, live: { [session]: { ...liveState(session), process: { kind: "live", pid: 1, sinceMs: 1 }, turn: { kind: "working" } as LiveState["turn"] } } }));
+    fireEvent.keyDown(button(), { key: "Escape" });
+    expect(pane()).toBeNull();
+    expect(interrupt).not.toHaveBeenCalled();
+    expect(useHive.getState().view.kind).toBe("session");
+    fireEvent.click(button());
+    const counted = () => within(screen.getByRole("navigation", { name: "Projects" })).queryAllByRole("button", { name: /1 message$/ });
+    expect(counted()).toHaveLength(1);
     await act(async () => useHive.getState().setFeature("inbox", false));
+    expect(counted()).toHaveLength(0);
     expect(pane()).toBeNull();
     expect(screen.queryByRole("button", { name: /^Messages from sessions/ })).toBeNull();
   });

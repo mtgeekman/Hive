@@ -11,7 +11,7 @@ import { sessionName } from "../chat/Tabs";
 import { PanelGrip, usePanelWidth } from "../chat/PanelGrip";
 import { RowTime } from "../chat/RowTime";
 import type { InboxMessage } from "../generated/core";
-import { featureOn, projectName, useHive } from "../store";
+import { featureOn, inboxOpen, projectName, useHive } from "../store";
 import { messagesText } from "./inboxCounts";
 import { Tip } from "./Tip";
 import "./inbox.css";
@@ -42,7 +42,7 @@ export function InboxButton() {
 }
 
 export function InboxPane() {
-  const shown = useHive((s) => s.inboxOpen && featureOn(s, "inbox"));
+  const shown = useHive(inboxOpen);
   return shown ? <Pane /> : null;
 }
 
