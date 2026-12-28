@@ -134,8 +134,11 @@ fn leads_away(
                 Leads::Away => return true,
                 Leads::To(target) => target,
             };
+            // From a drive, a target rooted with no drive of its own may name a device, a server's
+            // among them, and reads the same as a folder at the drive's root.
+            let rooted = target.to_string_lossy().starts_with(['/', '\\']);
             links += 1;
-            if links > LINKS_MAX {
+            if (letter.is_some() && rooted) || links > LINKS_MAX {
                 return true;
             }
             // From the link's folder, which holds no link of its own by now, so the `..` a target
@@ -374,6 +377,8 @@ mod tests {
                         "/p/netroot" => r"\\?\Z:\",
                         "/p/up" => "../q",
                         "/q/again" => "/p/out.png",
+                        "Y:/p/device" => r"\Device\Mup\host\share",
+                        "Y:/p/near" => "real",
                         "/p/round" => "/p/round",
                         "/p/disk" => r"\\?\Volume{1-2}\",
                         at => {
@@ -394,6 +399,7 @@ mod tests {
             "/p/disks/a.png",
             "/p/ondisk/a.png",
             "/p/netroot/a.png",
+            "Y:/p/device/a.png",
             "/p/sideways",
             "/p/near/../out.png",
             "/p/verbatim/a.png",
@@ -411,6 +417,7 @@ mod tests {
             "/p/disk/a.png",
             "/p/word/a.png",
             "/p/root/a.png",
+            "Y:/p/near/a.png",
         ] {
             assert!(!away(path), "{path}");
         }

@@ -1650,19 +1650,30 @@ export const useHive = create<HiveStore>()((set, get) => {
   /**
    * Waits for `session`, just sent a message, to take it: `null` once it does, or why it was refused
    * or failed to start. A Claude process that runs has it. Codex and Antigravity still have their
-   * session to open then, which can fail: their turn says it went. `before`: the state seen before
-   * the send, whose refusal is an older one's.
+   * session to open then, which can fail: their turn says it went, and a process that ended or was
+   * restarted before one dropped it. `uuid`: the message's. `before`: the state seen before the
+   * send, whose refusal is an older one's.
    */
-  function started(session: string, before: LiveState | undefined): Promise<string | null> {
+  function started(session: string, uuid: string, before: LiveState | undefined): Promise<string | null> {
     const since = before?.revision ?? -1;
     const took = (live: LiveState) => live.process.kind === "live" && (engineOf(session) === null || live.turn.kind === "working" || live.turns > (before?.turns ?? 0));
     return new Promise((resolve) => {
       let stop = () => {};
+      /** Its process has been seen up since the send, and the message on its way. */
+      let up = false;
+      let held = false;
       const look = (): boolean => {
         const live = get().live[session];
-        if (live && took(live)) resolve(null);
-        else if (live?.process.kind === "asleep" && live.refused && live.revision > since) resolve(live.notice ?? "The session did not start.");
-        else return false;
+        if (!live) return false;
+        const asleep = live.process.kind === "asleep";
+        const waits = live.sent.some((m) => m.uuid === uuid);
+        if (took(live)) resolve(null);
+        else if (live.revision > since && ((asleep && (live.refused || up)) || (held && !waits))) resolve(live.notice ?? "The session did not take it.");
+        else {
+          up ||= !asleep && live.revision > since;
+          held ||= waits;
+          return false;
+        }
         stop();
         return true;
       };
@@ -1682,10 +1693,11 @@ export const useHive = create<HiveStore>()((set, get) => {
       if (why !== null) return why;
     }
     const before = get().live[session];
-    if (!(await get().send(session, replyText(message, text), [], false, undefined, pastLimit))) return null;
+    const uuid = crypto.randomUUID();
+    if (!(await get().send(session, replyText(message, text), [], false, uuid, pastLimit))) return null;
     // The engine takes a send to a sleeping session before it looks whether it may start it: the
     // message and what was typed go only once a process has the reply.
-    const refused = await started(session, before);
+    const refused = await started(session, uuid, before);
     if (refused === null) await get().closeInbox(message.id, true);
     else set({ error: `Your reply did not go, and is still in Messages. ${refused}` });
     return null;

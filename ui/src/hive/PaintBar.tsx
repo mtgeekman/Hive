@@ -33,7 +33,10 @@ export function PaintBar({ editing, name, cells, onName, onSave, onCancel, onDel
         onChange={(e) => onName(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && ready) onSave();
-          if (e.key === "Escape") onCancel();
+          if (e.key !== "Escape") return;
+          // Only the painting ends, not the Messages pane too.
+          e.preventDefault();
+          onCancel();
         }}
       />
       <span>

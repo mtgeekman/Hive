@@ -186,6 +186,36 @@ describe("the messages sessions leave", () => {
     await waitFor(() => expect(fake.calls).toContain("closeInbox m1 true"));
   });
 
+  test("a Codex process that quits or restarts before its turn gives the reply back", async () => {
+    const tile = await atlas();
+    const session = tile.sessions[0]!.id;
+    act(() => {
+      fake.leaveMessage(message(tile.key, session));
+      useHive.setState({ drafts: { [session]: { project: tile.key, cwd: tile.path, start: { kind: "resume" }, engine: "codex" } } as unknown as ReturnType<typeof useHive.getState>["drafts"] });
+    });
+    fireEvent.click(button());
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to Schema choice" }), { target: { value: "The second." } });
+    const send = vi.spyOn(fake, "send").mockResolvedValue(undefined);
+    const reply = () => screen.getByRole<HTMLButtonElement>("button", { name: /^(Reply|Sending…)$/ });
+    const live = { kind: "live", pid: 1, sinceMs: 1 } as const;
+    fireEvent.click(reply());
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    act(() => fake.live.emitState({ ...liveState(session), revision: 901, process: live }));
+    act(() => fake.live.emitState({ ...liveState(session), revision: 902, notice: "codex ended by itself" }));
+    await waitFor(() => expect(useHive.getState().error).toContain("codex ended by itself"));
+    await waitFor(() => expect(reply().disabled).toBe(false));
+    // A restart drops the message while a process stays up.
+    fireEvent.click(reply());
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    const { uuid, text } = send.mock.calls[1]![1];
+    const sent = [{ uuid, text, attachments: 0, sentMs: 1, joinedTurn: false }];
+    act(() => fake.live.emitState({ ...liveState(session), revision: 903, process: live, sent }));
+    expect(reply().disabled).toBe(true);
+    act(() => fake.live.emitState({ ...liveState(session), revision: 904, process: live }));
+    await waitFor(() => expect(reply().disabled).toBe(false));
+    expect(fake.calls).not.toContain("closeInbox m1 true");
+  });
+
   test("Esc over a tile's menu closes the menu and leaves the pane", async () => {
     await atlas();
     fireEvent.click(button());
@@ -193,6 +223,11 @@ describe("the messages sessions leave", () => {
     expect(screen.getByRole("menu")).toBeDefined();
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByRole("menu")).toBeNull();
+    expect(pane()).not.toBeNull();
+    // So does one that ends a painting, typed in its name box.
+    fireEvent.click(screen.getByRole("button", { name: "New region" }));
+    fireEvent.keyDown(screen.getByLabelText("Region name"), { key: "Escape" });
+    expect(screen.queryByLabelText("Region name")).toBeNull();
     expect(pane()).not.toBeNull();
     fireEvent.keyDown(document.body, { key: "Escape" });
     expect(pane()).toBeNull();
