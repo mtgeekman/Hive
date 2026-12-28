@@ -7,6 +7,7 @@ mod bridge;
 mod capture;
 mod credentials;
 mod devtools;
+mod drive;
 mod fonts;
 mod held;
 mod instance;
@@ -29,6 +30,7 @@ pub use credentials::{TARGET_PREFIX, read_key, remove_key, save_key};
 pub use devtools::Called;
 #[cfg(windows)]
 pub use devtools::devtools_call;
+pub use drive::is_network_drive;
 pub use fonts::installed_fonts;
 pub use held::held_open;
 pub use instance::{MESSAGE_MAX, hand_over, hands_over, listen, pipe_name};

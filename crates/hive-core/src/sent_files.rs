@@ -3,13 +3,13 @@
 //! the call, so a session chose them; each is read where it is, only here, and Hive keeps no copy.
 //!
 //! A card opens a file on one of this machine's drives. A path on a network share is refused
-//! before anything touches it, since reading it would connect to a server the session named; a
-//! link that resolves to one is refused too. So is one in the folders closed to the sessions'
+//! before anything touches it, since reading it would connect to a server the session named; so is
+//! a network drive's, and one a link on its way leads to, each link read and not followed. So is one in the folders closed to the sessions'
 //! preview tools ([`is_closed`]: Claude's, Codex's and Antigravity's own). Nothing here runs a file.
 
 use std::fs::File;
 use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
 use serde::Serialize;
@@ -50,13 +50,83 @@ pub struct SentNow {
 
 const GONE: &str = "This file is gone.";
 
+const SHARE: &str = "Hive opens files on this machine's drives only.";
+
+/// The most links followed on the way to one file.
+const LINKS_MAX: usize = 40;
+
+/// Whether opening `path` would reach another machine: it is on a share or a network drive, or a
+/// link on its way leads to one. `link` answers where a path's own link points, `None` for no link;
+/// each folder is looked at only once those before it are known to be here, so nothing is reached.
+fn leads_away(
+    path: &Path,
+    link: impl Fn(&Path) -> Option<PathBuf>,
+    network: impl Fn(char) -> bool,
+) -> bool {
+    // `UNC\` is how a link names a share, with `\??\` before it or with that taken off.
+    let away = |path: &Path| {
+        let text = path.to_string_lossy().replace('\\', "/");
+        let plain = text
+            .strip_prefix("//?/")
+            .or_else(|| text.strip_prefix("/??/"))
+            .unwrap_or(&text);
+        let share = plain
+            .get(..4)
+            .is_some_and(|start| start.eq_ignore_ascii_case("UNC/"));
+        let mut start = plain.chars();
+        let letter = start.next().filter(|_| start.next() == Some(':'));
+        share || plain.starts_with("//") || letter.is_some_and(&network)
+    };
+    let mut path = path.to_path_buf();
+    let mut links = 0;
+    'whole: loop {
+        if away(&path) {
+            return true;
+        }
+        let mut here = PathBuf::new();
+        let mut parts = path.components();
+        while let Some(part) = parts.next() {
+            match part {
+                Component::ParentDir => {
+                    here.pop();
+                }
+                Component::CurDir => {}
+                _ => here.push(part),
+            }
+            if !matches!(part, Component::Normal(_)) {
+                continue;
+            }
+            let Some(target) = link(&here) else {
+                continue;
+            };
+            // A disk mounted in a folder is one of this machine's, and has no path to go on at.
+            if target.to_string_lossy().contains("Volume{") {
+                continue;
+            }
+            links += 1;
+            if away(&target) || links > LINKS_MAX {
+                return true;
+            }
+            here.pop();
+            path = here.join(target).join(parts.as_path());
+            continue 'whole;
+        }
+        return false;
+    }
+}
+
 /// The file at `path`, whole and checked; refused with what the card says.
 pub fn place(path: &str) -> Result<PathBuf, String> {
     let file = Path::new(path);
     // A rooted path is whole only where there are no drives; `//server` is a share everywhere.
     let rooted = file.is_absolute() && path.starts_with('/') && !path.starts_with("//");
     if !is_drive_path(path) && !rooted {
-        return Err("Hive opens files on this machine's drives only.".into());
+        return Err(SHARE.into());
+    }
+    // Before anything below follows a link.
+    let link = |at: &Path| std::fs::read_link(at).ok();
+    if leads_away(file, link, hive_platform::is_network_drive) {
+        return Err(SHARE.into());
     }
     let address =
         url::Url::from_file_path(file).map_err(|()| "Hive cannot open that path.".to_owned())?;
@@ -70,9 +140,9 @@ pub fn place(path: &str) -> Result<PathBuf, String> {
     if !meta.is_file() {
         return Err("This is not a file.".into());
     }
-    // A link, or a drive letter, that leads to a share.
+    // As Windows resolves it, should a link have changed since.
     if resolved_key(file).is_none_or(|key| key.starts_with("//")) {
-        return Err("Hive opens files on this machine's drives only.".into());
+        return Err(SHARE.into());
     }
     Ok(file.to_path_buf())
 }
@@ -236,6 +306,52 @@ mod tests {
         ] {
             assert!(look(path).problem.is_some(), "{path}");
             assert!(picture(path).is_err() && text(path).is_err(), "{path}");
+        }
+    }
+
+    /// Phase close finding 7: a link or a mapped drive that leads to a server is found without
+    /// going there.
+    #[test]
+    fn a_path_that_leads_to_another_machine_is_known_before_it_is_opened() {
+        let away = |path: &str| {
+            leads_away(
+                Path::new(path),
+                |at| {
+                    let at = at.to_string_lossy().replace('\\', "/");
+                    let to = match at.as_str() {
+                        "/p/out.png" => r"\\host\share\a.png",
+                        "/p/unc" => r"UNC\host\share",
+                        "/p/verbatim" => r"\\?\UNC\host\share",
+                        "/p/mapped" => "Z:/pictures",
+                        "/p/near" => "real",
+                        "/p/up" => "../q",
+                        "/q/again" => "/p/out.png",
+                        "/p/round" => "/p/round",
+                        "/p/disk" => r"\\?\Volume{1-2}\",
+                        at => {
+                            // Nothing past a link that leads away is ever looked at.
+                            assert!(!at.contains("host"), "{at}");
+                            return None;
+                        }
+                    };
+                    Some(to.into())
+                },
+                |letter| letter == 'Z',
+            )
+        };
+        for path in [
+            "/p/out.png",
+            "/p/unc/a.png",
+            "/p/verbatim/a.png",
+            "/p/mapped/a.png",
+            "/p/up/again",
+            "/p/round",
+            "Z:/a.png",
+        ] {
+            assert!(away(path), "{path}");
+        }
+        for path in ["/p/a.png", "/p/near/a.png", "/p/up/a.png", "/p/disk/a.png"] {
+            assert!(!away(path), "{path}");
         }
     }
 
