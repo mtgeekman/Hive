@@ -133,7 +133,7 @@ export function UsageLimitsTable() {
         </p>
       )}
       <p className="settings-note">
-        Wind down: Hive tells each working session once to finish its step, save its work and stop, and no agent starts on that engine until the limit resets. Idle sessions are left alone.
+        Wind down: Hive tells each working session once to finish its step, save its work and stop, and no agent starts on that engine until the limit resets. Idle sessions are left alone. An Antigravity session can&apos;t be told while it works, so only Stop ends its turn.
       </p>
       <p className="settings-note">
         Stop: Hive stops the turns still running, as Stop does, and closes nothing. A message you send then asks first; Send anyway lets that session work until the limit resets.

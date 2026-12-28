@@ -220,6 +220,7 @@ impl Rig {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: None,
         }
     }

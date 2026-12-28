@@ -1,5 +1,6 @@
 // 7b.51: the user's usage limits in Settings (the user's request of 2026-12-23).
 
+import { targetFor } from "./chat/live";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, test } from "vitest";
 import { App } from "./App";
@@ -135,5 +136,12 @@ describe("a message past a hard stop", () => {
     await waitFor(() => expect(useHive.getState().error).toContain(WHY));
     await waitFor(() => expect((screen.getByRole("textbox", { name: "Message" }) as HTMLTextAreaElement).value).toBe("go on"));
     expect(sent()).toEqual([]);
+  });
+});
+
+describe("a resume at a usage limit", () => {
+  test("names the model its transcript recorded, for the check only", () => {
+    const target = targetFor("s", "E:\\p", undefined, undefined, false, null, null, "claude-fable-5-2");
+    expect(target).toMatchObject({ model: null, recordedModel: "claude-fable-5-2" });
   });
 });

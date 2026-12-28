@@ -251,6 +251,11 @@ pub struct Target {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub engine: Option<crate::index::Engine>,
+    /// The model the transcript last recorded: only what the user's usage limits are checked for
+    /// before the session's process says its model. A resume is never started with it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub recorded_model: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, TS)]
@@ -2142,6 +2147,7 @@ mod tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: None,
         };
         let config = EngineConfig::new("claude".into());
@@ -2242,6 +2248,7 @@ mod tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: None,
         };
         let config = EngineConfig::new("claude".into());

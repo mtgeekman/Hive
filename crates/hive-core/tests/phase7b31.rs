@@ -171,6 +171,7 @@ fn codex_draft() -> hive_core::engine::Target {
         tools: None,
         agent_of: None,
         chat: false,
+        recorded_model: None,
         engine: Some(hive_core::index::Engine::Codex),
     }
 }

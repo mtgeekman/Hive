@@ -77,6 +77,7 @@ fn draft() -> Target {
         tools: None,
         agent_of: None,
         chat: false,
+        recorded_model: None,
         engine: Some(Cli::Codex),
     }
 }

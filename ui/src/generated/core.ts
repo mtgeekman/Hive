@@ -1407,7 +1407,12 @@ local?: string | null,
  * Set for a Codex session (7b.28): its process is `codex app-server`, its thread the
  * session's. A Claude session leaves it out.
  */
-engine?: Engine | null, };
+engine?: Engine | null, 
+/**
+ * The model the transcript last recorded: only what the user's usage limits are checked for
+ * before the session's process says its model. A resume is never started with it.
+ */
+recordedModel?: string | null, };
 
 export type Start = { "kind": "resume" } | { "kind": "new" } | { "kind": "fork", from: string, };
 

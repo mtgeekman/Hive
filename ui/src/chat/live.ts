@@ -275,6 +275,8 @@ export function targetFor(
     // A Codex thread resumes on the model its rollout last recorded (7b.29): Codex is told it, as
     // the composer shows it.
     model: choices?.model ?? (codex && start.kind === "resume" ? recordedModel : null),
+    // Only for the check of the user's usage limits, by the model it goes on with.
+    ...(recordedModel ? { recordedModel } : {}),
     effort: choices?.effort ?? null,
     // Unpicked, a resume starts in the mode its transcript last recorded (item 210); a Codex
     // session's mode is a preset (7b.29).

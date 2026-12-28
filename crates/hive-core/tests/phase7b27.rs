@@ -78,6 +78,7 @@ fn a_local_session_never_starts_in_auto_mode() {
         tools: None,
         agent_of: None,
         chat: false,
+        recorded_model: None,
         engine: None,
     };
     let none = |_: &str| -> std::io::Result<Option<String>> { Ok(None) };

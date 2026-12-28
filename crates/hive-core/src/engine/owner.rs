@@ -2329,6 +2329,7 @@ impl Owner {
             tools: mode.tools().map(str::to_owned),
             agent_of: Some(parent.to_owned()),
             chat: false,
+            recorded_model: None,
             engine: None,
         };
         // A start refused (its server at its limit, say) leaves no session behind: the agent
@@ -2563,6 +2564,7 @@ impl Owner {
             tools: None,
             agent_of: Some(parent.to_owned()),
             chat: false,
+            recorded_model: None,
             engine: Some(Engine::Codex),
         };
         // As a local agent's (review finding 2): a start that fails keeps no session of the agent
@@ -2663,6 +2665,7 @@ impl Owner {
             tools: None,
             agent_of: Some(parent.to_owned()),
             chat: false,
+            recorded_model: None,
             engine: Some(Engine::Antigravity),
         };
         if let Err(why) = self.ensure(target, now) {
@@ -3513,7 +3516,7 @@ impl Owner {
     }
 
     /// Holds the working sessions to the user's usage limits (7b.51): each that has reached one is
-    /// told once a window to wind down, and an engine they work on whose usage was read a while
+    /// told once a window to wind down (not on Antigravity, which hears nothing mid-turn), and an engine they work on whose usage was read a while
     /// ago is read again. An idle session is told nothing. Codex reports its usage by itself as a
     /// turn runs, so nothing reads it.
     fn wind_down(&mut self, now: Instant) {
@@ -3573,6 +3576,11 @@ impl Owner {
             let Some(entry) = self.entries.get_mut(&session) else {
                 continue;
             };
+            // agy takes no message while a prompt runs: told, it would start another turn after
+            // the one it is about. Only its hard stop ends a turn that runs.
+            if entry.agy.is_some() {
+                continue;
+            }
             let model = model.as_deref();
             let told = &mut entry.limits_told;
             let fresh = told.fresh(reached, &self.readings, of, model, now_ms);
@@ -3618,7 +3626,8 @@ impl Owner {
     }
 
     /// Whose limits a message to `target` draws on, and the model it goes to: the one picked, or
-    /// the one its session runs on. An agent's engine is its own, which the UI does not name.
+    /// the one its session runs on, or with no process the one its transcript recorded. An agent's
+    /// engine is its own, which the UI does not name.
     fn draws_on(&self, target: &Target) -> Option<(LimitsOf, Option<String>)> {
         let entry = self.entries.get(&target.session);
         let of = match entry.filter(|e| e.target.agent_of.is_some()) {
@@ -3631,7 +3640,8 @@ impl Owner {
             },
         };
         let running = || entry.and_then(|e| e.model().map(str::to_owned));
-        Some((of, target.model.clone().or_else(running)))
+        let recorded = || target.recorded_model.clone();
+        Some((of, target.model.clone().or_else(running).or_else(recorded)))
     }
 
     /// Why a message to `target` does not go: a hard stop is reached that the user has not sent
@@ -4023,6 +4033,7 @@ mod agent_tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: None,
         };
         owner.entries.insert(
@@ -4483,6 +4494,7 @@ mod agent_tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: None,
         };
         let now = Instant::now();
@@ -4575,6 +4587,7 @@ mod agent_tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: None,
         };
         let (a, b) = (target("draft-a"), target("draft-b"));
@@ -6233,6 +6246,57 @@ mod agent_tests {
         r.owner.stop("parent", now);
     }
 
+    /// Phase close finding 3: a session with no process is held to the limits of the model its
+    /// transcript recorded, and to every model's of its engine where nothing names one.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_resume_is_checked_for_the_model_its_transcript_recorded() {
+        use crate::engine::UsageWindow;
+        let mut r = rig();
+        limit_weeks(&mut r, 80, 10.0, Duration::ZERO);
+        hard_stop_weeks(&mut r, 90);
+        let mut next = r.owner.readings.clone();
+        let claude = next.claude.as_mut().unwrap();
+        claude.fable = Some(UsageWindow {
+            used: 0.95,
+            resets_at: Some(now_ms() / 1000 + 86_400),
+        });
+        claude.fable_seen_ms = Some(claude.seen_ms);
+        r.owner.take_readings(next);
+        let mut target = r.owner.entries["parent"].target.clone();
+        target.session = "yesterdays".into();
+        target.recorded_model = Some("claude-opus-5-6".into());
+        assert_eq!(r.owner.past_limit(&target), None);
+        target.recorded_model = Some("claude-fable-5-2".into());
+        assert!(r.owner.past_limit(&target).is_some());
+        // The model picked for the resume is what it will run on.
+        target.model = Some("claude-opus-5-6".into());
+        assert_eq!(r.owner.past_limit(&target), None);
+    }
+
+    /// Phase close finding 2: agy takes no message while a prompt runs, so one telling it to wind
+    /// down would only start another turn after the one it is about.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_working_agy_session_is_not_sent_a_turn_to_wind_down() {
+        let mut r = rig_both(None, Some("a12-plan-mode"));
+        limit_weeks(&mut r, 90, 85.0, Duration::ZERO);
+        r.call("s1", agy_start(AgentMode::ReadOnly));
+        let agent = r.agent();
+        let now = Instant::now();
+        let before = r.owner.entries[&agent].live.state.sent.len();
+        assert!(busy(&r.owner.entries[&agent]), "it has its task");
+        // Up, as a session at its work is.
+        let entry = r.owner.entries.get_mut(&agent).unwrap();
+        entry.live.state.process = Process::Live {
+            pid: 1,
+            since_ms: now_ms(),
+        };
+        limit_weeks(&mut r, 80, 85.0, Duration::ZERO);
+        r.owner.wind_down(now);
+        assert!(r.owner.reach(&agent) == Reach::Now, "it could be told");
+        assert_eq!(r.owner.entries[&agent].live.state.sent.len(), before);
+        r.owner.stop(&agent, now);
+    }
+
     /// A turn running at a hard stop is stopped and its chat says why, once for each turn.
     #[tokio::test(flavor = "multi_thread")]
     async fn a_turn_past_a_hard_stop_is_stopped() {
@@ -6725,6 +6789,7 @@ mod agent_tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: Some(Engine::Antigravity),
         };
         owner.command(Command::Warm(target)).unwrap();
@@ -6804,6 +6869,7 @@ mod agent_tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: Some(Engine::Antigravity),
         };
         owner.command(Command::Warm(target)).unwrap();
@@ -8328,6 +8394,7 @@ mod agent_tests {
             tools: None,
             agent_of: None,
             chat: false,
+            recorded_model: None,
             engine: Some(Engine::Antigravity),
         };
         r.owner.command(Command::Warm(target)).unwrap();
