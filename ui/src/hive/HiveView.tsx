@@ -429,6 +429,21 @@ export function HiveView({ active }: { active: boolean }) {
     };
   }, [active, paletteOpen, fitCamera, setCamera]);
 
+  // Esc ends a painting or closes a tile's menu and no more: taken before the window's own handler,
+  // which would close the Messages pane on the same press.
+  const escHere = menu !== null || paint !== null;
+  useEffect(() => {
+    if (!active || paletteOpen || !escHere) return;
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.target instanceof HTMLInputElement || previewCovered(useHive.getState())) return;
+      e.preventDefault();
+      setMenu(null);
+      setPaint(null);
+    };
+    window.addEventListener("keydown", onEsc, true);
+    return () => window.removeEventListener("keydown", onEsc, true);
+  }, [active, paletteOpen, escHere]);
+
   // Ctrl K picked a project: centre it, mark it and focus it.
   useEffect(() => {
     if (!reveal) return;

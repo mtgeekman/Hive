@@ -2,7 +2,7 @@
 
 import { targetFor } from "./chat/live";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { App } from "./App";
 import { forgetComposers } from "./chat/Composer";
 import { NO_LIMITS, shareTyped } from "./chrome/limitShares";
@@ -144,4 +144,16 @@ describe("a resume at a usage limit", () => {
     const target = targetFor("s", "E:\\p", undefined, undefined, false, null, null, "claude-fable-5-2");
     expect(target).toMatchObject({ model: null, recordedModel: "claude-fable-5-2" });
   });
+});
+
+test("a fork is checked for the model its source ran on", async () => {
+  const fake = createFake({ now: Date.now() });
+  setIpc(fake);
+  const pastLimit = vi.spyOn(fake, "pastLimit").mockResolvedValue(null);
+  useHive.setState({
+    drafts: { f: { project: "p", cwd: "E:\\p", start: { kind: "fork", from: "s" } } } as unknown as ReturnType<typeof useHive.getState>["drafts"],
+    facts: { s: { model: "claude-fable-5-2" } } as unknown as ReturnType<typeof useHive.getState>["facts"],
+  });
+  await useHive.getState().pastLimit("f");
+  expect(pastLimit.mock.calls[0]![0]).toMatchObject({ model: null, recordedModel: "claude-fable-5-2" });
 });

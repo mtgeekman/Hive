@@ -615,6 +615,8 @@ export type HiveStore = {
   setInboxOpen(open: boolean): void;
   /** What the user has typed in reply to each, by its id, kept while the pane is closed. */
   inboxDrafts: Record<string, string>;
+  /** The messages whose reply is on its way, by id. */
+  inboxSending: string[];
   setInboxDraft(id: string, text: string): void;
   readInbox(): void;
   closeInbox(id: string, answered: boolean): Promise<void>;
@@ -1646,15 +1648,19 @@ export const useHive = create<HiveStore>()((set, get) => {
   }
 
   /**
-   * Waits for `session`, just sent a message, to run: `null` once it does, or why it was refused or
-   * failed to start. `since`: the revision seen before the send, whose refusal is an older one's.
+   * Waits for `session`, just sent a message, to take it: `null` once it does, or why it was refused
+   * or failed to start. A Claude process that runs has it. Codex and Antigravity still have their
+   * session to open then, which can fail: their turn says it went. `before`: the state seen before
+   * the send, whose refusal is an older one's.
    */
-  function started(session: string, since: number): Promise<string | null> {
+  function started(session: string, before: LiveState | undefined): Promise<string | null> {
+    const since = before?.revision ?? -1;
+    const took = (live: LiveState) => live.process.kind === "live" && (engineOf(session) === null || live.turn.kind === "working" || live.turns > (before?.turns ?? 0));
     return new Promise((resolve) => {
       let stop = () => {};
       const look = (): boolean => {
         const live = get().live[session];
-        if (live?.process.kind === "live") resolve(null);
+        if (live && took(live)) resolve(null);
         else if (live?.process.kind === "asleep" && live.refused && live.revision > since) resolve(live.notice ?? "The session did not start.");
         else return false;
         stop();
@@ -1664,10 +1670,34 @@ export const useHive = create<HiveStore>()((set, get) => {
     });
   }
 
+  /** Sends the user's reply to a session's message (7b.52), and closes the message once it went. */
+  async function sendReply(message: InboxMessage, text: string, pastLimit: boolean): Promise<string | null> {
+    const { session } = message;
+    // A session not opened this run is read first: its transcript says the model and mode it
+    // goes on with, as the composer's send has them.
+    get().loadSession(session);
+    await queued(session, async () => {});
+    if (!pastLimit) {
+      const why = await get().pastLimit(session);
+      if (why !== null) return why;
+    }
+    const before = get().live[session];
+    if (!(await get().send(session, replyText(message, text), [], false, undefined, pastLimit))) return null;
+    // The engine takes a send to a sleeping session before it looks whether it may start it: the
+    // message and what was typed go only once a process has the reply.
+    const refused = await started(session, before);
+    if (refused === null) await get().closeInbox(message.id, true);
+    else set({ error: `Your reply did not go, and is still in Messages. ${refused}` });
+    return null;
+  }
+
   /** What a start or a send names of a session: as its draft, its picks and its transcript have it. */
   function sendTarget(session: string, cwd: string, resumeUnknown = false): Target {
     const { drafts, choices, facts } = get();
-    return targetFor(session, cwd, drafts[session], choices[session], resumeUnknown, facts[session]?.mode ?? null, engineOf(session), facts[session]?.model ?? null);
+    const start = drafts[session]?.start;
+    // A fork goes on with the model its source ran on, which its limits are checked for.
+    const model = facts[session]?.model ?? (start?.kind === "fork" ? facts[start.from]?.model : null) ?? null;
+    return targetFor(session, cwd, drafts[session], choices[session], resumeUnknown, facts[session]?.mode ?? null, engineOf(session), model);
   }
 
   /**
@@ -2388,6 +2418,7 @@ export const useHive = create<HiveStore>()((set, get) => {
     inboxFailed: null,
     inboxOpen: false,
     inboxDrafts: {},
+    inboxSending: [],
     setInboxOpen: (inboxOpen) => set({ inboxOpen }),
     setInboxDraft(id, text) {
       set({ inboxDrafts: { ...get().inboxDrafts, [id]: text } });
@@ -2401,23 +2432,14 @@ export const useHive = create<HiveStore>()((set, get) => {
       set({ inboxDrafts: Object.fromEntries(Object.entries(get().inboxDrafts).filter(([k]) => k !== id)) });
     },
     async replyInbox(message, text, pastLimit = false) {
-      const { session } = message;
-      // A session not opened this run is read first: its transcript says the model and mode it
-      // goes on with, as the composer's send has them.
-      get().loadSession(session);
-      await queued(session, async () => {});
-      if (!pastLimit) {
-        const why = await get().pastLimit(session);
-        if (why !== null) return why;
+      // One reply at a time, whichever pane it was typed in: the words stay until it has gone.
+      if (get().inboxSending.includes(message.id)) return null;
+      set({ inboxSending: [...get().inboxSending, message.id] });
+      try {
+        return await sendReply(message, text, pastLimit);
+      } finally {
+        set({ inboxSending: get().inboxSending.filter((id) => id !== message.id) });
       }
-      const since = get().live[session]?.revision ?? -1;
-      if (!(await get().send(session, replyText(message, text), [], false, undefined, pastLimit))) return null;
-      // The engine takes a send to a sleeping session before it looks whether it may start it: the
-      // message and what was typed go only once a process has the reply.
-      const refused = await started(session, since);
-      if (refused === null) await get().closeInbox(message.id, true);
-      else set({ error: `Your reply did not go, and is still in Messages. ${refused}` });
-      return null;
     },
     async showInbox({ project, session, atMs }) {
       get().openSession(project, session);

@@ -102,16 +102,13 @@ function Message({ message: m }: { message: InboxMessage }) {
   const reply = useHive((s) => s.replyInbox);
   const close = useHive((s) => s.closeInbox);
   const show = useHive((s) => s.showInbox);
-  const [sending, setSending] = useState(false);
+  const sending = useHive((s) => s.inboxSending.includes(m.id));
   /** Why the session is held at a usage limit: the user may send past it, as the composer asks. */
   const [limit, setLimit] = useState<string | null>(null);
   const send = async (past = false) => {
     if (draft.trim() === "" || sending) return;
-    setSending(true);
     setLimit(null);
-    const held = await reply(m, draft, past);
-    setSending(false);
-    setLimit(held);
+    setLimit(await reply(m, draft, past));
   };
   return (
     <li className={`inbox-message${m.read ? "" : " unread"}`} aria-label={m.title}>

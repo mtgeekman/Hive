@@ -156,6 +156,48 @@ describe("the messages sessions leave", () => {
     await waitFor(() => expect(fake.calls).toContain("closeInbox m1 true"));
   });
 
+  test("a Codex session has the reply once its turn runs, and one reply goes at a time", async () => {
+    const tile = await atlas();
+    const session = tile.sessions[0]!.id;
+    act(() => {
+      fake.leaveMessage(message(tile.key, session));
+      useHive.setState({ drafts: { [session]: { project: tile.key, cwd: tile.path, start: { kind: "resume" }, engine: "codex" } } as unknown as ReturnType<typeof useHive.getState>["drafts"] });
+    });
+    fireEvent.click(button());
+    fireEvent.change(screen.getByRole("textbox", { name: "Reply to Schema choice" }), { target: { value: "The second." } });
+    const send = vi.spyOn(fake, "send").mockResolvedValue(undefined);
+    const reply = () => screen.getByRole<HTMLButtonElement>("button", { name: /^(Reply|Sending…)$/ });
+    fireEvent.click(reply());
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+    // Its process runs, its thread not yet open; the pane opened again sends nothing more.
+    act(() => fake.live.emitState({ ...liveState(session), revision: 901, process: { kind: "live", pid: 1, sinceMs: 1 } }));
+    fireEvent.click(button());
+    fireEvent.click(button());
+    expect(reply().disabled).toBe(true);
+    await act(async () => void (await useHive.getState().replyInbox(message(tile.key, session), "The second.")));
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(fake.calls).not.toContain("closeInbox m1 true");
+    act(() => fake.live.emitState({ ...liveState(session), revision: 902, refused: { kind: "failed" }, notice: "no rollout found" }));
+    await waitFor(() => expect(useHive.getState().error).toContain("no rollout found"));
+    await waitFor(() => expect(reply().disabled).toBe(false));
+    fireEvent.click(reply());
+    await waitFor(() => expect(send).toHaveBeenCalledTimes(2));
+    act(() => fake.live.emitState({ ...liveState(session), revision: 903, process: { kind: "live", pid: 1, sinceMs: 1 }, turn: { kind: "working", sinceMs: 1 } }));
+    await waitFor(() => expect(fake.calls).toContain("closeInbox m1 true"));
+  });
+
+  test("Esc over a tile's menu closes the menu and leaves the pane", async () => {
+    await atlas();
+    fireEvent.click(button());
+    fireEvent.contextMenu(await findTile("atlas"));
+    expect(screen.getByRole("menu")).toBeDefined();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(pane()).not.toBeNull();
+    fireEvent.keyDown(document.body, { key: "Escape" });
+    expect(pane()).toBeNull();
+  });
+
   test("a reply that does not go keeps the message and the words", async () => {
     const tile = await atlas();
     act(() => fake.leaveMessage(message(tile.key, tile.sessions[0]!.id)));
