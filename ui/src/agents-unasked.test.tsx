@@ -73,7 +73,7 @@ describe("how a project's agents run", () => {
     expect(useHive.getState().settings?.agentsUnasked).toEqual({ "E:\\p": "parent" });
   });
 
-  test("an agent that may write says on its bar that its session answers; a read-only one does not", () => {
+  test("an agent of any mode says on its bar that its session answers", () => {
     const parent = (mode: "everything" | "edits" | "readOnly") =>
       ({
         session: "s",

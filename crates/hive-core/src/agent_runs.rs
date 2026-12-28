@@ -704,15 +704,20 @@ fn cut_said(text: &str, max: usize) -> String {
 
 /// What an agent whose project lets its parent decide asks (2026-12-16): each open permission
 /// card, by its request id, with how to answer it; `None` with none open. A request's input is
-/// all its card holds, since the parent decides by it (400 characters until 2026-12-27), and one
-/// past that says so. `mode`: a read-only agent's request reaches past what it was started for.
+/// all its card holds, since the parent decides by it (400 characters until 2026-12-27), but for an
+/// Artifact card's, held whole and cut here as the others are; one cut says so. `mode`: a read-only agent's request reaches past what it was started for.
 pub fn asks_text(cards: &[crate::engine::PermissionCard], mode: AgentMode) -> Option<String> {
     let mut out = String::new();
     for card in cards.iter().filter(|c| c.questions.is_empty()) {
         let what = card.title.as_deref().unwrap_or(&card.tool);
+        let mut end = card.input.len().min(crate::render::PREVIEW_BYTES);
+        while !card.input.is_char_boundary(end) {
+            end -= 1;
+        }
         out.push_str(&format!(
             "\n\nIt asks (request {}): {what}\n{}",
-            card.request_id, card.input
+            card.request_id,
+            &card.input[..end]
         ));
         // Cut on a character's edge, at most 3 bytes short.
         if card.input.len() + 3 >= crate::render::PREVIEW_BYTES {
@@ -842,6 +847,12 @@ mod tests {
         let long = card("agy-2", crate::render::PREVIEW_BYTES - 3, Vec::new());
         let long = asks_text(&[long], edits).unwrap();
         assert!(long.contains("may go on past this"), "{long}");
+        // An Artifact card holds its input whole, up to 1 MB: its parent gets no more of it than
+        // of another's (phase close finding 6).
+        let page = card("art", 300_000, Vec::new());
+        let page = asks_text(&[page], edits).unwrap();
+        assert!(page.len() < crate::render::PREVIEW_BYTES + 1_000);
+        assert!(page.contains("may go on past this"));
     }
 
     fn read_ok(name: &str, args: Value) -> AgentRunCall {
