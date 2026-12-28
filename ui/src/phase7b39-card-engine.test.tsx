@@ -6,11 +6,13 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
 import { CardRow } from "./chat/LiveRows";
 import type { PermissionCard } from "./generated/core";
-import { useHive } from "./store";
+import { type HiveStore, useHive } from "./store";
+
+type LiveStates = HiveStore["live"];
 
 afterEach(() => {
   cleanup();
-  useHive.setState({ drafts: {} });
+  useHive.setState({ drafts: {}, live: {} });
 });
 
 const card = (tool: string, title: string | null): PermissionCard => ({
@@ -47,6 +49,25 @@ describe("a permission card names the session's engine", () => {
     render(<CardRow session="s" card={card("commandExecution", null)} />);
     expect(screen.getByText("Codex wants to use commandExecution")).toBeDefined();
     expect(screen.queryByText(/allow rules/)).toBeNull();
+  });
+
+  // The user's screenshot, 2026-12-27: a Codex agent's card said Claude asked.
+  test.each([
+    ["codex:gpt-6", "Codex wants to run a command"],
+    ["agy:gemini", "Antigravity wants to run a command"],
+    ["qwen", "Claude wants to run a command"],
+  ])("an agent's card, by the model it runs on: %s", (model, title) => {
+    const run = { session: "s", model, mode: "edits", task: "t", startedMs: 0, state: "waiting", endedMs: null };
+    useHive.setState({ drafts: {}, live: { parent: { agents: [run] } } as unknown as LiveStates });
+    render(<CardRow session="s" card={card("Bash", null)} />);
+    expect(screen.getByText(title)).toBeDefined();
+  });
+
+  test("a Codex session's question", () => {
+    on("codex");
+    const question = { id: "q", question: "Which?", header: "H", multiSelect: false, options: [] };
+    render(<CardRow session="s" card={{ ...card("AskUserQuestion", null), questions: [question] as unknown as PermissionCard["questions"] }} />);
+    expect(screen.getByText("Codex asks you")).toBeDefined();
   });
 
   test("a Claude session's card is as it was", () => {

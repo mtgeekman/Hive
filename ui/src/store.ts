@@ -1406,11 +1406,16 @@ export function projectName(state: HiveStore, project: string): string {
 
 /**
  * Whose session it is: `codex` for a Codex session (7b.28), `antigravity` for an Antigravity one
- * (7b.38), else Claude's (`null`).
+ * (7b.38), else Claude's (`null`). An agent of Hive's tools is told by its run's model: the
+ * overview may not list it, and its card then said Claude asked (the user's report, 2026-12-27).
  */
 export function sessionEngine(state: HiveStore, session: string): OtherEngine | null {
   const drafted = state.drafts[session]?.engine;
   if (drafted) return drafted;
+  for (const { agents } of Object.values(state.live)) {
+    const model = agents.find((run) => run.session === session)?.model;
+    if (model !== undefined) return model.startsWith("codex:") ? "codex" : model.startsWith("agy:") ? "antigravity" : null;
+  }
   const tile = holders(state.overview).find((t) => t.sessions.some((s) => s.id === session));
   const engine = tile?.sessions.find((s) => s.id === session)?.engine;
   return engine === "codex" || engine === "antigravity" ? engine : null;

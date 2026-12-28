@@ -27,7 +27,7 @@ import { AttachedPreview, attachedClass, sentAttached } from "./Attached";
 import { giveBack } from "./Composer";
 import { FromHive } from "./ItemRow";
 import { RowTime } from "./RowTime";
-import { answerText, artifactCard, cardSubject, cardTitle, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
+import { answerText, artifactCard, cardSubject, cardTitle, ENGINE_NAMES, NOTHING_PICKED, type Picked, pick, typeOther, waited } from "./live";
 import { Markdown } from "./Markdown";
 import { commandIn, Explain } from "./Words";
 
@@ -245,10 +245,12 @@ function QuestionCard({ session, card }: { session: string; card: PermissionCard
     answer(session, card.requestId, { kind: "answers", answers: sent, notes });
   };
   const count = card.questions.length;
+  const engine = useHive((s) => sessionEngine(s, session));
+  const asks = `${engine === null ? "Claude" : ENGINE_NAMES[engine]} asks you`;
   return (
-    <section className="permission-card question-card" aria-label="Claude asks you">
+    <section className="permission-card question-card" aria-label={asks}>
       <div className="card-head">
-        <span className="card-title">{count === 1 ? "Claude asks you" : `Claude asks you ${count} questions`}</span>
+        <span className="card-title">{count === 1 ? asks : `${asks} ${count} questions`}</span>
         <span className="card-waited mono">{waited(card.sinceMs, now)}</span>
       </div>
       {card.questions.map((q, i) => {

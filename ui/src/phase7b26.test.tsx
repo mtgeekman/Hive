@@ -306,7 +306,7 @@ describe("item 262: continue on another model through a handoff", () => {
 
   test("asked while a turn runs, that turn's end is not taken for the handoff's", async () => {
     const from = useHive.getState().newSession("E:/p", "E:/p");
-    const base = { ...fake.live.liveState(from)!, process: { kind: "live" as const, pid: 7, sinceMs: 0 } };
+    const base = { ...fake.live.liveState(from)!, agents: [], process: { kind: "live" as const, pid: 7, sinceMs: 0 } };
     act(() => useHive.setState({ live: { [from]: { ...base, turns: 3, turn: { kind: "working" as const, sinceMs: 0 } } } }));
     render(<HandoffDialog />);
     await act(() => useHive.getState().askHandoff(from));

@@ -442,27 +442,27 @@ export function artifactCard(tool: string, input: string): { title: string; subj
 }
 
 /** Who a card's heading names: the session's engine (7b.39, task t517). */
-const ENGINE_NAMES = { codex: "Codex", antigravity: "Antigravity" } as const;
+export const ENGINE_NAMES = { codex: "Codex", antigravity: "Antigravity" } as const;
 
 /**
- * The card's heading. Codex's and Antigravity's tools are their own (7b.39, task t517): their
- * card names the engine and the tool.
+ * The card's heading: whose session asks (7b.39, task t517), and what for. Hive gives a Codex
+ * card the matching Claude Code tool's name (`engine/codex.rs`), so it reads in the same words.
  */
 export function cardTitle(tool: string, engine: keyof typeof ENGINE_NAMES | null = null): string {
-  if (engine !== null) return `${ENGINE_NAMES[engine]} wants to use ${tool}`;
+  const who = engine === null ? "Claude" : ENGINE_NAMES[engine];
   switch (tool) {
     case "Bash":
     case "PowerShell":
-      return "Claude wants to run a command";
+      return `${who} wants to run a command`;
     case "Edit":
     case "MultiEdit":
     case "Write":
     case "NotebookEdit":
-      return "Claude wants to edit a file";
+      return `${who} wants to edit a file`;
     case "WebFetch":
     case "WebSearch":
-      return "Claude wants to use the web";
+      return `${who} wants to use the web`;
     default:
-      return `Claude wants to use ${tool}`;
+      return `${who} wants to use ${tool}`;
   }
 }
