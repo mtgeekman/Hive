@@ -3,6 +3,30 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.26.0 (2026-12-28)
+
+Hive 0.26.0 lets a session leave you a message that waits for you, winds working sessions down at a usage limit you set, and folds runs of tool calls out of the way.
+
+- **Messages**: a session can leave you a message that stays until you reply or dismiss it, for the decision that comes up an hour into a job you left running. The header counts them and the taskbar button flashes; nothing pops up. A reply goes to that session with the message quoted. Settings › Features switches it off
+- **Usage limits of your own** in Settings › Usage: at a share you set, working sessions are told to finish their step, save and stop, and at a higher one Hive stops them. Past that, your own message asks first, with Send anyway. An Antigravity session can't be told while it works, so only the stop ends its turn
+- **Fold tools**, by the message box, folds each run of tool calls to one line, for that session or a project's new ones. What Hive tells a session is one line too, and stays out of the list of your messages until you ask for it
+- **Files a session sends you** show as a card in the chat: pictures as themselves, web pages to open in the preview, text to read in Hive, anything else by its folder. The card shows the file as it is now, not a copy
+- **The session that started an agent decides** for every agent now, those started with edits or read only included, and sees more of a long request than its first 400 characters
+- **Sessions and agents can check your usage limits** and when they reset
+- **The right panel's width** can be dragged
+- **Permission cards** name the engine an agent runs on, and an agent's bar the mode it was started with
+- Going back: once this version has saved your settings, 0.25.0 can read them but not save changes to them
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332, 2.1.346, 2.1.353 and 2.1.356, and shows a banner on any other version. It is tested on Codex 0.167.2, 0.169.0, 0.177.3 and 0.179.0, and on Antigravity 1.5.18, 1.5.21, 1.5.23, 1.5.24, 1.5.30, 1.6.1 and 1.6.2.
+
 ## 0.25.0 (2026-12-22)
 
 Hive 0.25.0 tells a session when an agent it started finishes, fails or needs permission, shows your repository's other worktrees, and can say in words what a command does.
