@@ -55,6 +55,48 @@ const SHARE: &str = "Hive opens files on this machine's drives only.";
 /// The most links followed on the way to one file.
 const LINKS_MAX: usize = 40;
 
+/// Where a link points, as far as it says without being followed.
+enum Leads {
+    /// A path to go on with, whole or from the link's own folder.
+    To(PathBuf),
+    /// A disk of this machine mounted in the folder.
+    Disk,
+    /// Another machine, or a device whose place Hive cannot tell.
+    Away,
+}
+
+/// Reads a link's target. One that is whole begins `\\?\` (or `\??\`), which only a drive's path
+/// and a mounted disk's root may follow: anything else there, a share or a device, leads away.
+fn leads(target: &Path) -> Leads {
+    let text = target.to_string_lossy().replace('\\', "/");
+    let device = text
+        .strip_prefix("//?/")
+        .or_else(|| text.strip_prefix("/??/"));
+    let Some(whole) = device else {
+        return if text.starts_with("//") {
+            Leads::Away
+        } else {
+            Leads::To(target.to_path_buf())
+        };
+    };
+    let disk = whole
+        .strip_prefix("Volume{")
+        .and_then(|rest| rest.split_once('}'))
+        .is_some_and(|(_, rest)| matches!(rest, "" | "/"));
+    // A drive's root is one too: `D:/`.
+    let mut start = whole.chars();
+    let drive = start.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && start.next() == Some(':')
+        && start.next() == Some('/');
+    if disk {
+        Leads::Disk
+    } else if drive {
+        Leads::To(PathBuf::from(whole))
+    } else {
+        Leads::Away
+    }
+}
+
 /// Whether opening `path` would reach another machine: it is on a share or a network drive, or a
 /// link on its way leads to one. `link` answers where a path's own link points, `None` for no link;
 /// each folder is looked at only once those before it are known to be here, so nothing is reached.
@@ -63,34 +105,22 @@ fn leads_away(
     link: impl Fn(&Path) -> Option<PathBuf>,
     network: impl Fn(char) -> bool,
 ) -> bool {
-    // `UNC\` is how a link names a share, with `\??\` before it or with that taken off.
-    let away = |path: &Path| {
-        let text = path.to_string_lossy().replace('\\', "/");
-        let plain = text
-            .strip_prefix("//?/")
-            .or_else(|| text.strip_prefix("/??/"))
-            .unwrap_or(&text);
-        let share = plain
-            .get(..4)
-            .is_some_and(|start| start.eq_ignore_ascii_case("UNC/"));
-        let mut start = plain.chars();
-        let letter = start.next().filter(|_| start.next() == Some(':'));
-        share || plain.starts_with("//") || letter.is_some_and(&network)
-    };
     let mut path = path.to_path_buf();
     let mut links = 0;
     'whole: loop {
-        if away(&path) {
+        let text = path.to_string_lossy();
+        let mut start = text.chars();
+        let letter = start.next().filter(|_| start.next() == Some(':'));
+        if text.replace('\\', "/").starts_with("//") || letter.is_some_and(&network) {
             return true;
         }
         let mut here = PathBuf::new();
         let mut parts = path.components();
         while let Some(part) = parts.next() {
             match part {
-                Component::ParentDir => {
-                    here.pop();
-                }
-                Component::CurDir => {}
+                Component::CurDir => continue,
+                // Past a folder that may be a link, systems differ on where `..` goes.
+                Component::ParentDir => return true,
                 _ => here.push(part),
             }
             if !matches!(part, Component::Normal(_)) {
@@ -99,16 +129,24 @@ fn leads_away(
             let Some(target) = link(&here) else {
                 continue;
             };
-            // A disk mounted in a folder is one of this machine's, and has no path to go on at.
-            if target.to_string_lossy().contains("Volume{") {
-                continue;
-            }
+            let target = match leads(&target) {
+                Leads::Disk => continue,
+                Leads::Away => return true,
+                Leads::To(target) => target,
+            };
             links += 1;
-            if away(&target) || links > LINKS_MAX {
+            if links > LINKS_MAX {
                 return true;
             }
+            // From the link's folder, which holds no link of its own by now, so the `..` a target
+            // begins with go up from it as every system has them.
             here.pop();
-            path = here.join(target).join(parts.as_path());
+            let mut rest = target.components();
+            while let Some(Component::ParentDir) = rest.clone().next() {
+                rest.next();
+                here.pop();
+            }
+            path = here.join(rest.as_path()).join(parts.as_path());
             continue 'whole;
         }
         return false;
@@ -122,6 +160,9 @@ pub fn place(path: &str) -> Result<PathBuf, String> {
     let rooted = file.is_absolute() && path.starts_with('/') && !path.starts_with("//");
     if !is_drive_path(path) && !rooted {
         return Err(SHARE.into());
+    }
+    if file.components().any(|c| c == Component::ParentDir) {
+        return Err("Hive opens a file by its whole path only.".into());
     }
     // Before anything below follows a link.
     let link = |at: &Path| std::fs::read_link(at).ok();
@@ -320,10 +361,17 @@ mod tests {
                     let at = at.to_string_lossy().replace('\\', "/");
                     let to = match at.as_str() {
                         "/p/out.png" => r"\\host\share\a.png",
-                        "/p/unc" => r"UNC\host\share",
+                        "/p/nt" => r"\??\UNC\host\share",
+                        "/p/device" => r"\\?\GLOBALROOT\Device\Mup\host\share",
+                        "/p/disks" => r"\\host\share\Volume{1}",
+                        "/p/ondisk" => r"\\?\Volume{1-2}\dir",
+                        "/p/sideways" => "real/../out.png",
+                        "/p/word" => "unc/real",
                         "/p/verbatim" => r"\\?\UNC\host\share",
                         "/p/mapped" => "Z:/pictures",
                         "/p/near" => "real",
+                        "/p/root" => r"\\?\Y:\",
+                        "/p/netroot" => r"\\?\Z:\",
                         "/p/up" => "../q",
                         "/q/again" => "/p/out.png",
                         "/p/round" => "/p/round",
@@ -341,7 +389,13 @@ mod tests {
         };
         for path in [
             "/p/out.png",
-            "/p/unc/a.png",
+            "/p/nt/a.png",
+            "/p/device/a.png",
+            "/p/disks/a.png",
+            "/p/ondisk/a.png",
+            "/p/netroot/a.png",
+            "/p/sideways",
+            "/p/near/../out.png",
             "/p/verbatim/a.png",
             "/p/mapped/a.png",
             "/p/up/again",
@@ -350,7 +404,14 @@ mod tests {
         ] {
             assert!(away(path), "{path}");
         }
-        for path in ["/p/a.png", "/p/near/a.png", "/p/up/a.png", "/p/disk/a.png"] {
+        for path in [
+            "/p/a.png",
+            "/p/near/a.png",
+            "/p/up/a.png",
+            "/p/disk/a.png",
+            "/p/word/a.png",
+            "/p/root/a.png",
+        ] {
             assert!(!away(path), "{path}");
         }
     }
