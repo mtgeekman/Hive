@@ -1730,8 +1730,11 @@ pub(crate) enum ByController {
     },
     /// Hears each time a process of the page fails (7b.53).
     Failures(Box<dyn Fn(hive_platform::PageFailure) + Send>),
-    /// Ends the process a hung page runs in (7b.53).
-    EndPage(oneshot::Sender<hive_platform::Ended>),
+    /// Ends the process a hung page runs in, if `still` says so when it comes to it (7b.53).
+    EndPage {
+        still: Box<dyn Fn() -> bool + Send>,
+        done: oneshot::Sender<hive_platform::Ended>,
+    },
 }
 
 /// Hands the page's controller to `hive-platform` for `asked`: the one `cfg(windows)` site in the
@@ -1766,8 +1769,9 @@ pub(crate) fn by_controller(webview: &Webview, asked: ByController) -> Result<()
                         eprintln!("hive: {e}");
                     }
                 }
-                ByController::EndPage(done) => hive_platform::end_page_process(
+                ByController::EndPage { still, done } => hive_platform::end_page_process(
                     &controller,
+                    still,
                     Box::new(move |ended| {
                         let _ = done.send(ended);
                     }),

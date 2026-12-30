@@ -66,6 +66,16 @@ impl CloseWatch {
         asks
     }
 
+    /// `wait`'s time is up and the page is another one than was told: whether the wait was still on.
+    /// It ends, and the new page is told.
+    pub fn told_an_old_page(&mut self, wait: u64) -> bool {
+        let was_on = self.at == At::Waiting && self.wait == wait;
+        if was_on {
+            self.at = At::Idle;
+        }
+        was_on
+    }
+
     /// The shell has a question of its own to ask: whether it may, none being up. A wait under way
     /// ends, since this question offers to close too.
     pub fn may_ask(&mut self) -> bool {
@@ -187,9 +197,16 @@ impl Recovery {
         self.begun != seen
     }
 
-    /// The page's process is about to be ended by Hive.
-    pub fn ending(&mut self) {
-        self.ending = true;
+    /// How many pages have begun, for [`begun_since`](Self::begun_since).
+    pub fn begun(&self) -> u64 {
+        self.begun
+    }
+
+    /// Asked at the moment Hive would end the page's process: not once a page has begun since
+    /// `seen`, or a late answer from WebView2 would end the page that came back.
+    pub fn may_end(&mut self, seen: u64) -> bool {
+        self.ending = self.begun == seen;
+        self.ending
     }
 
     /// It was not, or nothing came of it: its next end is a crash like any other.
@@ -395,6 +412,17 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_began_during_the_wait_is_told_in_its_turn() {
+        let mut watch = CloseWatch::default();
+        let wait = watch.pressed().unwrap();
+        assert!(watch.told_an_old_page(wait));
+        let next = watch.pressed().unwrap();
+        assert!(!watch.told_an_old_page(wait), "only its own wait");
+        assert!(watch.time_up(next));
+        assert!(!watch.told_an_old_page(next), "not once the box is up");
+    }
+
+    #[test]
     fn a_page_that_wakes_late_does_not_end_the_shells_question() {
         let mut watch = CloseWatch::default();
         let wait = watch.pressed().unwrap();
@@ -508,16 +536,19 @@ mod tests {
     fn a_process_hive_ends_is_no_crash_and_only_that_one() {
         let mut page = Recovery::default();
         let now = Instant::now();
-        page.ending();
+        assert!(page.may_end(page.begun()));
         assert_eq!(page.heard(FailureKind::PageExited, now), Act::LoadEnded);
         assert_eq!(page.heard(FailureKind::PageExited, now), Act::Reload(1));
-        page.ending();
+        assert!(page.may_end(page.begun()));
         page.not_ended();
         assert_eq!(page.heard(FailureKind::PageExited, now), Act::Reload(2));
         // The page that began ends the wait for its process's end too.
-        page.ending();
+        let seen = page.begun();
+        assert!(page.may_end(seen));
         page.began();
         assert_eq!(page.heard(FailureKind::PageExited, now), Act::Reload(3));
+        assert!(!page.may_end(seen), "a late answer leaves the new page be");
+        assert_eq!(page.heard(FailureKind::PageExited, now), Act::AskFailing);
     }
 
     #[test]

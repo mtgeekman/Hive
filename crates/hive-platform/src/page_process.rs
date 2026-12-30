@@ -111,8 +111,13 @@ mod imp {
 
     /// Ends the process the controller's page runs in and calls `done` once, on the webview's own
     /// thread. WebView2 names the process by the page's own frame, so another page's is never
-    /// taken for it; the browser answers for a page that hangs.
-    pub fn end_page_process(controller: &Controller, done: Box<dyn FnOnce(Ended)>) {
+    /// taken for it; the browser answers for a page that hangs. It may answer late, so `still` is
+    /// asked right before the end whether it is wanted yet.
+    pub fn end_page_process(
+        controller: &Controller,
+        still: Box<dyn Fn() -> bool>,
+        done: Box<dyn FnOnce(Ended)>,
+    ) {
         let done: Done = Rc::new(RefCell::new(Some(done)));
         let finish = |done: &Done, ended: Ended| {
             let taken = done.borrow_mut().take();
@@ -136,6 +141,7 @@ mod imp {
                         finish(
                             &later,
                             match found {
+                                Ok(Some(_)) if !still() => Err("it was no longer wanted".into()),
                                 Ok(Some(pid)) => terminate(pid),
                                 Ok(None) => Err("WebView2 names no process for the page".into()),
                                 Err(e) => Err(format!("WebView2 did not list its processes: {e}")),

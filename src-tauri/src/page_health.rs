@@ -2,6 +2,8 @@
 //! (`hive_core::page_health`); the box is Windows' own (`hive_platform::ask`), since the page that
 //! would draw one is the thing that failed.
 
+use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -34,12 +36,23 @@ pub fn ask_to_close(app: &AppHandle, asked: CloseAsked) {
         }
         return;
     };
+    let seen = recovery(|r| r.begun());
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(CLOSE_ANSWER).await;
+        if recovery(|r| r.begun_since(seen)) {
+            // The page that was told is gone; the one that began since can ask.
+            if watch(|w| w.told_an_old_page(wait)) && !hive::closing() {
+                match hive::close_asked(&app) {
+                    Some(asked) => ask_to_close(&app, asked),
+                    None => hive::close(&app),
+                }
+            }
+            return;
+        }
         if watch(|w| w.time_up(wait)) {
             // A thread of its own: the box holds it until the user answers.
-            std::thread::spawn(move || ask(&app, Why::Stuck));
+            std::thread::spawn(move || ask(&app, Why::Stuck, seen));
         }
     });
 }
@@ -50,8 +63,13 @@ pub fn close_shown() {
 }
 
 /// Asks in a box of Windows' own and does what the user picks. Holds its thread; the watch has
-/// said that no other box is up.
-fn ask(app: &AppHandle, why: Why) {
+/// said that no other box is up. The box goes by itself once a page has begun since `seen`.
+fn ask(app: &AppHandle, why: Why, seen: u64) {
+    // A page that began meanwhile leaves nothing to ask, nor does a Hive that is closing.
+    let over = || hive::closing() || recovery(|r| r.begun_since(seen));
+    if over() {
+        return watch(CloseWatch::answered);
+    }
     let why = recovery(|r| r.asks(why));
     // What runs now, not when the page failed.
     let stops = hive::close_asked(app).map_or_else(Stops::default, |asked| Stops {
@@ -62,11 +80,24 @@ fn ask(app: &AppHandle, why: Why) {
     });
     let asked = question(why, stops);
     let buttons: Vec<&str> = asked.buttons.iter().map(|(label, _)| *label).collect();
-    let clicked = hive_platform::ask(Question {
-        title: "Hive",
-        heading: asked.heading,
-        text: &asked.text,
-        buttons: &buttons,
+    let clicked = std::thread::scope(|scope| {
+        let (answered, up) = std::sync::mpsc::channel::<()>();
+        // Looks again and again, since a page can begin before the box is there to take away.
+        scope.spawn(move || {
+            while up.recv_timeout(LOOKS_EVERY) == Err(RecvTimeoutError::Timeout) {
+                if over() {
+                    hive_platform::dismiss_box();
+                }
+            }
+        });
+        let clicked = hive_platform::ask(Question {
+            title: "Hive",
+            heading: asked.heading,
+            text: &asked.text,
+            buttons: &buttons,
+        });
+        drop(answered);
+        clicked
     });
     watch(CloseWatch::answered);
     let pick = match clicked {
@@ -81,14 +112,16 @@ fn ask(app: &AppHandle, why: Why) {
     }
 }
 
-/// Asks on a thread of its own, unless a box is up.
-fn ask_apart(app: &AppHandle, why: Why) {
+/// Asks on a thread of its own, unless a box is up. `seen`: the pages begun as the need arose.
+fn ask_apart(app: &AppHandle, why: Why, seen: u64) {
     if watch(CloseWatch::may_ask) {
         let app = app.clone();
-        std::thread::spawn(move || ask(&app, why));
+        std::thread::spawn(move || ask(&app, why, seen));
     }
 }
 
+/// How often a box that is up looks whether what it asks about is over.
+const LOOKS_EVERY: Duration = Duration::from_millis(250);
 /// How long a page has to begin when it loads again; past it a hung one's process is ended.
 const BEGINS_IN: Duration = Duration::from_secs(3);
 /// How long one has after that: a PC out of memory starts a process slowly.
@@ -118,7 +151,7 @@ fn revive(app: &AppHandle) {
     if begins_after(seen, BEGINS_IN) {
         return write("the page began again");
     }
-    let ended = end_page(app);
+    let ended = end_page(app, seen);
     if let Err(e) = &ended {
         recovery(Recovery::not_ended);
         write(&format!("the page's process was not ended: {e}"));
@@ -132,16 +165,28 @@ fn revive(app: &AppHandle) {
     }
     recovery(Recovery::not_ended);
     write("no page has begun");
-    ask_apart(app, Why::NotBack);
+    ask_apart(app, Why::NotBack, seen);
 }
 
-fn end_page(app: &AppHandle) -> hive_platform::Ended {
+/// Ends the main page's process, unless a page has begun since `seen` or WebView2 took too long.
+fn end_page(app: &AppHandle, seen: u64) -> hive_platform::Ended {
     let page = app.get_webview(MAIN).ok_or("there is no page")?;
-    recovery(Recovery::ending);
+    let given_up = Arc::new(AtomicBool::new(false));
+    let gave_up = given_up.clone();
+    let still = move || !gave_up.load(SeqCst) && recovery(|r| r.may_end(seen));
     let (done, ended) = oneshot::channel();
-    preview::by_controller(&page, ByController::EndPage(done))?;
+    preview::by_controller(
+        &page,
+        ByController::EndPage {
+            still: Box::new(still),
+            done,
+        },
+    )?;
     tauri::async_runtime::block_on(async { tokio::time::timeout(ENDS_IN, ended).await })
-        .map_err(|_| "WebView2 did not answer".to_owned())?
+        .map_err(|_| {
+            given_up.store(true, SeqCst);
+            "WebView2 did not answer".to_owned()
+        })?
         .map_err(|e| e.to_string())?
 }
 
@@ -190,7 +235,7 @@ fn heard(app: &AppHandle, failure: PageFailure) {
     if hive::closing() {
         return;
     }
-    let act = recovery(|r| r.heard(failure.kind, Instant::now()));
+    let (act, seen) = recovery(|r| (r.heard(failure.kind, Instant::now()), r.begun()));
     let what = said(&failure);
     match act {
         Act::Reload(nth) => {
@@ -200,11 +245,11 @@ fn heard(app: &AppHandle, failure: PageFailure) {
         Act::LoadEnded => reload(app),
         Act::AskFailing => {
             write(&format!("{what}; not loaded again by itself"));
-            ask_apart(app, Why::Failing);
+            ask_apart(app, Why::Failing, seen);
         }
         Act::AskGone => {
             write(&what);
-            ask_apart(app, Why::Gone);
+            ask_apart(app, Why::Gone, seen);
         }
         Act::Note => write(&what),
         Act::Nothing => {}
@@ -264,8 +309,6 @@ fn reload(app: &AppHandle) {
 /// neither.
 pub fn began(app: &AppHandle) {
     recovery(Recovery::began);
-    // What a box that is up asks about is over.
-    hive_platform::dismiss_box();
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         preview::stow_all(&app);
