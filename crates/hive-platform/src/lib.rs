@@ -25,7 +25,7 @@ mod shell;
 mod tree;
 mod window;
 
-pub use ask::{Question, ask};
+pub use ask::{Question, ask, dismiss_box, raise_box};
 pub use bridge::{Connection, bridge_pipe_name, relay, serve};
 pub use capture::Captured;
 #[cfg(windows)]

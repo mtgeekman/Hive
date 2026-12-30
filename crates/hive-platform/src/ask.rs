@@ -28,6 +28,16 @@ pub fn ask(question: Question<'_>) -> io::Result<usize> {
     imp::ask(question)
 }
 
+/// Brings the box that is up to the front: with no owner, a click on Hive's window covers it.
+pub fn raise_box() {
+    imp::raise_box();
+}
+
+/// Takes the box that is up away, as its last button would.
+pub fn dismiss_box() {
+    imp::dismiss_box();
+}
+
 /// The text of the plain box, whose buttons cannot be named: it says what each stands for.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn plain_text(question: Question<'_>) -> String {
@@ -49,16 +59,20 @@ fn plain_text(question: Question<'_>) -> String {
 mod imp {
     use std::io;
     use std::ptr;
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, WPARAM};
     use windows_sys::Win32::System::LibraryLoader::{
         GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW,
     };
+    use windows_sys::Win32::System::Threading::GetCurrentThreadId;
     use windows_sys::Win32::UI::Controls::{
-        TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDF_ALLOW_DIALOG_CANCELLATION,
+        TASKDIALOG_BUTTON, TASKDIALOGCONFIG, TDF_ALLOW_DIALOG_CANCELLATION, TDN_CREATED,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        IDNO, IDOK, IDYES, MB_DEFBUTTON2, MB_DEFBUTTON3, MB_ICONWARNING, MB_OK, MB_OKCANCEL,
-        MB_SETFOREGROUND, MB_YESNOCANCEL, MessageBoxW,
+        EnumThreadWindows, IDNO, IDOK, IDYES, IsWindowVisible, MB_DEFBUTTON2, MB_DEFBUTTON3,
+        MB_ICONWARNING, MB_OK, MB_OKCANCEL, MB_SETFOREGROUND, MB_YESNOCANCEL, MessageBoxW,
+        PostMessageW, SetForegroundWindow, WM_CLOSE,
     };
 
     use super::{Question, plain_text};
@@ -73,11 +87,67 @@ mod imp {
         text.encode_utf16().chain([0]).collect()
     }
 
+    /// The thread whose box is up; 0 with none.
+    static ASKING: AtomicU32 = AtomicU32::new(0);
+
     pub fn ask(question: Question<'_>) -> io::Result<usize> {
-        match task_dialog(question) {
+        // SAFETY: no conditions.
+        ASKING.store(unsafe { GetCurrentThreadId() }, SeqCst);
+        let answer = match task_dialog(question) {
             Some(clicked) => Ok(clicked),
             None => plain(question),
+        };
+        ASKING.store(0, SeqCst);
+        answer
+    }
+
+    /// The windows of the asking thread: the box, and nothing else shows there.
+    fn boxes() -> Vec<HWND> {
+        unsafe extern "system" fn each(window: HWND, found: LPARAM) -> i32 {
+            // SAFETY: `found` is the vector below, alive for the enumeration.
+            unsafe {
+                if IsWindowVisible(window) != 0 {
+                    (*(found as *mut Vec<HWND>)).push(window);
+                }
+            }
+            1
         }
+        let mut found: Vec<HWND> = Vec::new();
+        let thread = ASKING.load(SeqCst);
+        if thread != 0 {
+            // SAFETY: the callback matches, and the vector outlives the call.
+            unsafe { EnumThreadWindows(thread, Some(each), &raw mut found as LPARAM) };
+        }
+        found
+    }
+
+    pub fn raise_box() {
+        for window in boxes() {
+            // SAFETY: a window that has gone since is refused.
+            unsafe { SetForegroundWindow(window) };
+        }
+    }
+
+    pub fn dismiss_box() {
+        for window in boxes() {
+            // SAFETY: as above.
+            unsafe { PostMessageW(window, WM_CLOSE, 0, 0) };
+        }
+    }
+
+    /// The task dialog comes to the front as it opens, as the plain box does.
+    unsafe extern "system" fn opened(
+        window: HWND,
+        what: u32,
+        _: WPARAM,
+        _: LPARAM,
+        _: isize,
+    ) -> i32 {
+        if what == TDN_CREATED as u32 {
+            // SAFETY: the dialog's own live window.
+            unsafe { SetForegroundWindow(window) };
+        }
+        0
     }
 
     fn task_dialog(question: Question<'_>) -> Option<usize> {
@@ -121,6 +191,7 @@ mod imp {
         config.cButtons = buttons.len() as u32;
         config.pButtons = buttons.as_ptr();
         config.nDefaultButton = FIRST + last as i32;
+        config.pfCallback = Some(opened);
         let mut clicked = 0;
         // SAFETY: the configuration points at strings and buttons that outlive the call.
         let result = unsafe { show(&config, &mut clicked, ptr::null_mut(), ptr::null_mut()) };
@@ -168,6 +239,10 @@ mod imp {
             "Hive's own box is built for Windows only",
         ))
     }
+
+    pub fn raise_box() {}
+
+    pub fn dismiss_box() {}
 }
 
 #[cfg(test)]

@@ -1718,7 +1718,7 @@ fn drawn(here: &Value, picture: Option<(u32, u32)>, spans: Option<(f64, f64)>) -
     )
 }
 
-/// What the shell asks of a page's WebView2 controller.
+/// What the shell asks of a page's WebView2 controller, a preview page's or Hive's own.
 pub(crate) enum ByController {
     /// WebView2's own picture of the page.
     Capture(oneshot::Sender<Captured>),
@@ -1735,7 +1735,8 @@ pub(crate) enum ByController {
 }
 
 /// Hands the page's controller to `hive-platform` for `asked`: the one `cfg(windows)` site in the
-/// shell (spec decision 2026-10-28; a DevTools call since 7b.37 goes the same way).
+/// shell (spec decision 2026-10-28; a DevTools call since 7b.37 goes the same way, and since 7b.53
+/// the main page's failures and the end of a hung page's process, decided 2026-12-30).
 #[cfg(windows)]
 pub(crate) fn by_controller(webview: &Webview, asked: ByController) -> Result<(), String> {
     webview

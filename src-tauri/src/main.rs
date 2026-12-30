@@ -65,7 +65,8 @@ fn main() -> std::process::ExitCode {
             // and calls `quit` on a yes.
             // Either way Hive ends its processes before it exits (item 252), so the CLI writes each
             // session's spend; once closing, the close goes ahead.
-            tauri::WindowEvent::CloseRequested { api, .. } => {
+            // A page's sign-in pop-up is a window too, and closes by itself (7b.53 review).
+            tauri::WindowEvent::CloseRequested { api, .. } if window.label() == preview::MAIN => {
                 if hive::closing() {
                     return;
                 }

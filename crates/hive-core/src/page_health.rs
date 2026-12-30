@@ -45,6 +45,11 @@ impl CloseWatch {
         Some(self.wait)
     }
 
+    /// Whether the shell's own question is up.
+    pub fn asking(&self) -> bool {
+        self.at == At::Asking
+    }
+
     /// The page shows its question.
     pub fn shown(&mut self) {
         if self.at == At::Waiting {
@@ -78,14 +83,17 @@ impl CloseWatch {
 /// Reloads Hive does by itself within [`CRASH_WINDOW`]; one more and it asks.
 pub const RELOADS: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(5 * 60);
-/// WebView2 says a hang again and again while it lasts: noted once in this long.
-const HANG_AGAIN: Duration = Duration::from_secs(60);
+/// WebView2 says a hang again and again while it lasts: noted once in this long, so a page left
+/// hanging does not push every other line out of the log.
+const HANG_AGAIN: Duration = Duration::from_secs(10 * 60);
 
 /// What the shell does about a failure of Hive's page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     /// Load the page again, the so-manieth time in a row.
     Reload(usize),
+    /// Hive ended the page's process itself: load the page, and count nothing.
+    LoadEnded,
     /// It keeps failing: ask, or a PC out of memory has Hive reload for ever.
     AskFailing,
     /// WebView2 itself is gone, and with it every page: ask.
@@ -137,6 +145,64 @@ impl Failures {
     }
 }
 
+/// Bringing the page back: what its processes' ends mean, and whether it can come back at all.
+#[derive(Debug, Default)]
+pub struct Recovery {
+    failures: Failures,
+    /// Hive is ending the page's process itself, so its end is no crash.
+    ending: bool,
+    /// WebView2's browser process ended: no page comes back in this run.
+    gone: bool,
+    /// How many pages have begun.
+    begun: u64,
+}
+
+impl Recovery {
+    pub fn heard(&mut self, kind: FailureKind, now: Instant) -> Act {
+        match kind {
+            FailureKind::PageExited if std::mem::take(&mut self.ending) => Act::LoadEnded,
+            FailureKind::BrowserExited => {
+                self.gone = true;
+                self.failures.heard(kind, now)
+            }
+            _ => self.failures.heard(kind, now),
+        }
+    }
+
+    /// A page began, whoever asked for it.
+    pub fn began(&mut self) {
+        self.begun += 1;
+        self.ending = false;
+        self.gone = false;
+    }
+
+    /// The user had the page loaded again: the reloads count from nothing, and
+    /// [`begun_since`](Self::begun_since) takes the answer.
+    pub fn reviving(&mut self) -> u64 {
+        self.failures.forget();
+        self.begun
+    }
+
+    pub fn begun_since(&self, seen: u64) -> bool {
+        self.begun != seen
+    }
+
+    /// The page's process is about to be ended by Hive.
+    pub fn ending(&mut self) {
+        self.ending = true;
+    }
+
+    /// It was not, or nothing came of it: its next end is a crash like any other.
+    pub fn not_ended(&mut self) {
+        self.ending = false;
+    }
+
+    /// What to ask when `why` came up: with WebView2 gone, a reload has nothing to load with.
+    pub fn asks(&self, why: Why) -> Why {
+        if self.gone { Why::Gone } else { why }
+    }
+}
+
 /// What closing Hive would stop, for [`question`].
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Stops {
@@ -145,6 +211,8 @@ pub struct Stops {
     pub remote: bool,
     /// How many projects' terminals run a command.
     pub terminals: usize,
+    /// An editor holds unsaved text.
+    pub unsaved: bool,
 }
 
 /// Why the shell asks.
@@ -154,7 +222,9 @@ pub enum Why {
     Stuck,
     /// The page ended again after [`RELOADS`] reloads.
     Failing,
-    /// WebView2 ended, or the page did not come back.
+    /// Hive loaded the page again for the user and none has begun yet.
+    NotBack,
+    /// WebView2 itself ended.
     Gone,
 }
 
@@ -190,6 +260,16 @@ pub fn question(why: Why, stops: Stops) -> Asked {
              trying. The PC may be out of memory. What was running still runs.",
             &[RELOAD, CLOSE, ("Not now", Pick::Nothing)],
         ),
+        Why::NotBack => (
+            "Hive's page hasn't come back yet",
+            "It may still come: a PC that is out of memory takes its time, and this box goes away \
+             when it does. What was running still runs.",
+            &[
+                ("Try again", Pick::Reload),
+                CLOSE,
+                ("Keep waiting", Pick::Nothing),
+            ],
+        ),
         Why::Gone => (
             "Hive's page can't come back by itself",
             "The part of Windows that draws it, WebView2, has stopped. Close Hive and start it \
@@ -212,6 +292,9 @@ pub fn question(why: Why, stops: Stops) -> Asked {
     let mut text = first.to_owned();
     if !stopped.is_empty() {
         text.push_str(&format!("\n\nClosing Hive stops {}.", stopped.join(", ")));
+    }
+    if stops.unsaved {
+        text.push_str("\n\nAn editor held unsaved text. Reloading or closing loses it.");
     }
     Asked {
         heading,
@@ -293,7 +376,9 @@ mod tests {
         let mut watch = CloseWatch::default();
         let wait = watch.pressed().unwrap();
         assert_eq!(watch.pressed(), None, "while it waits");
+        assert!(!watch.asking());
         assert!(watch.time_up(wait));
+        assert!(watch.asking(), "X brings the box forward");
         assert_eq!(watch.pressed(), None, "while the question is up");
         watch.answered();
         assert!(watch.pressed().is_some(), "after Keep waiting");
@@ -347,14 +432,14 @@ mod tests {
     }
 
     #[test]
-    fn a_hang_is_noted_once_a_minute_and_never_acted_on() {
+    fn a_hang_is_noted_once_in_ten_minutes_and_never_acted_on() {
         let mut failures = Failures::default();
         let start = Instant::now();
         let hung =
             |f: &mut Failures, s| f.heard(FailureKind::PageHung, start + Duration::from_secs(s));
         assert_eq!(hung(&mut failures, 0), Act::Note);
-        assert_eq!(hung(&mut failures, 59), Act::Nothing);
-        assert_eq!(hung(&mut failures, 60), Act::Note);
+        assert_eq!(hung(&mut failures, 599), Act::Nothing);
+        assert_eq!(hung(&mut failures, 600), Act::Note);
         // Hangs leave the reloads as they were.
         assert_eq!(
             failures.heard(FailureKind::PageExited, start),
@@ -379,6 +464,7 @@ mod tests {
             sessions: true,
             remote: true,
             terminals: 2,
+            unsaved: false,
         };
         let stuck = question(Why::Stuck, all);
         assert!(stuck.text.contains("not sent or saved is lost"));
@@ -395,7 +481,7 @@ mod tests {
 
     #[test]
     fn every_questions_last_button_changes_nothing_and_a_gone_page_offers_no_reload() {
-        for why in [Why::Stuck, Why::Failing, Why::Gone] {
+        for why in [Why::Stuck, Why::Failing, Why::NotBack, Why::Gone] {
             let asked = question(why, Stops::default());
             assert_eq!(asked.buttons.last().unwrap().1, Pick::Nothing, "{why:?}");
             assert!(asked.buttons.iter().any(|b| b.1 == Pick::Close), "{why:?}");
@@ -404,6 +490,61 @@ mod tests {
                 why != Why::Gone
             );
         }
+    }
+
+    #[test]
+    fn unsaved_text_is_said_to_go_with_closing_too() {
+        let unsaved = Stops {
+            unsaved: true,
+            ..Stops::default()
+        };
+        for why in [Why::Stuck, Why::Failing, Why::NotBack, Why::Gone] {
+            assert!(question(why, unsaved).text.contains("closing loses it"));
+            assert!(!question(why, Stops::default()).text.contains("loses it"));
+        }
+    }
+
+    #[test]
+    fn a_process_hive_ends_is_no_crash_and_only_that_one() {
+        let mut page = Recovery::default();
+        let now = Instant::now();
+        page.ending();
+        assert_eq!(page.heard(FailureKind::PageExited, now), Act::LoadEnded);
+        assert_eq!(page.heard(FailureKind::PageExited, now), Act::Reload(1));
+        page.ending();
+        page.not_ended();
+        assert_eq!(page.heard(FailureKind::PageExited, now), Act::Reload(2));
+        // The page that began ends the wait for its process's end too.
+        page.ending();
+        page.began();
+        assert_eq!(page.heard(FailureKind::PageExited, now), Act::Reload(3));
+    }
+
+    #[test]
+    fn only_webview2s_own_end_says_the_page_is_gone_and_a_page_that_begins_unsays_it() {
+        let mut page = Recovery::default();
+        let now = Instant::now();
+        page.heard(FailureKind::PageExited, now);
+        assert_eq!(page.asks(Why::NotBack), Why::NotBack);
+        assert_eq!(page.heard(FailureKind::BrowserExited, now), Act::AskGone);
+        assert_eq!(page.asks(Why::Stuck), Why::Gone);
+        page.began();
+        assert_eq!(page.asks(Why::Stuck), Why::Stuck);
+    }
+
+    #[test]
+    fn the_users_reload_starts_the_count_over_and_knows_the_next_page() {
+        let mut page = Recovery::default();
+        let now = Instant::now();
+        for _ in 0..RELOADS {
+            page.heard(FailureKind::PageExited, now);
+        }
+        assert_eq!(page.heard(FailureKind::PageExited, now), Act::AskFailing);
+        let seen = page.reviving();
+        assert!(!page.begun_since(seen));
+        assert_eq!(page.heard(FailureKind::PageExited, now), Act::Reload(1));
+        page.began();
+        assert!(page.begun_since(seen));
     }
 
     #[test]
