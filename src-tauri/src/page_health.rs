@@ -2,7 +2,6 @@
 //! (`hive_core::page_health`); the box is Windows' own (`hive_platform::ask`), since the page that
 //! would draw one is the thing that failed.
 
-use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -154,7 +153,7 @@ fn revive(app: &AppHandle) {
     let ended = end_page(app, seen);
     if let Err(e) = &ended {
         recovery(Recovery::not_ended);
-        write(&format!("the page's process was not ended: {e}"));
+        write(&format!("the page's process has not ended: {e}"));
     }
     // Its end is heard as a failure, which loads the page (`heard`).
     if begins_after(seen, BEGINS_ANEW_IN) {
@@ -168,12 +167,11 @@ fn revive(app: &AppHandle) {
     ask_apart(app, Why::NotBack, seen);
 }
 
-/// Ends the main page's process, unless a page has begun since `seen` or WebView2 took too long.
+/// Ends the main page's process, unless a page has begun since `seen`.
 fn end_page(app: &AppHandle, seen: u64) -> hive_platform::Ended {
     let page = app.get_webview(MAIN).ok_or("there is no page")?;
-    let given_up = Arc::new(AtomicBool::new(false));
-    let gave_up = given_up.clone();
-    let still = move || !gave_up.load(SeqCst) && recovery(|r| r.may_end(seen));
+    // Asked as WebView2 answers, however late: a page still stuck by then is ended all the same.
+    let still = move || recovery(|r| r.may_end(seen));
     let (done, ended) = oneshot::channel();
     preview::by_controller(
         &page,
@@ -183,10 +181,7 @@ fn end_page(app: &AppHandle, seen: u64) -> hive_platform::Ended {
         },
     )?;
     tauri::async_runtime::block_on(async { tokio::time::timeout(ENDS_IN, ended).await })
-        .map_err(|_| {
-            given_up.store(true, SeqCst);
-            "WebView2 did not answer".to_owned()
-        })?
+        .map_err(|_| "WebView2 has not answered yet".to_owned())?
         .map_err(|e| e.to_string())?
 }
 
