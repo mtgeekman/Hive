@@ -2090,6 +2090,12 @@ pub async fn follow_session(app: AppHandle, hive: Hold<'_>, session: String) -> 
     Ok(())
 }
 
+/// The page shows the question `close-asked` asks for, so the shell need not (7b.53).
+#[tauri::command]
+pub fn close_shown() {
+    crate::page_health::close_shown();
+}
+
 /// Closes Hive once the user has agreed to stop what runs (`close-asked`), its processes ended
 /// first (item 252).
 #[tauri::command]

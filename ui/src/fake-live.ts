@@ -55,6 +55,7 @@ export type FakeLive = {
   whereabouts(session: string): Promise<Whereabouts>;
   followSession(session: string): Promise<void>;
   pickFolder(purpose?: "default"): Promise<string | null>;
+  closeShown(): Promise<void>;
   quit(): Promise<void>;
   onLive(handler: (state: LiveState) => void): Promise<Unsubscribe>;
   onRenamed(handler: (renamed: Renamed) => void): Promise<Unsubscribe>;
@@ -488,6 +489,9 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     async pickFolder(purpose) {
       calls.push(purpose ? `pickFolder ${purpose}` : "pickFolder");
       return live.folder;
+    },
+    async closeShown() {
+      calls.push("closeShown");
     },
     async quit() {
       calls.push("quit");

@@ -785,6 +785,19 @@ fn hide_others(app: &AppHandle, project: &str, tab: u32) {
     }
 }
 
+/// Puts every page out of view: Hive's own page began again (7b.53), and the one that had shown
+/// them is gone.
+pub fn stow_all(app: &AppHandle) {
+    let labels: Vec<String> = pages(app).labels.values().cloned().collect();
+    for label in labels {
+        if let Some(webview) = app.get_webview(&label)
+            && let Err(e) = stow(app, &webview)
+        {
+            eprintln!("hive: {e}");
+        }
+    }
+}
+
 /// Shows a tab's page at `at`, made at `url` on first use. With `go` (a new address for the
 /// pane), the page is taken to `url` unless it is there or on its way; without, it only shows,
 /// where it is: an app's own routes may have moved it with no load, and showing it again after a

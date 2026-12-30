@@ -3,6 +3,7 @@
 //! hands a preview page's WebView2 controller to `capture_preview` or `devtools_call` (7b.37)
 //! under one `cfg(windows)` and one `cfg(not(windows))`. `cargo xtask gates` fails on either anywhere else.
 
+mod ask;
 mod bridge;
 mod capture;
 mod credentials;
@@ -22,6 +23,7 @@ mod shell;
 mod tree;
 mod window;
 
+pub use ask::{Question, ask};
 pub use bridge::{Connection, bridge_pipe_name, relay, serve};
 pub use capture::Captured;
 #[cfg(windows)]

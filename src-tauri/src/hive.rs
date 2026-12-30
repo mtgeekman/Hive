@@ -81,6 +81,14 @@ impl Hive {
         let _ = self.login_told.get().await;
     }
 
+    /// Hive's page began (7b.53): what its last one held is gone. Nothing to do before the state
+    /// is ready, when there was no page before.
+    pub fn page_began(&self) {
+        if let Some(Ok(window)) = self.state.now() {
+            window.with(|s| s.forget_editors());
+        }
+    }
+
     pub fn engine(&self) -> &Engine {
         &self.engine
     }

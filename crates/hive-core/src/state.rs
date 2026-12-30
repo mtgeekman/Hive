@@ -1446,6 +1446,11 @@ impl State {
         })
     }
 
+    /// Hive's page began again (7b.53): the editors its last one had open are gone with it.
+    pub fn forget_editors(&self) {
+        self.editors.lock().clear();
+    }
+
     /// What a project's CLAUDE.md editor now holds, or `None` as it closes (item 161).
     pub fn set_claude_md_editor(
         &self,
@@ -3792,6 +3797,29 @@ mod tests {
         );
         assert!(state.claude_md_unsaved());
         state.set_agents_editor("P".into(), None);
+        assert!(!state.claude_md_unsaved());
+    }
+
+    /// 7b.53: a page that died cannot say its editors are gone, and closing Hive went on asking
+    /// about text nobody could save.
+    #[test]
+    fn a_page_that_begins_again_leaves_no_unsaved_text_behind() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join("claude/projects")).unwrap();
+        std::fs::create_dir_all(tmp.path().join("Hive")).unwrap();
+        let state = State::open(
+            crate::claude_paths::ClaudeRoot::at(tmp.path().join("claude")),
+            &tmp.path().join("Hive"),
+        );
+        state.set_claude_md_editor(
+            "P".into(),
+            Some(crate::claude_md::EditorState {
+                project_draft: Some("x".into()),
+                ..Default::default()
+            }),
+        );
+        assert!(state.claude_md_unsaved());
+        state.forget_editors();
         assert!(!state.claude_md_unsaved());
     }
 }

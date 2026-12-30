@@ -1,7 +1,7 @@
 // Release builds on Windows open no console window beside Hive's own.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use tauri::{Emitter, Manager};
+use tauri::Manager;
 
 mod bench;
 mod bridge;
@@ -12,6 +12,7 @@ mod home;
 mod links;
 mod local;
 mod main_guard;
+mod page_health;
 #[cfg(test)]
 mod phase4_rereview;
 #[cfg(test)]
@@ -43,7 +44,7 @@ fn main() -> std::process::ExitCode {
     home::apply(&mut context);
     bench::open_unfocused(&mut context);
     tauri::Builder::default()
-        .plugin(main_guard::plugin())
+        .plugin(main_guard::plugin(page_health::began))
         .manage(preview::Pages::default())
         .manage(local::Explaining::default())
         .setup(move |app| {
@@ -69,9 +70,7 @@ fn main() -> std::process::ExitCode {
                 }
                 api.prevent_close();
                 match hive::close_asked(window.app_handle()) {
-                    Some(asked) => {
-                        let _ = window.emit(engine::CLOSE_EVENT, asked);
-                    }
+                    Some(asked) => page_health::ask_to_close(window.app_handle(), asked),
                     None => hive::close(window.app_handle()),
                 }
             }
@@ -275,6 +274,7 @@ fn main() -> std::process::ExitCode {
                 commands::set_alias,
                 commands::set_parent,
                 commands::pick_folder,
+                commands::close_shown,
                 commands::quit,
                 commands::home_info,
                 commands::make_portable,

@@ -41,6 +41,7 @@ pub mod local;
 pub mod model_catalog;
 pub mod notes;
 pub mod overview;
+pub mod page_health;
 pub mod path_programs;
 pub mod preview_tabs;
 pub mod preview_tools;

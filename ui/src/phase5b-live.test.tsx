@@ -344,6 +344,18 @@ describe("the live chat", () => {
     await waitFor(() => expect(calls("quit")).toEqual(["quit"]));
   });
 
+  // 7b.53: the shell asks in its own box when the page never says so.
+  test("the page says when its close question shows, for every press", async () => {
+    start();
+    await tile("atlas");
+    expect(calls("closeShown")).toEqual([]);
+    act(() => fake.live.askClose());
+    await screen.findByRole("alertdialog", { name: "Close Hive?" });
+    await waitFor(() => expect(calls("closeShown")).toHaveLength(1));
+    act(() => fake.live.askClose());
+    await waitFor(() => expect(calls("closeShown")).toHaveLength(2));
+  });
+
   test("text streamed in one frame is applied in one change", async () => {
     const session = await openCinder();
     let changes = 0;

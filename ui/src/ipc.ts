@@ -478,6 +478,8 @@ export interface Ipc {
   deleteSessions(key: string, sessions: string[]): Promise<SessionsMoved>;
   setAlias(key: string, alias: string | null): Promise<Overview>;
   setParent(key: string, parent: string | null): Promise<Overview>;
+  /** The close question is drawn, so the shell need not ask it in a box of its own (7b.53). */
+  closeShown(): Promise<void>;
   /** Closes Hive, after the user agreed to stop what runs. */
   quit(): Promise<void>;
   /** Where Hive keeps its files, and whether Make portable is offered (7b.46). */
@@ -783,6 +785,7 @@ export const tauriIpc: Ipc = {
   setParent: (key, parent) => invoke("set_parent", { key, parent }),
   userMessages: (session) => invoke("user_messages", { session }),
   userMessagesMatching: (session, query) => invoke("user_messages_matching", { session, query }),
+  closeShown: () => invoke("close_shown"),
   quit: () => invoke("quit"),
   homeInfo: () => invoke("home_info"),
   makePortable: () => invoke("make_portable"),

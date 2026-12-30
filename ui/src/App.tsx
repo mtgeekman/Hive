@@ -9,7 +9,7 @@ import { SettingsPage } from "./chrome/Settings";
 import { FocusView } from "./focus/FocusView";
 import { setKey } from "./focus/sets";
 import { HiveView } from "./hive/HiveView";
-import type { CloseAsked } from "./ipc";
+import { ipc, type CloseAsked } from "./ipc";
 import { Palette } from "./palette/Palette";
 import { ChatView } from "./chat/ChatView";
 import { ImageViewer } from "./chat/Images";
@@ -90,6 +90,17 @@ export function App() {
   const settingsOpen = useHive((s) => s.settingsOpen);
 
   useEffect(() => start(), [start]);
+
+  // Told from the frame the question is drawn in, not as the event comes: a page that runs and
+  // draws nothing must have the shell ask instead (7b.53). A minimized window draws no frame.
+  // Never cancelled, since an answer given before the frame came still means it was seen; one that
+  // does not get through has the shell ask, which is right too.
+  useEffect(() => {
+    if (closeAsked === null) return;
+    const shown = () => void ipc().closeShown().catch(() => undefined);
+    if (document.hidden) shown();
+    else requestAnimationFrame(shown);
+  }, [closeAsked]);
 
   // Tauri's own drop handling is off so a file reaches the composer (7b.9, item 53). A file
   // dropped anywhere else must not take the whole window to it. The drag's first moment over an

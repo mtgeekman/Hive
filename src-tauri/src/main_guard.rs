@@ -3,7 +3,8 @@
 //! A preview page is a child webview with a rule of its own (`preview::may_go`).
 
 use tauri::plugin::TauriPlugin;
-use tauri::{Manager, Runtime, Url};
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Manager, Runtime, Url};
 
 use crate::preview::MAIN;
 
@@ -30,7 +31,9 @@ fn may_show(url: &Url, dev: Option<&Url>) -> bool {
 
 /// The guard, as a plugin: Tauri makes the main webview from the config, with no builder to hand
 /// a navigation handler to, and a plugin's handler hears every webview's.
-pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
+///
+/// `began` runs as each page of the main webview begins, the first included (7b.53).
+pub fn plugin<R: Runtime>(began: fn(&AppHandle<R>)) -> TauriPlugin<R> {
     tauri::plugin::Builder::new("hive-main-guard")
         .on_navigation(|webview, url| {
             if webview.label() != MAIN {
@@ -43,6 +46,11 @@ pub fn plugin<R: Runtime>() -> TauriPlugin<R> {
                 eprintln!("hive: the main window refused to leave Hive's page for {url}");
             }
             allowed
+        })
+        .on_page_load(move |webview, payload| {
+            if webview.label() == MAIN && payload.event() == PageLoadEvent::Started {
+                began(webview.app_handle());
+            }
         })
         .build()
 }

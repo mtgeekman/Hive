@@ -998,6 +998,7 @@ export function createFake(options: FakeOptions = {}): Fake {
     whereabouts: live.whereabouts,
     followSession: live.followSession,
     pickFolder: live.pickFolder,
+    closeShown: live.closeShown,
     quit: live.quit,
     home: { kind: "appData", data: "C:/Users/you/AppData/Roaming/Hive", portable: "D:/Tools/Hive/HiveData" },
     portableRefused: null,
