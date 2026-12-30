@@ -1,6 +1,7 @@
 //! The only crate in Hive allowed to depend on the `windows` or `windows-sys` crates, and the only
 //! one allowed to hold `cfg(windows)` code, bar one split in the shell: `src-tauri/src/preview.rs`
-//! hands a preview page's WebView2 controller to `capture_preview` or `devtools_call` (7b.37)
+//! hands a page's WebView2 controller to `capture_preview`, `devtools_call` (7b.37), `on_page_failure`
+//! or `end_page_process` (7b.53)
 //! under one `cfg(windows)` and one `cfg(not(windows))`. `cargo xtask gates` fails on either anywhere else.
 
 mod ask;
@@ -15,6 +16,7 @@ mod instance;
 mod link;
 mod memory;
 mod os;
+mod page_process;
 mod processes;
 mod recycle;
 mod reveal;
@@ -39,6 +41,9 @@ pub use instance::{MESSAGE_MAX, hand_over, hands_over, listen, pipe_name};
 pub use link::{MAX_LINK, check_link, open_link};
 pub use memory::{ProcessMemory, TreeMemory, private_working_set};
 pub use os::windows_build;
+pub use page_process::{Ended, FailureKind, PageFailure};
+#[cfg(windows)]
+pub use page_process::{end_page_process, on_page_failure};
 pub use processes::{console_programs, processes_named, processes_started_by, wait_for_exit};
 pub use recycle::recycle;
 pub use reveal::{explorer_argument, reveal};

@@ -347,6 +347,7 @@ fn make(
             LogicalSize::new(at.width.max(1.0), at.height.max(1.0)),
         )
         .map_err(|e| format!("the preview could not be opened: {e}"))?;
+    crate::page_health::hear_preview(&webview);
     pages(app)
         .labels
         .insert((project.to_owned(), tab), label.to_owned());
@@ -1718,7 +1719,7 @@ fn drawn(here: &Value, picture: Option<(u32, u32)>, spans: Option<(f64, f64)>) -
 }
 
 /// What the shell asks of a page's WebView2 controller.
-enum ByController {
+pub(crate) enum ByController {
     /// WebView2's own picture of the page.
     Capture(oneshot::Sender<Captured>),
     /// A DevTools protocol method on the page (7b.37: the page size a session asked for).
@@ -1727,12 +1728,16 @@ enum ByController {
         params: String,
         done: oneshot::Sender<hive_platform::Called>,
     },
+    /// Hears each time a process of the page fails (7b.53).
+    Failures(Box<dyn Fn(hive_platform::PageFailure) + Send>),
+    /// Ends the process a hung page runs in (7b.53).
+    EndPage(oneshot::Sender<hive_platform::Ended>),
 }
 
 /// Hands the page's controller to `hive-platform` for `asked`: the one `cfg(windows)` site in the
 /// shell (spec decision 2026-10-28; a DevTools call since 7b.37 goes the same way).
 #[cfg(windows)]
-fn by_controller(webview: &Webview, asked: ByController) -> Result<(), String> {
+pub(crate) fn by_controller(webview: &Webview, asked: ByController) -> Result<(), String> {
     webview
         .with_webview(move |platform| {
             let controller = platform.controller();
@@ -1755,13 +1760,24 @@ fn by_controller(webview: &Webview, asked: ByController) -> Result<(), String> {
                         let _ = done.send(called);
                     }),
                 ),
+                ByController::Failures(heard) => {
+                    if let Err(e) = hive_platform::on_page_failure(&controller, heard) {
+                        eprintln!("hive: {e}");
+                    }
+                }
+                ByController::EndPage(done) => hive_platform::end_page_process(
+                    &controller,
+                    Box::new(move |ended| {
+                        let _ = done.send(ended);
+                    }),
+                ),
             }
         })
         .map_err(|e| format!("the page's WebView2 could not be reached: {e}"))
 }
 
 #[cfg(not(windows))]
-fn by_controller(_: &Webview, _: ByController) -> Result<(), String> {
+pub(crate) fn by_controller(_: &Webview, _: ByController) -> Result<(), String> {
     Err("this needs WebView2, on Windows".into())
 }
 

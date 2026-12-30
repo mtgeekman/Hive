@@ -54,6 +54,7 @@ fn main() -> std::process::ExitCode {
             bench::send_below(app.handle());
             bench::shape_window(app.handle());
             bench::mark_tried(app.handle());
+            page_health::hear(app.handle());
             links::serve(app.handle(), link, later);
             Ok(hive::start(app.handle(), early)?)
         })
