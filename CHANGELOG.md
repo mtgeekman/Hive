@@ -3,6 +3,27 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.26.1 (2026-12-30)
+
+Hive 0.26.1 brings its window back when the page inside it crashes or hangs, without ending your sessions.
+
+- **A crashed page loads again by itself**. After three tries in five minutes Hive stops and asks you, so it doesn't loop on a PC that is out of memory
+- **The window's X always works**. With something running and a page that doesn't answer, Hive asks in a Windows box after 3 seconds: Reload the page, Close Hive or Keep waiting. Before, X did nothing and your only way out was Task Manager
+- **Your work keeps running** through a reload: sessions, agents, terminals and cards waiting on you. Message text and attachments you haven't sent, and unsaved text in an editor, are lost with the page
+- **A log of these failures**, `page-failures.log` in Hive's data folder: what failed and what Hive did, with nothing from your sessions
+- **Open in Explorer** shows a file inside a project's subfolder, instead of opening your OneDrive or Documents folder
+- Closing a preview page's sign-in window with its X no longer closes Hive
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332, 2.1.346, 2.1.353 and 2.1.356, and shows a banner on any other version. It is tested on Codex 0.167.2, 0.169.0, 0.177.3 and 0.179.0, and on Antigravity 1.5.18, 1.5.21, 1.5.23, 1.5.24, 1.5.30, 1.6.1 and 1.6.2.
+
 ## 0.26.0 (2026-12-28)
 
 Hive 0.26.0 lets a session leave you a message that waits for you, winds working sessions down at a usage limit you set, and folds runs of tool calls out of the way.

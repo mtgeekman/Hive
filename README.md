@@ -115,6 +115,7 @@ The Chat entry at the top of the rail, or `Ctrl+Shift+N` from any view, starts a
 - **Hive's own files stay in its own folder**: settings, layout, notes, task lists and the preview's browser profile in a `HiveData` folder beside `hive-app.exe`, so the folder can be moved or copied whole. A Hive you already use keeps `%APPDATA%\Hive` (caches in `%LOCALAPPDATA%\Hive`) until you click Make portable in Settings › About, which copies it beside the exe and restarts; where the exe's folder can't be written, Hive uses AppData and says so. Chats run in a `chat` folder there, or in a folder of yours that already exists; Hive makes no folder outside its own. There are eight exceptions, each your own act. Your Save in the CLAUDE.md editor writes the project's `CLAUDE.md` or your global one. Your Save in the skills editor writes a file that is already in one of your skills. Your Save in the agents editor writes one of your agents, or a new one. Your change in the file browser (a folder, a rename, a move, a delete to the Recycle Bin, or a text file's Save) stays inside the project's folder and never touches Claude Code's own, Codex's, or the CLI's config file. Clean up moves a session's files to the Recycle Bin, never while it is running. And turning on hive:// links in Settings writes the `hive` scheme's key for you in the registry (`HKCU\Software\Classes\hive`), which turning them off takes away. The git pane's buttons (stage, commit, switch or make a branch, make a tag, pull) run your own `git` in the project's repository, never one inside or holding Claude Code's folder. And Save in Settings' Local models keeps a server's key in the Windows Credential Manager, as `Hive/local-server/<id>`. A session can only propose a change to a CLAUDE.md, a skill or an agent, which goes into the editor unsaved, or is saved at once if you click Accept & Save on its card.
 - **Sessions say they're Hive's.** On a claude.ai login, Hive starts `claude` with `CLAUDE_CODE_ENTRYPOINT=hive`, in place of the CLI's default `sdk-cli`. In one test on one account, `sdk-cli` used about 1.5x as much of the 5-hour limit per token. Anthropic hasn't explained that gap, so it may not last. Any other login keeps the default.
 - **Hive's code makes no network calls and has no telemetry.** Fonts and assets are bundled, and CI fails on a remote address in the frontend. Your conversations go through the `claude` CLI as they always do, a session on your own server through `claude` too, a Codex session through your `codex`, and an Antigravity session through your `agy`. Antigravity's limits are read through `agy usage`, which sends what your Antigravity account's own telemetry setting allows. A page you open in the preview pane is your own browsing. The git pane's Fetch, Pull and Push run your own `git` against origin, only when you click them.
+- **A page that fails doesn't take your work with it.** Your sessions and terminals run outside the page you see, so when it crashes Hive loads it again and they carry on. If it stops answering, the window's X offers to reload it. Only text you haven't sent or saved is lost. Hive notes each failure in `page-failures.log` in its folder.
 - **Switching views costs nothing.** Changing view or project never starts or stops a process, and never parses an already read transcript again.
 
 ## Performance
@@ -123,12 +124,12 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 923 ms | 800 ms |
-| Switching view | 39 ms | 50 ms |
-| Opening a session, to its newest row | 155 ms | 300 ms |
-| Memory with 10 sessions open | 315 MB | 400 MB |
+| Launch to interactive | 638 ms | 800 ms |
+| Switching view | 38 ms | 50 ms |
+| Opening a session, to its newest row | 160 ms | 300 ms |
+| Memory with 10 sessions open | 372 MB | 400 MB |
 
-Launch is still over its budget, by about 120 ms. These times were taken with other work running on the machine, so they'll be measured again on an idle one before anything is changed.
+These times were taken on an idle PC. The largest session, a very long one, goes slightly over its own memory budget, at 513 MB of 500.
 
 ## Getting started
 
