@@ -62,7 +62,7 @@ fn main() -> std::process::ExitCode {
             tauri::WindowEvent::Focused(focused) => hive::focused(window.app_handle(), *focused),
             // Closing ends every process Hive runs, so a running turn, a waiting card or a
             // command running in a terminal is not dropped without the user's say: the UI asks,
-            // and calls `quit` on a yes.
+            // and calls `quit` on a yes; a page that shows no question has the shell ask (7b.53).
             // Either way Hive ends its processes before it exits (item 252), so the CLI writes each
             // session's spend; once closing, the close goes ahead.
             // A page's sign-in pop-up is a window too, and closes by itself (7b.53 review).

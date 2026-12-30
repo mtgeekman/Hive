@@ -6,9 +6,10 @@
 //!
 //! One exception, by the spec's decision of 2026-10-28 (Phase 7b.6): the shell's
 //! `src-tauri/src/preview.rs` may hold one `cfg(windows)` and one `cfg(not(windows))`, the split
-//! that hands a preview page's WebView2 controller (which Tauri gives only on Windows) to
-//! `hive-platform` for a screenshot. Any other predicate there, or a second of either, fails; no
-//! other file has an exception, and no dependency does.
+//! that hands a page's WebView2 controller (which Tauri gives only on Windows) to
+//! `hive-platform`: for a preview page's screenshot and DevTools call (7b.37), and since 7b.53 to
+//! hear a page's process fail and to end a hung one. Any other predicate there, or a second of
+//! either, fails; no other file has an exception, and no dependency does.
 
 use std::path::Path;
 use std::sync::LazyLock;
