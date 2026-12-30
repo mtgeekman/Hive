@@ -7,10 +7,12 @@ use std::path::Path;
 
 /// Explorer's argument for `path`: the folder itself, or `/select,` and the file, quoted.
 pub fn explorer_argument(path: &Path, folder: bool) -> String {
-    let whole = path.display().to_string();
+    // The file pane's paths come with `/` between their parts, and Explorer, given one
+    // in a path, opens its default folder in place of the one asked for.
+    let whole = path.display().to_string().replace('/', "\\");
     // A separator before the closing quote would read as an escaped quote, so none ends it; a
     // drive's root keeps its own and goes bare, holding no space.
-    let text = whole.trim_end_matches(['\\', '/']);
+    let text = whole.trim_end_matches('\\');
     let quoted = if text.ends_with(':') {
         format!("{text}\\")
     } else {
@@ -82,6 +84,20 @@ mod tests {
             explorer_argument(&PathBuf::from(r"E:\My Projects\hive\src\main.rs"), false),
             r#"/select,"E:\My Projects\hive\src\main.rs""#
         );
+    }
+
+    /// The file pane asks for `design/game-design.md` in the project's folder (reported 2026-12-30).
+    #[test]
+    fn a_path_with_forward_slashes_reaches_explorer_with_backslashes() {
+        assert_eq!(
+            explorer_argument(Path::new(r"E:\My Projects\design/art/logo.png"), false),
+            r#"/select,"E:\My Projects\design\art\logo.png""#
+        );
+        assert_eq!(
+            explorer_argument(Path::new(r"E:\My Projects\design/art/"), true),
+            r#""E:\My Projects\design\art""#
+        );
+        assert_eq!(explorer_argument(Path::new("E:/"), true), "E:\\");
     }
 
     /// Review 5.
