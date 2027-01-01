@@ -158,7 +158,7 @@ export type SessionState = {
   /** The whole file has been read. */
   complete: boolean;
   /**
-   * The ids of messages sent whose rows are above the items, as the page that set them said. One
+   * The ids of messages sent whose rows are above the items, as the pages read said. One
    * loaded since may still be named: it has arrived either way.
    */
   sentBefore?: string[];
@@ -2213,6 +2213,8 @@ export const useHive = create<HiveStore>()((set, get) => {
         items: [...fresh, ...now.items],
         more: page.more,
         complete: page.complete || now.complete,
+        // What it says has arrived above it may have been read since the page before it.
+        sentBefore: page.sentBefore ? [...new Set([...(now.sentBefore ?? []), ...page.sentBefore])] : now.sentBefore,
         loading: false,
         waiting: page.items.length === 0 && !page.complete,
       });

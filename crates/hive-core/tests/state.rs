@@ -320,6 +320,19 @@ fn a_page_names_the_sent_messages_above_it() {
     );
 }
 
+/// 7b.54 review finding 3: a page looks only so far above itself for sent messages, since the
+/// transcript is held while it does.
+#[test]
+fn a_page_looks_a_bounded_way_up_for_sent_messages() {
+    let r = Root::new();
+    r.session("E--long", "long", &prompts("E:\\long", 5_010));
+    let state = r.open();
+    let (_, shared) = state.open_session("long").unwrap();
+    read_history(&shared).unwrap();
+    let above = state.latest("long", 1).unwrap().sent_before;
+    assert_eq!((above.len(), above[0].as_str()), (5_000, "u5008"));
+}
+
 #[test]
 fn a_payload_is_read_from_an_open_session() {
     let r = Root::new();

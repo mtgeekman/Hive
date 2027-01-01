@@ -120,7 +120,7 @@ export function onTheirWay(live: LiveState | undefined, items: Item[], before: r
  * in a row there once. Attachments do not come back, only the text. A `!` command run in the CLI
  * does not: sent from here it would go to the model as words (item 146).
  */
-export function history(items: Item[], live: LiveState | undefined, before?: readonly string[]): string[] {
+export function history(items: Item[], live: LiveState | undefined, before: readonly string[] = []): string[] {
   const out: string[] = onTheirWay(live, items, before)
     .map((prompt) => prompt.text)
     .reverse();
@@ -130,6 +130,9 @@ export function history(items: Item[], live: LiveState | undefined, before?: rea
     const text = body.kind === "prompt" ? body.text : body.kind === "command" ? `${body.name} ${body.args}`.trim() : null;
     if (text !== null && text.trim() !== "" && out[out.length - 1] !== text) out.push(text);
   }
+  // Those whose rows are above the items come last, being older.
+  const above = onTheirWay(live, items).filter((prompt) => before.includes(prompt.uuid));
+  for (const { text } of above.reverse()) if (text.trim() !== "" && out[out.length - 1] !== text) out.push(text);
   return out;
 }
 

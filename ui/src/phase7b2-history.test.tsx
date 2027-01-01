@@ -58,6 +58,9 @@ describe("what the history holds", () => {
     const sent = { sent: [on("u-1", "sent first"), on("u-2", "just sent")] } as unknown as LiveState;
     expect(history(ITEMS, undefined)).toEqual(["second\nline two", "/model haiku", "first"]);
     expect(history(ITEMS, sent)).toEqual(["just sent", "sent first", "second\nline two", "/model haiku", "first"]);
+    // One whose row is above the rows loaded comes after them, being older (7b.54 review finding 1).
+    const above = sent.sent.find((m) => m.text === "sent first")!.uuid;
+    expect(history(ITEMS, sent, [above])).toEqual(["just sent", "second\nline two", "/model haiku", "first", "sent first"]);
   });
 
   test("a message sent twice in a row is there once; an abandoned one is still the user's", () => {

@@ -311,7 +311,6 @@ function searchTexts(item: Item): string[] {
   }
 }
 
-/** Core's search over sample items: case aside, in file order, the first `SEARCH_HITS_MAX` kept. */
 /** As core's page: the ids the messages above the item at `start` were sent with, newest first. */
 function sentBefore(items: Item[], start: number): string[] {
   return items
@@ -320,6 +319,7 @@ function sentBefore(items: Item[], start: number): string[] {
     .reverse();
 }
 
+/** Core's search over sample items: case aside, in file order, the first `SEARCH_HITS_MAX` kept. */
 export function searchItems(items: Item[], query: string, complete: boolean): Search {
   const hits: SearchHit[] = [];
   let total = 0;

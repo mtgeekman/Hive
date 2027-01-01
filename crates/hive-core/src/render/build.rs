@@ -266,9 +266,10 @@ enum RecBody {
     Hidden,
 }
 
-/// How many sent messages a page names above it: more than a running turn is ever sent, and few
-/// enough that a long session's page stays small.
-const SENT_BEFORE: usize = 200;
+/// How many items above a page are looked through for sent messages. The transcript is held while
+/// they are, so a long session's page does not go to its start; a message further up than this in
+/// a turn that still runs shows as on its way.
+const SENT_BEFORE: usize = 5_000;
 
 #[derive(Debug)]
 struct BashRec {
@@ -722,9 +723,9 @@ impl Transcript {
         items
     }
 
-    /// The ids the newest [`SENT_BEFORE`] messages and typed commands that start before file
-    /// offset `pos` were sent with, newest first: what a page says has arrived above it. Read off
-    /// the lines, no item made.
+    /// The ids the messages and typed commands among the [`SENT_BEFORE`] items before file offset
+    /// `pos` were sent with, newest first: what a page says has arrived above it. Read off the
+    /// lines, no item made.
     pub fn sent_before(&self, pos: u64) -> Vec<String> {
         let sent = |key: &Key| -> Option<String> {
             if let Key::Foreign(at) = key {
@@ -746,8 +747,8 @@ impl Transcript {
         self.order
             .range(..pos)
             .rev()
-            .filter_map(|(_, key)| sent(key))
             .take(SENT_BEFORE)
+            .filter_map(|(_, key)| sent(key))
             .collect()
     }
 

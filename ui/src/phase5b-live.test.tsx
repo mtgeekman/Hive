@@ -255,6 +255,15 @@ describe("the live chat", () => {
     await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(3));
     act(() => fake.finishHistory(session));
     await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(1));
+    // And so does an earlier page read before then (7b.54 review finding 2).
+    act(() => {
+      useHive.setState({ sessions: {} });
+      useHive.getState().loadSession(session);
+    });
+    await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(3));
+    fake.earlier = async (s) => ({ session: s, items: [], more: true, complete: false, sentBefore: sent });
+    await act(() => useHive.getState().earlier(session));
+    await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(1));
   });
 
   test("Shift and Enter starts a new line instead of sending", async () => {

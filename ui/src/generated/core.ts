@@ -1369,7 +1369,7 @@ more: boolean,
  */
 complete: boolean, 
 /**
- * The ids the newest messages and typed commands above the first item here were sent with
+ * The ids the messages and typed commands not far above the first item here were sent with
  * (`Prompt::source`): a message Hive shows as on its way has arrived once its id is here,
  * though its row is on no page the UI holds.
  */
