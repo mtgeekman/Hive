@@ -83,7 +83,8 @@ pub struct Meta {
     pub cli_version: Option<String>,
     /// The client that started it (`codex_vscode`, `hive`, `hive-recorder`...).
     pub originator: Option<String>,
-    /// For a subagent's thread: the thread that spawned it.
+    /// For a subagent's thread: the thread that spawned it, or the one Codex's own reviewer
+    /// answers approvals for.
     pub parent: Option<String>,
     pub model_provider: Option<String>,
 }
@@ -141,7 +142,12 @@ fn line_of(value: &Value) -> Line {
                 parent: payload
                     .pointer("/source/subagent/thread_spawn/parent_thread_id")
                     .and_then(Value::as_str)
-                    .map(str::to_owned),
+                    .map(str::to_owned)
+                    .or_else(|| {
+                        // One Codex runs itself (`guardian`, its AI reviewer) names it here only.
+                        payload.pointer("/source/subagent")?;
+                        s("parent_thread_id")
+                    }),
                 model_provider: s("model_provider"),
             }),
             None => unreadable("session_meta"),
@@ -432,6 +438,27 @@ mod tests {
                 diff: "hive\n".into(),
             }])
         );
+    }
+
+    #[test]
+    fn a_reviewers_thread_names_the_thread_it_reviews() {
+        // Codex's own AI reviewer (0.180.0), from a real first line: a subagent no call spawned.
+        // Hive listed it as a session of its own, which made its folder a project (7b.55).
+        let parent = |source: &str, more: &str| {
+            let line = format!(
+                r#"{{"timestamp":"t","type":"session_meta","payload":{{"id":"child","cwd":"E:\\w","source":{source}{more}}}}}"#
+            );
+            match read(&line).line {
+                Line::Meta(meta) => meta.parent,
+                other => panic!("{other:?}"),
+            }
+        };
+        let named = r#","parent_thread_id":"the-session","thread_source":"guardian_review""#;
+        let guardian = r#"{"subagent":{"other":"guardian"}}"#;
+        assert_eq!(parent(guardian, named).as_deref(), Some("the-session"));
+        // A thread of the user's own stays a session, whatever it names.
+        assert_eq!(parent(r#""vscode""#, named), None);
+        assert_eq!(parent(guardian, ""), None);
     }
 
     #[test]
