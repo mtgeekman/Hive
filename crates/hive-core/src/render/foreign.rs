@@ -21,12 +21,15 @@ pub(crate) enum Added {
 pub(crate) trait Foreign: Send + Sync {
     /// Reads one line, at `pos`, `len` bytes long.
     fn add(&mut self, bytes: &[u8], pos: u64, len: u64) -> Added;
-    /// The item read at `pos`, a row or a notice.
+    /// The item read at `pos`, a row or a notice. A model may leave out a tool call's input and
+    /// result texts, never a failed result's ([`Foreign::item_now`] has them all).
     fn item(&self, pos: u64) -> Option<&Item>;
     /// The item at `pos` as it stands now, where a later line changed it.
     fn item_now(&self, pos: u64) -> Option<Item> {
         self.item(pos).cloned()
     }
+    /// Drops the slack once the history is read.
+    fn shrink(&mut self) {}
     /// Whether an item is at `pos`.
     fn holds(&self, pos: u64) -> bool;
     /// Prompts and replies read: what "the last screen of messages" counts.

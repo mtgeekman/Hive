@@ -25,6 +25,7 @@ use hive_protocol::codex::rollout::{self, Line};
 use hive_protocol::codex::{FileChange, ThreadItem};
 use serde_json::json;
 
+use super::texts::{Kept, Texts};
 use super::{
     Change, Compaction, Item, ItemBody, Notice, PATCH_HEAD_LINES, PayloadRef, Prompt, Reply,
     ReplyBlock, SUBJECT_BYTES, SideJob, ToolCall, ToolDetail, ToolOutcome,
@@ -36,11 +37,18 @@ pub(crate) const OUTPUT: u32 = 1;
 /// A generated image's picture, read from its line (7b.32): the base64 `result`.
 pub(crate) const IMAGE: u32 = 2;
 
+/// A tool call's texts as kept: its input's, and its result's unless that stays on the item.
+type CallTexts = (Kept, Option<Kept>);
+
 /// A Codex session's model, by line offset.
 #[derive(Default)]
 pub(super) struct Codex {
-    /// The items read, by offset.
+    /// The items read, by offset, their tool calls' texts taken out into `texts` (7b.55).
     items: BTreeMap<u64, Item>,
+    texts: Texts,
+    /// Each item's tool calls' texts, in block order: the input, and the result's, but for a
+    /// failed result's, which stays on the item for the lists of calls.
+    kept: HashMap<u64, Box<[CallTexts]>>,
     /// Each item id read, and where.
     seen: HashMap<String, u64>,
     /// Where each turn starts.
@@ -123,6 +131,9 @@ impl Foreign for Codex {
     fn item_now(&self, pos: u64) -> Option<Item> {
         Codex::item_now(self, pos)
     }
+    fn shrink(&mut self) {
+        self.texts.shrink();
+    }
     fn holds(&self, pos: u64) -> bool {
         Codex::holds(self, pos)
     }
@@ -164,6 +175,30 @@ impl Foreign for Codex {
 }
 
 impl Codex {
+    /// Keeps `item`, its tool calls' texts packed.
+    fn keep(&mut self, pos: u64, mut item: Item) {
+        let mut kept = Vec::new();
+        for call in tool_calls(&mut item) {
+            let input = self.texts.keep(&std::mem::take(&mut call.input.text));
+            let result = call
+                .result
+                .as_mut()
+                .filter(|result| !result.is_error)
+                .map(|result| self.texts.keep(&std::mem::take(&mut result.text.text)));
+            kept.push((input, result));
+        }
+        if !kept.is_empty() {
+            self.kept.insert(pos, kept.into_boxed_slice());
+        }
+        self.items.insert(pos, item);
+    }
+
+    /// Takes the item at `pos` out, for an earlier copy of it.
+    fn drop_item(&mut self, pos: u64) {
+        self.items.remove(&pos);
+        self.kept.remove(&pos);
+    }
+
     pub(super) fn item(&self, pos: u64) -> Option<&Item> {
         self.items.get(&pos).or_else(|| self.notices.get(&pos))
     }
@@ -221,6 +256,14 @@ impl Codex {
     /// image's row with its picture.
     pub(super) fn item_now(&self, pos: u64) -> Option<Item> {
         let mut item = self.item(pos)?.clone();
+        if let Some(kept) = self.kept.get(&pos) {
+            for (call, &(input, output)) in tool_calls(&mut item).zip(kept) {
+                call.input.text = self.texts.text(input);
+                if let (Some(result), Some(output)) = (call.result.as_mut(), output) {
+                    result.text.text = self.texts.text(output);
+                }
+            }
+        }
         let picture = if self.views.contains(&pos) {
             self.view_picture(pos)
         } else {
@@ -443,7 +486,7 @@ impl Codex {
                     Some(&at) if at <= pos => return Added::Nothing,
                     // A later copy was read first: the earlier one wins its place.
                     Some(&at) => {
-                        self.items.remove(&at);
+                        self.drop_item(at);
                         self.typed_tools.remove(&at);
                         // Nor a view there (7b.48 review finding 8).
                         self.views.remove(&at);
@@ -470,7 +513,7 @@ impl Codex {
                 self.note_agents(&item, pos, &entry.time);
                 match item_of(&item, pos, len, entry.time) {
                     Some(made) => {
-                        self.items.insert(pos, made);
+                        self.keep(pos, made);
                         Added::Item { pos, moved_from }
                     }
                     None => Added::Nothing,
@@ -488,7 +531,7 @@ impl Codex {
                 }
                 let moved_from = self.seen.insert(id.clone(), pos);
                 if let Some(at) = moved_from {
-                    self.items.remove(&at);
+                    self.drop_item(at);
                 }
                 let text = if reason == "interrupted" {
                     "Request interrupted by user".to_owned()
@@ -562,6 +605,18 @@ impl Codex {
         self.notices = wanted;
         changes
     }
+}
+
+/// The tool calls of a reply, in block order.
+fn tool_calls(item: &mut Item) -> impl Iterator<Item = &mut ToolCall> {
+    let blocks = match &mut item.body {
+        ItemBody::Reply(reply) => reply.blocks.as_mut_slice(),
+        _ => &mut [],
+    };
+    blocks.iter_mut().filter_map(|block| match block {
+        ReplyBlock::Tool(call) => Some(&mut **call),
+        _ => None,
+    })
 }
 
 /// Keeps `value` when it was read later in the file than what `slot` holds.

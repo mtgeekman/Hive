@@ -20,6 +20,7 @@ pub(crate) mod foreign;
 mod messages;
 pub(crate) mod script;
 mod search;
+mod texts;
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;

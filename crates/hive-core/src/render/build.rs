@@ -30,6 +30,8 @@ use ts_rs::TS;
 
 use crate::overview::same_path;
 
+use super::texts::{Packed, Texts};
+
 use super::{
     Answered, AttachmentRef, Background, CallRecord, Change, ChangedFile, Command, Compaction,
     ERROR_CHARS, Finding, Handback, Item, ItemBody, LAST_REPLY_BYTES, Notice, PATCH_HEAD_LINES,
@@ -252,7 +254,7 @@ enum RecBody {
     CommandOutput(Box<Preview>),
     /// What a `!` command printed (item 146).
     BashOutput(Box<BashRec>),
-    ToolResults(Box<[(u32, ToolOutcome)]>),
+    ToolResults(Box<[(u32, OutcomeRec)]>),
     Reply(Box<ReplyRec>),
     Boundary(Box<BoundaryRec>),
     Summary(Box<str>),
@@ -287,10 +289,100 @@ struct CommandRec {
 #[derive(Debug)]
 struct ReplyRec {
     model: Option<u32>,
-    blocks: Vec<ReplyBlock>,
+    blocks: Box<[BlockRec]>,
     api_error: Option<String>,
     /// Tokens in the context the model was given (`message.usage`).
     context: Option<u64>,
+}
+
+/// A reply's block: a tool call as the model keeps it, any other as the UI gets it.
+#[derive(Debug)]
+enum BlockRec {
+    Tool(Box<CallRec>),
+    Shown(Box<ReplyBlock>),
+}
+
+/// A tool call as the model keeps it (7b.55): what the call's own line says. What others say, its
+/// result and its side job's state, is joined when its row is made ([`Transcript::with_result`]).
+/// A long session has tens of thousands, so the names are interned and the input is packed.
+#[derive(Debug)]
+struct CallRec {
+    id: u32,
+    name: u32,
+    subject: Option<Box<str>>,
+    /// On an Agent or Task call: the subagent type and the model it asked for.
+    spawn: Option<Box<(Option<String>, Option<String>)>>,
+    background: bool,
+    input: Packed,
+    script: Option<Box<super::Script>>,
+}
+
+/// A tool's result as the model keeps it (7b.55).
+#[derive(Debug)]
+struct OutcomeRec {
+    text: Packed,
+    is_error: bool,
+    launched: bool,
+    eval: Option<u32>,
+    /// What most results do not have.
+    more: Option<Box<OutcomeMore>>,
+}
+
+#[derive(Debug, Default)]
+struct OutcomeMore {
+    images: Vec<AttachmentRef>,
+    detail: Option<ToolDetail>,
+    task: Option<String>,
+    agent: Option<String>,
+    resumed: Option<String>,
+    /// A failed result's first line, which the lists of calls show without unpacking its text.
+    error: Option<String>,
+}
+
+impl OutcomeMore {
+    fn any(&self) -> bool {
+        let Self {
+            images,
+            detail,
+            task,
+            agent,
+            resumed,
+            error,
+        } = self;
+        !images.is_empty()
+            || detail.is_some()
+            || task.is_some()
+            || agent.is_some()
+            || resumed.is_some()
+            || error.is_some()
+    }
+}
+
+impl OutcomeRec {
+    fn detail(&self) -> Option<&ToolDetail> {
+        self.more.as_ref()?.detail.as_ref()
+    }
+
+    fn task(&self) -> Option<&str> {
+        self.more.as_ref()?.task.as_deref()
+    }
+
+    fn agent(&self) -> Option<&str> {
+        self.more.as_ref()?.agent.as_deref()
+    }
+
+    fn resumed(&self) -> Option<&str> {
+        self.more.as_ref()?.resumed.as_deref()
+    }
+
+    fn error(&self) -> Option<String> {
+        self.is_error.then(|| {
+            self.more
+                .as_ref()
+                .and_then(|more| more.error.clone())
+                .unwrap_or_default()
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -364,6 +456,8 @@ enum ScriptAbove {
 #[derive(Default)]
 pub struct Transcript {
     names: Names,
+    /// The start of each call's input and result.
+    texts: Texts,
     recs: Vec<Rec>,
     /// The live copy of each `uuid`.
     by_uuid: HashMap<u32, usize>,
@@ -595,6 +689,10 @@ impl Transcript {
         let changes = self.finish(Touched::default());
         // Nothing grows after this but the lines the CLI appends: drop the slack.
         self.names.shrink();
+        self.texts.shrink();
+        if let Some(foreign) = &mut self.foreign {
+            foreign.shrink();
+        }
         self.recs.shrink_to_fit();
         self.by_uuid.shrink_to_fit();
         self.items.shrink_to_fit();
@@ -951,12 +1049,12 @@ impl Transcript {
             agents.extend(
                 results
                     .iter()
-                    .filter_map(|(t, o)| o.agent.clone().map(|a| (*t, a))),
+                    .filter_map(|(t, o)| o.agent().map(|a| (*t, a.to_owned()))),
             );
             resumed.extend(
                 results
                     .iter()
-                    .filter_map(|(t, o)| o.resumed.clone().map(|a| (*t, a))),
+                    .filter_map(|(t, o)| o.resumed().map(|a| (*t, a.to_owned()))),
             );
             for &(tool, ref outcome) in results.iter() {
                 if let Some(eval) = outcome.eval {
@@ -965,7 +1063,7 @@ impl Transcript {
                         calls.push(tool);
                     }
                 }
-                if let Some(task) = &outcome.task {
+                if let Some(task) = outcome.task() {
                     let task = self.names.id(task);
                     self.task_calls.insert(task, tool);
                 }
@@ -1055,7 +1153,7 @@ impl Transcript {
                 .blocks
                 .iter()
                 .filter_map(|b| match b {
-                    ReplyBlock::Tool(call) => self.names.get(&call.id),
+                    BlockRec::Tool(call) => Some(call.id),
                     _ => None,
                 })
                 .collect();
@@ -1113,7 +1211,7 @@ impl Transcript {
                 .blocks
                 .iter()
                 .filter_map(|b| match b {
-                    ReplyBlock::Tool(call) => self.names.get(&call.id),
+                    BlockRec::Tool(call) => Some(call.id),
                     _ => None,
                 })
                 .collect();
@@ -1143,7 +1241,7 @@ impl Transcript {
                 RecBody::Hidden | RecBody::Instructions(_) => {}
                 RecBody::Reply(reply) => {
                     let script = reply.blocks.iter().rev().find_map(|b| match b {
-                        ReplyBlock::Tool(call) if call.script.is_some() => self.names.get(&call.id),
+                        BlockRec::Tool(call) if call.script.is_some() => Some(call.id),
                         _ => None,
                     });
                     if let Some(tool) = script {
@@ -1529,9 +1627,7 @@ impl Transcript {
                     {
                         let calls = script_calls.entry(script).or_default();
                         for block in &line.blocks {
-                            if let ReplyBlock::Tool(call) =
-                                self.with_result(block, rec.time.as_deref())
-                            {
+                            if let ReplyBlock::Tool(call) = self.with_result(block, rec) {
                                 calls.push(*call);
                             }
                         }
@@ -1544,11 +1640,9 @@ impl Transcript {
                         // The newest line's, as the facts read the newest reply's.
                         reply.context = line.context.or(reply.context);
                         reply.api_error = reply.api_error.or_else(|| line.api_error.clone());
-                        reply.blocks.extend(
-                            line.blocks
-                                .iter()
-                                .map(|b| self.with_result(b, rec.time.as_deref())),
-                        );
+                        reply
+                            .blocks
+                            .extend(line.blocks.iter().map(|b| self.with_result(b, rec)));
                     }
                 }
                 for block in &mut reply.blocks {
@@ -1643,49 +1737,76 @@ impl Transcript {
         }
     }
 
-    /// A reply block as the UI gets it: a tool call carries its line's time and, once read,
-    /// its result with the result line's time.
-    fn with_result(&self, block: &ReplyBlock, time: Option<&str>) -> ReplyBlock {
-        let ReplyBlock::Tool(call) = block else {
-            return block.clone();
-        };
-        let mut call = call.clone();
-        call.time = time.map(str::to_owned);
-        call.result = self.result_of(&call.id).map(|(outcome, time)| {
-            Box::new(ToolOutcome {
-                time: time.map(str::to_owned),
-                ..outcome.clone()
-            })
-        });
-        // A script's output, in place of "(dispatched #N)", once its event is read (7b.33).
-        if let Some(result) = call.result.as_mut()
-            && let Some(eval) = result.eval
-            && let Some(found) = self.eval_output(&call.id, eval)
-        {
-            result.text = found.output.clone();
-            result.is_error = &*found.status != "settled";
+    /// A block of reply line `rec` as the UI gets it: a tool call carries its line's time and,
+    /// once read, its result with the result line's time.
+    fn with_result(&self, block: &BlockRec, rec: &Rec) -> ReplyBlock {
+        match block {
+            BlockRec::Tool(call) => ReplyBlock::Tool(Box::new(self.whole_call(call, rec))),
+            BlockRec::Shown(block) => ReplyBlock::clone(block),
         }
-        let job = self.job(&call, call.result.as_deref());
-        call.job = job.map(|(kind, _)| kind.to_owned());
-        call.job_state = job.map(|(_, state)| state.to_owned());
-        call.reports = self.reports(&call.id);
-        call.resumed_call = call
-            .result
-            .as_ref()
-            .and_then(|o| o.resumed.as_deref())
-            .and_then(|agent| self.names.get(agent))
-            .and_then(|agent| self.call_of(agent));
-        ReplyBlock::Tool(call)
     }
 
-    /// The output of script run `eval` that script call `id` started: the first event naming the
+    /// Tool call `call` of reply line `rec`, as its row shows it.
+    fn whole_call(&self, call: &CallRec, rec: &Rec) -> ToolCall {
+        let read = self.result_of(call.id);
+        let result = read.map(|(outcome, line)| {
+            let mut result = self.outcome(outcome, line);
+            // A script's output, in place of "(dispatched #N)", once its event is read (7b.33).
+            if let Some(eval) = result.eval
+                && let Some(found) = self.eval_output(call.id, eval)
+            {
+                result.text = found.output.clone();
+                result.is_error = &*found.status != "settled";
+            }
+            Box::new(result)
+        });
+        let job = self.job(call, read.map(|(outcome, _)| outcome));
+        let (agent, asked_model) = call.spawn.as_deref().cloned().unwrap_or_default();
+        ToolCall {
+            id: self.names.name(call.id).to_owned(),
+            name: self.names.name(call.name).to_owned(),
+            subject: call.subject.as_deref().map(str::to_owned),
+            agent,
+            asked_model,
+            background: call.background,
+            job: job.map(|(kind, _)| kind.to_owned()),
+            job_state: job.map(|(_, state)| state.to_owned()),
+            time: rec.time.as_deref().map(str::to_owned),
+            input: self.texts.unpack(&call.input, rec.pos),
+            reports: self.reports(call.id),
+            resumed_call: read
+                .and_then(|(outcome, _)| outcome.resumed())
+                .and_then(|agent| self.names.get(agent))
+                .and_then(|agent| self.call_of(agent)),
+            result,
+            script: call.script.clone(),
+        }
+    }
+
+    /// The result `outcome` of result line `rec`, as its call's row shows it.
+    fn outcome(&self, outcome: &OutcomeRec, rec: &Rec) -> ToolOutcome {
+        let more = outcome.more.as_deref();
+        ToolOutcome {
+            text: self.texts.unpack(&outcome.text, rec.pos),
+            is_error: outcome.is_error,
+            images: more.map(|m| m.images.clone()).unwrap_or_default(),
+            time: rec.time.as_deref().map(str::to_owned),
+            detail: more.and_then(|m| m.detail.clone()),
+            launched: outcome.launched,
+            task: more.and_then(|m| m.task.clone()),
+            agent: more.and_then(|m| m.agent.clone()),
+            resumed: more.and_then(|m| m.resumed.clone()),
+            eval: outcome.eval,
+        }
+    }
+
+    /// The output of script run `eval` that script call `tool` started: the first event naming the
     /// run after the call's result, or the newest one when none is after it.
-    fn eval_output(&self, id: &str, eval: u32) -> Option<&EvalRec> {
+    fn eval_output(&self, tool: u32, eval: u32) -> Option<&EvalRec> {
         let by_pos = self.evals.get(&eval)?;
         let after = self
-            .names
-            .get(id)
-            .and_then(|tool| self.results.get(&tool))
+            .results
+            .get(&tool)
             .map_or(0, |&(r, _)| self.recs[r].pos);
         by_pos
             .range(after..)
@@ -1703,9 +1824,9 @@ impl Transcript {
             .then(|| self.names.name(tool).to_owned())
     }
 
-    /// The reports handed back by the subagent tool call `id` started, oldest first.
-    fn reports(&self, id: &str) -> Vec<Report> {
-        let Some(agent) = self.names.get(id).and_then(|t| self.call_agents.get(&t)) else {
+    /// The reports handed back by the subagent tool call `tool` started, oldest first.
+    fn reports(&self, tool: u32) -> Vec<Report> {
+        let Some(agent) = self.call_agents.get(&tool) else {
             return Vec::new();
         };
         self.handbacks
@@ -1728,15 +1849,15 @@ impl Transcript {
     /// rule for the rows and the facts.
     fn job(
         &self,
-        call: &ToolCall,
-        result: Option<&ToolOutcome>,
+        call: &CallRec,
+        result: Option<&OutcomeRec>,
     ) -> Option<(&'static str, &'static str)> {
         let launched = result.is_some_and(|o| o.launched);
-        let (kind, detached) = job(&call.name, call.background || launched)?;
+        let (kind, detached) = job(self.names.name(call.name), call.background || launched)?;
         let ending = self
-            .ending_index(&call.id, result)
+            .ending_index(call.id, result)
             .and_then(|n| self.ending_status(n));
-        if self.resumed(&call.id).is_some() {
+        if self.resumed(call.id).is_some() {
             // Resumed: the newest resume's notice ends it, and until then it runs (item 245).
             let state = match ending {
                 Some("completed") => "done",
@@ -1757,10 +1878,10 @@ impl Transcript {
         Some((kind, state))
     }
 
-    /// The newest SendMessage call that resumed the subagent the call `id` started, and how
+    /// The newest SendMessage call that resumed the subagent the call `tool` started, and how
     /// many did (item 245); `None` when none has.
-    fn resumed(&self, id: &str) -> Option<(u32, u32)> {
-        let agent = self.names.get(id).and_then(|t| self.call_agents.get(&t))?;
+    fn resumed(&self, tool: u32) -> Option<(u32, u32)> {
+        let agent = self.call_agents.get(&tool)?;
         let by = self.resumes.get(agent)?;
         let (_, &newest) = by.last_key_value()?;
         Some((newest, by.len() as u32))
@@ -1778,11 +1899,10 @@ impl Transcript {
         }
     }
 
-    /// The newest task notification read that ends the job tool call `id` started: one naming
+    /// The newest task notification read that ends the job tool call `tool` started: one naming
     /// the call (once resumed, the newest resume's call, item 245), or one naming only its task
     /// (its subagent, or the shell's background task) written since it started or was resumed.
-    fn ending_index(&self, id: &str, result: Option<&ToolOutcome>) -> Option<usize> {
-        let tool = self.names.get(id)?;
+    fn ending_index(&self, tool: u32, result: Option<&OutcomeRec>) -> Option<usize> {
         let agent = self.call_agents.get(&tool).copied();
         let resume = agent
             .and_then(|a| self.resumes.get(&a))
@@ -1793,7 +1913,7 @@ impl Transcript {
         };
         let task = agent.or_else(|| {
             result
-                .and_then(|o| o.task.as_deref())
+                .and_then(OutcomeRec::task)
                 .and_then(|t| self.names.get(t))
         });
         let by_task = task
@@ -1821,12 +1941,12 @@ impl Transcript {
         })
     }
 
-    /// The result read for tool call `id`, and when its line was written.
-    fn result_of(&self, id: &str) -> Option<(&ToolOutcome, Option<&str>)> {
-        let &(r, j) = self.results.get(&self.names.get(id)?)?;
+    /// The result read for tool call `tool`, and its line.
+    fn result_of(&self, tool: u32) -> Option<(&OutcomeRec, &Rec)> {
+        let &(r, j) = self.results.get(&tool)?;
         let rec = &self.recs[r];
         match &rec.body {
-            RecBody::ToolResults(results) => results.get(j).map(|(_, o)| (o, rec.time.as_deref())),
+            RecBody::ToolResults(results) => results.get(j).map(|(_, o)| (o, rec)),
             _ => None,
         }
     }
@@ -1866,7 +1986,7 @@ impl Transcript {
                     continue;
                 };
                 for block in &reply.blocks {
-                    let ReplyBlock::Tool(call) = block else {
+                    let BlockRec::Tool(call) = block else {
                         continue;
                     };
                     calls.push(self.call_record(key, r, call));
@@ -1878,18 +1998,20 @@ impl Transcript {
 
     /// One tool call slim, as the table, the timeline and the right panel's newest calls list it:
     /// the call `call`, in reply line `r` of item `key`.
-    fn call_record(&self, key: Key, r: usize, call: &ToolCall) -> CallRecord {
-        let read = self.result_of(&call.id);
+    fn call_record(&self, key: Key, r: usize, call: &CallRec) -> CallRecord {
+        let read = self.result_of(call.id);
         let job = self.job(call, read.map(|(o, _)| o));
         CallRecord {
-            id: call.id.clone(),
-            name: call.name.clone(),
-            subject: call.subject.clone(),
+            id: self.names.name(call.id).to_owned(),
+            name: self.names.name(call.name).to_owned(),
+            subject: call.subject.as_deref().map(str::to_owned),
             item: self.key_id(key),
             started: self.recs[r].time.as_deref().map(str::to_owned),
-            ended: read.and_then(|(_, at)| at).map(str::to_owned),
+            ended: read
+                .and_then(|(_, line)| line.time.as_deref())
+                .map(str::to_owned),
             failed: read.is_some_and(|(o, _)| o.is_error),
-            error: read.and_then(|(o, _)| o.is_error.then(|| first_line(&o.text.text))),
+            error: read.and_then(|(o, _)| o.error()),
             job: job.map(|(kind, _)| kind.to_owned()),
             input_bytes: call.input.full_len,
             output_bytes: read.map(|(o, _)| o.text.full_len),
@@ -1913,18 +2035,17 @@ impl Transcript {
                 _ => None,
             });
         }
-        let key = self.tool_owner.get(&self.names.get(id)?)?;
+        let tool = self.names.get(id)?;
+        let key = self.tool_owner.get(&tool)?;
         for &r in self.items.get(key)? {
             let RecBody::Reply(reply) = &self.recs[r].body else {
                 continue;
             };
             for block in &reply.blocks {
-                if let ReplyBlock::Tool(call) = block
-                    && call.id == id
-                    && let ReplyBlock::Tool(whole) =
-                        self.with_result(block, self.recs[r].time.as_deref())
+                if let BlockRec::Tool(call) = block
+                    && call.id == tool
                 {
-                    return Some(*whole);
+                    return Some(self.whole_call(call, &self.recs[r]));
                 }
             }
         }
@@ -1978,23 +2099,18 @@ impl Transcript {
                     continue;
                 };
                 for block in &reply.blocks {
-                    let ReplyBlock::Tool(call) = block else {
+                    let BlockRec::Tool(call) = block else {
                         continue;
                     };
                     if call.subject.as_deref().is_none_or(|s| same_path(s) != path) {
                         continue;
                     }
-                    let ReplyBlock::Tool(call) =
-                        self.with_result(block, self.recs[r].time.as_deref())
-                    else {
-                        unreachable!("a tool block stays one");
-                    };
-                    let patched = call
-                        .result
-                        .as_ref()
-                        .is_some_and(|o| matches!(o.detail, Some(ToolDetail::Patch { .. })));
+                    // Asked of the record, so a call that failed is not unpacked.
+                    let patched = self
+                        .result_of(call.id)
+                        .is_some_and(|(o, _)| matches!(o.detail(), Some(ToolDetail::Patch { .. })));
                     if patched {
-                        edits.push(*call);
+                        edits.push(self.whole_call(call, &self.recs[r]));
                     }
                 }
             }
@@ -2064,13 +2180,13 @@ impl Transcript {
                     }
                 }
                 for block in reply.blocks.iter().rev() {
-                    let ReplyBlock::Tool(call) = block else {
+                    let BlockRec::Tool(call) = block else {
                         continue;
                     };
                     if facts.calls.len() < RECENT_CALLS {
                         facts.calls.push(self.call_record(*key, r, call));
                     }
-                    let read = self.result_of(&call.id);
+                    let read = self.result_of(call.id);
                     let result = read.map(|(o, _)| o);
                     if let (
                         Some(path),
@@ -2080,10 +2196,8 @@ impl Transcript {
                             created,
                             ..
                         }),
-                    ) = (
-                        call.subject.as_deref(),
-                        result.and_then(|o| o.detail.as_ref()),
-                    ) {
+                    ) = (call.subject.as_deref(), result.and_then(OutcomeRec::detail))
+                    {
                         let key = same_path(path);
                         match files.get(&key) {
                             Some(&at) => {
@@ -2105,47 +2219,84 @@ impl Transcript {
                     }
                     if let Some((kind, state)) = self.job(call, result) {
                         // Ended by its notification, else by its result; not yet when started.
-                        let resumed = self.resumed(&call.id);
-                        let ending = self.ending_index(&call.id, result);
+                        let resumed = self.resumed(call.id);
+                        let ending = self.ending_index(call.id, result);
                         let ended = match state {
                             "started" => None,
                             _ => ending
                                 .and_then(|n| self.recs[n].time.as_deref())
-                                .or(read.and_then(|(_, at)| at)),
+                                .or(read.and_then(|(_, line)| line.time.as_deref())),
                         };
-                        let mut job = side_job(call, kind, state, time, ended);
+                        let mut job = self.side_job(call, kind, state, time, ended);
                         job.resumes = resumed.map(|(_, n)| n);
                         if kind == "agent" {
                             job.agent = self
-                                .names
+                                .call_agents
                                 .get(&call.id)
-                                .and_then(|t| self.call_agents.get(&t))
                                 .map(|&a| self.names.name(a).to_owned());
                         }
                         if kind == "shell" {
-                            job.task = result.and_then(|o| o.task.clone());
+                            job.task = result.and_then(|o| o.task()).map(str::to_owned);
                         }
                         facts.jobs.push(job);
-                    } else if call.name == "Skill" {
+                    } else if self.names.name(call.name) == "Skill" {
                         // A skill runs in the session itself: it has no task lines, and it ends
                         // with the turn that loaded it. One that forked ends with its fork: the
                         // result that names the fork is written as the fork's transcript ends
                         // (within half a second on all 13 looked at, 2026-10-31).
                         let (state, ended) = match result {
                             Some(o) if o.is_error => ("failed", None),
-                            Some(o) if o.agent.is_some() => ("done", read.and_then(|(_, at)| at)),
+                            Some(o) if o.agent().is_some() => {
+                                ("done", read.and_then(|(_, line)| line.time.as_deref()))
+                            }
                             _ if turn_over => ("done", None),
                             _ => ("started", None),
                         };
-                        let mut job = side_job(call, "skill", state, time, ended);
+                        let mut job = self.side_job(call, "skill", state, time, ended);
                         // A failed call ran no fork (7b.23 review finding 5).
-                        job.forked = result.map(|o| !o.is_error && o.agent.is_some());
+                        job.forked = result.map(|o| !o.is_error && o.agent().is_some());
                         facts.jobs.push(job);
                     }
                 }
             }
         }
         facts
+    }
+
+    /// The right panel's entry for the side job of `kind` that `call` started at `started`,
+    /// standing at `state`, ended at `ended`.
+    fn side_job(
+        &self,
+        call: &CallRec,
+        kind: &str,
+        state: &str,
+        started: Option<&str>,
+        ended: Option<&str>,
+    ) -> SideJob {
+        let (agent, asked_model) = call.spawn.as_deref().cloned().unwrap_or_default();
+        let subject = call.subject.as_deref().map(str::to_owned);
+        let (name, detail) = if kind == "agent" {
+            (
+                agent.unwrap_or_else(|| self.names.name(call.name).to_owned()),
+                subject,
+            )
+        } else {
+            (subject.unwrap_or_default(), None)
+        };
+        SideJob {
+            id: self.names.name(call.id).to_owned(),
+            kind: kind.into(),
+            name,
+            detail,
+            state: state.into(),
+            started: started.map(str::to_owned),
+            ended: ended.map(str::to_owned),
+            task: None,
+            forked: None,
+            resumes: None,
+            agent: None,
+            model: asked_model,
+        }
     }
 
     /// Whether item `key` ends the turn before it: a prompt typed (a message sent while a turn
@@ -2211,12 +2362,15 @@ impl Transcript {
         let key = *self.tool_owner.get(&tool)?;
         let made = self.items.get(&key)?.iter().any(|&r| {
             matches!(&self.recs[r].body, RecBody::Reply(reply) if reply.blocks.iter().any(
-                |b| matches!(b, ReplyBlock::Tool(call) if call.id == id && call.name == "Skill")))
+                |b| matches!(b, BlockRec::Tool(call) if call.id == tool && self.names.name(call.name) == "Skill")))
         });
         if !made {
             return None;
         }
-        if let Some(agent) = self.result_of(id).and_then(|(o, _)| o.agent.clone()) {
+        if let Some(agent) = self
+            .result_of(tool)
+            .and_then(|(o, _)| o.agent().map(str::to_owned))
+        {
             return Some(Skill::Forked { agent });
         }
         // From the reply that made the call, which is no prompt and no command.
@@ -2252,13 +2406,14 @@ impl Transcript {
     pub fn skill_waiting(&self, id: &str) -> Option<SkillWaiting> {
         let calls = self.calls();
         let call = calls.iter().find(|c| c.id == id && c.name == "Skill")?;
-        if self.result_of(id).is_some() {
+        let result = |id: &str| self.result_of(self.names.get(id)?);
+        if result(id).is_some() {
             return None;
         }
         let claimed = calls
             .iter()
             .filter(|c| c.name == "Skill")
-            .filter_map(|c| self.result_of(&c.id)?.0.agent.clone())
+            .filter_map(|c| result(&c.id)?.0.agent().map(str::to_owned))
             .collect();
         Some(SkillWaiting {
             skill: call.subject.clone()?,
@@ -2283,7 +2438,8 @@ impl Transcript {
                 continue;
             }
             for block in &reply.blocks {
-                if let ReplyBlock::Text { text: part } = block
+                if let BlockRec::Shown(block) = block
+                    && let ReplyBlock::Text { text: part } = &**block
                     && !part.trim().is_empty()
                 {
                     if !text.is_empty() {
@@ -2366,8 +2522,9 @@ impl Transcript {
             Body::Assistant(a) => {
                 msg = a.id.as_deref().map(|id| self.names.id(id));
                 let mut blocks = Vec::new();
+                let mut polled = false;
                 for (i, block) in a.content.into_iter().enumerate() {
-                    blocks.push(match block {
+                    let shown = match block {
                         ContentBlock::Text(t) => ReplyBlock::Text { text: t.text },
                         ContentBlock::Thinking(t) => ReplyBlock::Thinking { text: t.thinking },
                         ContentBlock::ToolUse(t) => {
@@ -2376,37 +2533,30 @@ impl Transcript {
                                 self.scripts.insert(tool);
                                 Box::new(super::script::script_code(&t.input))
                             });
+                            // A Poll call only fetches a Code Mode script's output, which its
+                            // script's row shows (7b.33): no row of its own.
                             if t.name == "Poll" {
                                 self.polls.insert(tool);
+                                polled = true;
+                                continue;
                             }
                             let input = serde_json::to_string(&t.input).unwrap_or_default();
                             let spawns = matches!(t.name.as_str(), "Agent" | "Task");
                             let asked = |key: &str| {
-                                spawns
-                                    .then(|| t.input.get(key).and_then(Value::as_str))
-                                    .flatten()
-                                    .map(str::to_owned)
+                                t.input.get(key).and_then(Value::as_str).map(str::to_owned)
                             };
-                            let agent = asked("subagent_type");
-                            let asked_model = asked("model");
-                            let background =
-                                t.input.get("run_in_background") == Some(&Value::Bool(true));
-                            ReplyBlock::Tool(Box::new(ToolCall {
-                                subject: subject(&t.name, &t.input),
-                                agent,
-                                asked_model,
-                                background,
-                                job: job(&t.name, background).map(|(kind, _)| kind.to_owned()),
-                                job_state: None,
-                                time: None,
-                                id: t.id,
-                                name: t.name,
-                                input: preview(&input, source(i)),
-                                result: None,
-                                reports: Vec::new(),
-                                resumed_call: None,
+                            blocks.push(BlockRec::Tool(Box::new(CallRec {
+                                id: tool,
+                                name: self.names.id(&t.name),
+                                subject: subject(&t.name, &t.input).map(String::into_boxed_str),
+                                spawn: spawns
+                                    .then(|| Box::new((asked("subagent_type"), asked("model")))),
+                                background: t.input.get("run_in_background")
+                                    == Some(&Value::Bool(true)),
+                                input: self.texts.pack(&preview(&input, source(i))),
                                 script,
-                            }))
+                            })));
+                            continue;
                         }
                         ContentBlock::Fallback(f) => ReplyBlock::Fallback {
                             from: f.from,
@@ -2424,18 +2574,16 @@ impl Transcript {
                         other => ReplyBlock::Unknown {
                             block_type: Some(block_name(&other).into()),
                         },
-                    });
+                    };
+                    blocks.push(BlockRec::Shown(Box::new(shown)));
                 }
-                // A Poll call only fetches a Code Mode script's output, which its script's row
-                // shows (7b.33): no row of its own, and a line of nothing else is hidden.
-                let before = blocks.len();
-                blocks.retain(|b| !matches!(b, ReplyBlock::Tool(call) if call.name == "Poll"));
-                let body = if blocks.is_empty() && before > 0 {
+                // A line of nothing but Poll calls is hidden.
+                let body = if blocks.is_empty() && polled {
                     self.hide("assistant: Poll")
                 } else {
                     RecBody::Reply(Box::new(ReplyRec {
                         model: a.model.as_deref().map(|m| self.names.id(m)),
-                        blocks,
+                        blocks: blocks.into_boxed_slice(),
                         api_error: a.api_error,
                         // A script's tool call carries no usage of its own.
                         context: a.usage.filter(|_| !m.is_virtual).map(|u| u.context()),
@@ -2613,20 +2761,24 @@ impl Transcript {
                             self.note_eval(&text, at.offset, at.len);
                         }
                         let images = result_images(&r.content, source(j));
+                        let text = preview(&text, source(j));
                         let tool = self.names.id(&r.tool_use_id);
+                        let more = OutcomeMore {
+                            images,
+                            detail: detail.clone(),
+                            task: task.clone(),
+                            agent: agent.clone(),
+                            resumed: resumed.clone(),
+                            error: r.is_error.then(|| first_line(&text.text)),
+                        };
                         results.push((
                             tool,
-                            ToolOutcome {
-                                text: preview(&text, source(j)),
+                            OutcomeRec {
+                                text: self.texts.pack(&text),
                                 is_error: r.is_error,
-                                images,
-                                time: None,
-                                detail: detail.clone(),
                                 launched,
-                                task: task.clone(),
-                                agent: agent.clone(),
-                                resumed: resumed.clone(),
                                 eval,
+                                more: more.any().then(|| Box::new(more)),
                             },
                         ));
                     }
@@ -3005,39 +3157,6 @@ fn first_line(text: &str) -> String {
     let mut cut: String = line.chars().take(ERROR_CHARS - 1).collect();
     cut.push('…');
     cut
-}
-
-/// The right panel's entry for the side job of `kind` that `call` started at `started`,
-/// standing at `state`, ended at `ended`.
-fn side_job(
-    call: &ToolCall,
-    kind: &str,
-    state: &str,
-    started: Option<&str>,
-    ended: Option<&str>,
-) -> SideJob {
-    let (name, detail) = if kind == "agent" {
-        (
-            call.agent.clone().unwrap_or_else(|| call.name.clone()),
-            call.subject.clone(),
-        )
-    } else {
-        (call.subject.clone().unwrap_or_default(), None)
-    };
-    SideJob {
-        id: call.id.clone(),
-        kind: kind.into(),
-        name,
-        detail,
-        state: state.into(),
-        started: started.map(str::to_owned),
-        ended: ended.map(str::to_owned),
-        task: None,
-        forked: None,
-        resumes: None,
-        agent: None,
-        model: call.asked_model.clone(),
-    }
 }
 
 /// A reply's text as the facts carry it: at most [`LAST_REPLY_BYTES`], cut with an ellipsis.
