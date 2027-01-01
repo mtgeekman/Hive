@@ -1367,7 +1367,13 @@ more: boolean,
 /**
  * Whether the whole file has been read.
  */
-complete: boolean, };
+complete: boolean, 
+/**
+ * The ids the newest messages and typed commands above the first item here were sent with
+ * (`Prompt::source`): a message Hive shows as on its way has arrived once its id is here,
+ * though its row is on no page the UI holds.
+ */
+sentBefore?: Array<string>, };
 
 export type SkillView = { "kind": "forked", page: SessionPage, } | { "kind": "turn" } & SkillTurn;
 

@@ -437,6 +437,19 @@ fn a_codex_sessions_messages_are_searched_by_their_text() {
     );
 }
 
+/// A Codex prompt's row is found by its item's id when it is above the page shown (2027-01-01).
+#[test]
+fn a_codex_prompt_above_a_page_is_named_as_sent() {
+    let open = open(&rollout("c02-command-approval"));
+    let items = open.model().items();
+    let ItemBody::Prompt(prompt) = &items[0].body else {
+        panic!("the first item is the prompt");
+    };
+    let id = prompt.source.clone().unwrap();
+    assert_eq!(open.model().sent_before(items[1].pos), [id]);
+    assert!(open.model().sent_before(items[0].pos).is_empty());
+}
+
 /// 7b.31: a Codex session's prompt row holds just the text Hive sent, which a handoff is found by
 /// (its row takes Codex's item id, not Hive's).
 #[test]

@@ -36,8 +36,8 @@ export type Row =
   | { kind: "agent"; id: string; card: AgentCard };
 
 /** The rows a live session adds below its transcript's, each gone once its line is read. */
-export function liveRows(live: LiveState | undefined, overlay: Overlay | null | undefined, items: Item[]): Row[] {
-  const out: Row[] = onTheirWay(live, items).map((prompt) => ({ kind: "sent", id: `sent:${prompt.uuid}`, prompt }));
+export function liveRows(live: LiveState | undefined, overlay: Overlay | null | undefined, items: Item[], before?: readonly string[]): Row[] {
+  const out: Row[] = onTheirWay(live, items, before).map((prompt) => ({ kind: "sent", id: `sent:${prompt.uuid}`, prompt }));
   const blocks = unlanded(overlay, items);
   if (blocks.length > 0) out.push({ kind: "streaming", id: `streaming:${overlay?.messageId ?? ""}`, blocks });
   for (const card of live?.cards ?? []) out.push({ kind: "card", id: `card:${card.requestId}`, card });

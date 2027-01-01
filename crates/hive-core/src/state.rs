@@ -271,6 +271,12 @@ pub struct SessionPage {
     pub more: bool,
     /// Whether the whole file has been read.
     pub complete: bool,
+    /// The ids the newest messages and typed commands above the first item here were sent with
+    /// (`Prompt::source`): a message Hive shows as on its way has arrived once its id is here,
+    /// though its row is on no page the UI holds.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub sent_before: Vec<String>,
 }
 
 /// What a skill's sheet shows (Phase 7b.3): a fork's transcript, opened under its own id as a
@@ -3653,14 +3659,14 @@ fn whole_as(
 
 fn page(id: &str, open: &OpenTranscript, items: Vec<Item>) -> SessionPage {
     let model = open.model();
-    let earlier = items
-        .first()
-        .is_some_and(|first| !model.before(first.pos, 1).is_empty());
+    let first = items.first().map(|first| first.pos);
+    let earlier = first.is_some_and(|pos| !model.before(pos, 1).is_empty());
     let complete = open.history_done();
     SessionPage {
         session: id.to_owned(),
         more: earlier || !complete,
         complete,
+        sent_before: first.map_or_else(Vec::new, |pos| model.sent_before(pos)),
         items,
     }
 }

@@ -213,6 +213,50 @@ describe("the live chat", () => {
     expect((message() as HTMLTextAreaElement).value).toBe("");
   });
 
+  // The user's report of 2027-01-01: an agent's first message showed as on its way, at the bottom,
+  // until the chat was scrolled back to its row; several stacked up so.
+  test("messages above the page shown are not still on their way; one that waits is", async () => {
+    const session = await openCinder();
+    const send = async (text: string) => {
+      fireEvent.change(message(), { target: { value: text } });
+      fireEvent.keyDown(message(), { key: "Enter" });
+      await waitFor(() => expect(calls("send").at(-1)).toContain(text));
+      return fake.live.liveState(session)!.sent.at(-1)!.uuid;
+    };
+    const sent = [await send("the first prompt"), await send("and a second")];
+    const last = loaded(session).length;
+    const pos = (useHive.getState().sessions[session]!.items.at(-1)?.pos ?? 0) + 1000;
+    const landed = sent.map((uuid, i) => item(`line:${uuid}`, pos + i, { kind: "prompt", text: `landed ${i}`, attachments: [], queued: i > 0, source: uuid }));
+    const replies = Array.from({ length: 60 }, (_, i) =>
+      item(`reply:late-${i}`, pos + 100 + i, { kind: "reply", model: null, apiError: null, blocks: [{ kind: "text", text: `late ${i}` }] }),
+    );
+    act(() => fake.live.grow(session, [...landed, ...replies]));
+    await waitFor(() => expect(loaded(session).length).toBe(last + 62));
+    await send("still waiting");
+    // Opened afresh, the newest page starts below both rows.
+    act(() => {
+      useHive.setState({ sessions: {} });
+      useHive.getState().loadSession(session);
+    });
+    await waitFor(() => expect(loaded(session)).toHaveLength(50));
+    await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(1));
+    expect(screen.getByText("still waiting")).toBeDefined();
+    // On a file so long that its start is not read yet, the page taken once it is says so.
+    const open = fake.openSession;
+    fake.openSession = async (s) => {
+      const page = await open(s);
+      delete page.sentBefore;
+      return { ...page, complete: false };
+    };
+    act(() => {
+      useHive.setState({ sessions: {} });
+      useHive.getState().loadSession(session);
+    });
+    await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(3));
+    act(() => fake.finishHistory(session));
+    await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(1));
+  });
+
   test("Shift and Enter starts a new line instead of sending", async () => {
     await openCinder();
     fireEvent.change(message(), { target: { value: "one" } });

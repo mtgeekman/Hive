@@ -266,6 +266,10 @@ enum RecBody {
     Hidden,
 }
 
+/// How many sent messages a page names above it: more than a running turn is ever sent, and few
+/// enough that a long session's page stays small.
+const SENT_BEFORE: usize = 200;
+
 #[derive(Debug)]
 struct BashRec {
     output: Option<Preview>,
@@ -716,6 +720,35 @@ impl Transcript {
             .collect();
         items.reverse();
         items
+    }
+
+    /// The ids the newest [`SENT_BEFORE`] messages and typed commands that start before file
+    /// offset `pos` were sent with, newest first: what a page says has arrived above it. Read off
+    /// the lines, no item made.
+    pub fn sent_before(&self, pos: u64) -> Vec<String> {
+        let sent = |key: &Key| -> Option<String> {
+            if let Key::Foreign(at) = key {
+                return match &self.foreign.as_ref()?.item(*at)?.body {
+                    ItemBody::Prompt(prompt) => prompt.source.clone(),
+                    ItemBody::Command(command) => command.source.clone(),
+                    _ => None,
+                };
+            }
+            self.items
+                .get(key)?
+                .iter()
+                .find_map(|&r| match &self.recs[r].body {
+                    RecBody::Prompt(prompt) => prompt.source.clone(),
+                    RecBody::Command(command) => command.source.clone(),
+                    _ => None,
+                })
+        };
+        self.order
+            .range(..pos)
+            .rev()
+            .filter_map(|(_, key)| sent(key))
+            .take(SENT_BEFORE)
+            .collect()
     }
 
     /// The item holding the line `uuid`, and where it starts, as far as the history has been read

@@ -289,6 +289,37 @@ fn a_session_opens_once_and_pages_back_to_its_start() {
     assert_eq!(state.counters().opened, 1, "the second open parsed nothing");
 }
 
+/// A message sent early in a long turn has arrived, though the page shown starts far below its
+/// row: the page names it, or the chat shows it as still on its way (the user, 2027-01-01).
+#[test]
+fn a_page_names_the_sent_messages_above_it() {
+    let r = Root::new();
+    let total = PAGE_ITEMS + 3;
+    let command = line(
+        json!({"type": "user", "uuid": "c0", "parentUuid": null, "isSidechain": false,
+                "cwd": "E:\\big", "timestamp": "2026-10-18T10:00:00.000Z",
+                "message": {"role": "user", "content":
+                    "<command-name>/review</command-name>\n<command-message>review</command-message>\n<command-args></command-args>"}}),
+    );
+    r.session("E--big", "big", &(command + &prompts("E:\\big", total)));
+    let state = r.open();
+    let (page, shared) = state.open_session("big").unwrap();
+    read_history(&shared).unwrap();
+    // Oldest last: the newest are the ones a running turn can still hold.
+    let above = ["u2", "u1", "u0", "c0"];
+    assert_eq!(state.latest("big", PAGE_ITEMS).unwrap().sent_before, above);
+    // A page that holds them, or the first page, has none above it.
+    let first = page.items[0].pos;
+    assert!(state.earlier("big", first).unwrap().sent_before.is_empty());
+    assert!(
+        state
+            .latest("big", total + 1)
+            .unwrap()
+            .sent_before
+            .is_empty()
+    );
+}
+
 #[test]
 fn a_payload_is_read_from_an_open_session() {
     let r = Root::new();

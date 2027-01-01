@@ -312,6 +312,14 @@ function searchTexts(item: Item): string[] {
 }
 
 /** Core's search over sample items: case aside, in file order, the first `SEARCH_HITS_MAX` kept. */
+/** As core's page: the ids the messages above the item at `start` were sent with, newest first. */
+function sentBefore(items: Item[], start: number): string[] {
+  return items
+    .slice(0, start)
+    .flatMap(({ body }) => ((body.kind === "prompt" || body.kind === "command") && body.source ? [body.source] : []))
+    .reverse();
+}
+
 export function searchItems(items: Item[], query: string, complete: boolean): Search {
   const hits: SearchHit[] = [];
   let total = 0;
@@ -1531,7 +1539,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       const end = items.findIndex((i) => i.pos >= before);
       const top = Math.max(0, (start < 0 ? items.length : start) - 5);
       const complete = !pending.has(session);
-      return { session, items: structuredClone(items.slice(top, end < 0 ? items.length : end)), more: top > 0 || !complete, complete };
+      return { session, items: structuredClone(items.slice(top, end < 0 ? items.length : end)), more: top > 0 || !complete, complete, sentBefore: sentBefore(items, top) };
     },
     async setFeatures(features) {
       fake.calls.push(`setFeatures ${JSON.stringify(features)}`);
@@ -2453,7 +2461,7 @@ export function createFake(options: FakeOptions = {}): Fake {
       if (!items) throw `session ${session} is not open`;
       const start = Math.max(0, items.length - count);
       const complete = !pending.has(session);
-      return { session, items: items.slice(start), more: start > 0 || !complete, complete };
+      return { session, items: items.slice(start), more: start > 0 || !complete, complete, sentBefore: sentBefore(items, start) };
     },
   };
   const hiddenTiles = new Map<string, Tile>();
@@ -2469,7 +2477,7 @@ export function createFake(options: FakeOptions = {}): Fake {
   function page(session: string, items: Item[], end: number): SessionPage {
     const start = Math.max(0, end - pageSize);
     const complete = !pending.has(session);
-    return { session, items: items.slice(start, end), more: start > 0 || !complete, complete };
+    return { session, items: items.slice(start, end), more: start > 0 || !complete, complete, sentBefore: sentBefore(items, start) };
   }
 
   return fake;

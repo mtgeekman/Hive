@@ -72,6 +72,8 @@ export type FakeLive = {
   setRemoteControl(session: string, enabled: boolean, name: string | null): Promise<void>;
   /** The live state as the engine holds it. */
   liveState(session: string): LiveState | undefined;
+  /** Adds rows to the session's transcript, its turn running on. */
+  grow(session: string, items: Item[]): void;
   /** Streams `text` as the session's reply, lands the prompt and the reply, and ends the turn. */
   reply(session: string, text: string): void;
   /** Streams text into the reply being written, without ending the turn. */
@@ -582,6 +584,8 @@ export function createFakeLive(options: LiveOptions): FakeLive {
     },
 
     liveState: (session) => states.get(session),
+
+    grow,
 
     stream(session, messageId, text) {
       for (const handler of textHandlers) {

@@ -205,7 +205,8 @@ export function Transcript({
     () => (folds ? foldRows(plain, (id) => expanded[rowKey(rowSession, id)], working) : plain),
     [plain, folds, expanded, working, rowSession],
   );
-  const extra = useMemo(() => liveRows(live, overlay, items ?? []), [live, overlay, items]);
+  const before = state?.sentBefore;
+  const extra = useMemo(() => liveRows(live, overlay, items ?? [], before), [live, overlay, items, before]);
   const lines = useMemo(() => (extra.length > 0 ? [...shown, ...extra] : shown), [shown, extra]);
 
   // Its functions are not safe to memoize, and React Compiler is not used here, so nothing does.

@@ -454,7 +454,7 @@ export function Composer({ session }: { session: string }) {
     }
     if (e.key !== "ArrowUp" || text.slice(0, e.currentTarget.selectionStart).includes("\n")) return false;
     const { sessions, live: lives } = useHive.getState();
-    const entries = history(sessions[session]?.items ?? [], lives[session]);
+    const entries = history(sessions[session]?.items ?? [], lives[session], sessions[session]?.sentBefore);
     if (entries.length === 0) return false;
     setRecall({ entries, at: 0, draft: text });
     setText(entries[0]!);

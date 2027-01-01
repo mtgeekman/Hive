@@ -157,6 +157,11 @@ export type SessionState = {
   more: boolean;
   /** The whole file has been read. */
   complete: boolean;
+  /**
+   * The ids of messages sent whose rows are above the items, as the page that set them said. One
+   * loaded since may still be named: it has arrived either way.
+   */
+  sentBefore?: string[];
   loading: boolean;
   /** An "earlier" request came back empty while the history was still being read. */
   waiting: boolean;
@@ -233,7 +238,7 @@ const NO_SETTINGS: Settings = {
 
 /** A page the sheet opened whole (a subagent's transcript, a skill's turn), as a session's state. */
 function opened(page: SessionPage): SessionState {
-  return { items: page.items, more: page.more, complete: page.complete, loading: false, waiting: false, error: null };
+  return { items: page.items, more: page.more, complete: page.complete, sentBefore: page.sentBefore, loading: false, waiting: false, error: null };
 }
 
 /** A settings object's fields that are set, so a later read does not undo a change made since. */
@@ -1981,6 +1986,7 @@ export const useHive = create<HiveStore>()((set, get) => {
             items: event.opened.items,
             more: event.opened.more,
             complete: event.opened.complete,
+            sentBefore: event.opened.sentBefore,
             loading: false,
           });
         }
@@ -2234,6 +2240,7 @@ export const useHive = create<HiveStore>()((set, get) => {
           items: page.items,
           more: page.more,
           complete: page.complete,
+          sentBefore: page.sentBefore,
           error: null,
         });
       } catch (e) {
@@ -3091,6 +3098,7 @@ export const useHive = create<HiveStore>()((set, get) => {
             items: page.items,
             more: page.more,
             complete: page.complete,
+            sentBefore: page.sentBefore,
             loading: false,
           });
         } catch (e) {

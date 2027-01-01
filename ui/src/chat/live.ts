@@ -100,10 +100,14 @@ export function unlanded(overlay: Overlay | null | undefined, items: Item[]): Ov
   return overlay.blocks.filter((block) => block.index >= landed);
 }
 
-/** Messages sent whose transcript line has not been read yet. */
-export function onTheirWay(live: LiveState | undefined, items: Item[]): SentPrompt[] {
+/**
+ * Messages sent whose transcript line has not been read yet. Core keeps one until its turn ends,
+ * by when its row can be far above the items shown: `before` is what the page said is above them
+ * (`SessionPage.sentBefore`).
+ */
+export function onTheirWay(live: LiveState | undefined, items: Item[], before: readonly string[] = []): SentPrompt[] {
   if (!live || live.sent.length === 0) return [];
-  const landed = new Set<string>();
+  const landed = new Set<string>(before);
   for (const item of items) {
     if ((item.body.kind === "prompt" || item.body.kind === "command") && item.body.source) landed.add(item.body.source);
   }
@@ -116,8 +120,8 @@ export function onTheirWay(live: LiveState | undefined, items: Item[]): SentProm
  * in a row there once. Attachments do not come back, only the text. A `!` command run in the CLI
  * does not: sent from here it would go to the model as words (item 146).
  */
-export function history(items: Item[], live: LiveState | undefined): string[] {
-  const out: string[] = onTheirWay(live, items)
+export function history(items: Item[], live: LiveState | undefined, before?: readonly string[]): string[] {
+  const out: string[] = onTheirWay(live, items, before)
     .map((prompt) => prompt.text)
     .reverse();
   for (let i = items.length - 1; i >= 0; i--) {

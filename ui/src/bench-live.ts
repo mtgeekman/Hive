@@ -44,7 +44,7 @@ function settled(session: string): boolean {
   const items = s.sessions[session]?.items ?? [];
   return (
     items.length > 0 &&
-    onTheirWay(s.live[session], items).length === 0 &&
+    onTheirWay(s.live[session], items, s.sessions[session]?.sentBefore).length === 0 &&
     unlanded(s.overlays[session], items).length === 0 &&
     s.live[session]?.turn.kind === "idle"
   );
