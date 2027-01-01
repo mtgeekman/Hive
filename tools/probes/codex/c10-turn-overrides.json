@@ -4,8 +4,8 @@
     {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "decline"}, "item/fileChange/requestApproval": {"decision": "decline"}}},
     {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
     {"kind": "notify", "method": "initialized"},
-    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
-    {"method": "turn/start", "params": {"threadId": "$thread", "model": "gpt-5.6-luna", "effort": "low", "approvalPolicy": "on-request", "sandboxPolicy": {"type": "readOnly"}, "input": [{"type": "text", "text": "Create the file c10.txt here containing the single line hive. If you cannot, say so in one sentence."}]}},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "turn/start", "params": {"threadId": "$thread", "model": "gpt-5.6-luna", "effort": "low", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandboxPolicy": {"type": "readOnly"}, "input": [{"type": "text", "text": "Create the file c10.txt here containing the single line hive. If you cannot, say so in one sentence."}]}},
     {"kind": "turn", "timeout": 240}
   ]
 }

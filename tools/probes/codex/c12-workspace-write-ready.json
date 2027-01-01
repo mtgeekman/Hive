@@ -30,6 +30,7 @@
       "params": {
         "model": "gpt-5.6-luna",
         "approvalPolicy": "on-request",
+        "approvalsReviewer": "user",
         "sandbox": "workspace-write"
       },
       "keep": {

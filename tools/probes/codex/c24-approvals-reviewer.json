@@ -1,0 +1,9 @@
+{
+  "description": "Codex 0.180.0: who reviews a workspace-write thread's approvals (7b.54). The first thread names no one and its answer says whom Codex picked; the second names the user, as Hive does. No turn: nothing of the plan is spent.",
+  "steps": [
+    {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}, "capabilities": {"experimentalApi": true, "requestAttestation": false}}},
+    {"kind": "notify", "method": "initialized"},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "workspace-write"}}
+  ]
+}

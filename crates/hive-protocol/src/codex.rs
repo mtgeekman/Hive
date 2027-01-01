@@ -13,6 +13,10 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+/// Who answers what Codex asks (`approvalsReviewer`): the user, on Hive's cards. Left out, Codex
+/// 0.180.0 and newer gives an eligible workspace-write session's requests to a reviewer of its own.
+const REVIEWER: &str = "user";
+
 /// The Codex versions Hive is tested against: a fixtures folder for each.
 pub const TESTED: &[&str] = &["0.167.2", "0.169.0", "0.177.3", "0.179.0"];
 
@@ -1104,6 +1108,7 @@ impl Outbound {
         let mut params = json!({
             "cwd": cwd,
             "approvalPolicy": settings.preset.approval(),
+            "approvalsReviewer": REVIEWER,
             "sandbox": settings.preset.sandbox_mode(),
         });
         if let Some(model) = &settings.model {
@@ -1125,6 +1130,7 @@ impl Outbound {
             "threadId": thread,
             "cwd": cwd,
             "approvalPolicy": settings.preset.approval(),
+            "approvalsReviewer": REVIEWER,
             "sandbox": settings.preset.sandbox_mode(),
         });
         if let Some(model) = &settings.model {
@@ -1144,6 +1150,7 @@ impl Outbound {
             "threadId": thread_id,
             "input": [{"type": "text", "text": text}],
             "approvalPolicy": settings.preset.approval(),
+            "approvalsReviewer": REVIEWER,
             "sandboxPolicy": settings.preset.sandbox_policy(),
         });
         if let Some(model) = &settings.model {
@@ -1477,7 +1484,8 @@ mod tests {
         assert_eq!(
             plain["params"],
             json!({"threadId": "t", "input": [{"type": "text", "text": "hi"}],
-                "approvalPolicy": "on-request", "sandboxPolicy": {"type": "workspaceWrite"}})
+                "approvalPolicy": "on-request", "approvalsReviewer": "user",
+                "sandboxPolicy": {"type": "workspaceWrite"}})
         );
         // As probe c10 sent them, and c11's Full access.
         let read_only = TurnSettings {
@@ -1529,7 +1537,8 @@ mod tests {
         // Hive's setup of 7b.28 for the default preset, unchanged.
         assert_eq!(
             start["params"],
-            json!({"cwd": "C:/p", "approvalPolicy": "on-request", "sandbox": "workspace-write"})
+            json!({"cwd": "C:/p", "approvalPolicy": "on-request", "approvalsReviewer": "user",
+                "sandbox": "workspace-write"})
         );
         let settings = TurnSettings {
             model: Some("gpt-6-luna".into()),
@@ -1540,8 +1549,33 @@ mod tests {
         assert_eq!(
             resume["params"],
             json!({"threadId": "t", "cwd": "C:/p", "approvalPolicy": "on-request",
-                "sandbox": "read-only", "model": "gpt-6-luna"})
+                "approvalsReviewer": "user", "sandbox": "read-only", "model": "gpt-6-luna"})
         );
+    }
+
+    /// Codex 0.180.0 sends a workspace-write session's approvals to a reviewer of its own when no
+    /// one is named, so no card would come: every request that sets who is asked names the user.
+    #[test]
+    fn the_user_reviews_what_codex_asks() {
+        for preset in [
+            Preset::Default,
+            Preset::ReadOnly,
+            Preset::Sandboxed,
+            Preset::FullAccess,
+        ] {
+            let settings = TurnSettings {
+                preset,
+                ..TurnSettings::default()
+            };
+            for request in [
+                Outbound::thread_start(1, "C:/p", &settings, &[]),
+                Outbound::thread_resume(1, "t", "C:/p", &settings),
+                Outbound::turn_start(1, "t", "hi", &settings),
+            ] {
+                let sent = request.to_value();
+                assert_eq!(sent["params"]["approvalsReviewer"], "user", "{sent}");
+            }
+        }
     }
 
     #[test]

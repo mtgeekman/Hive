@@ -4,7 +4,7 @@
     {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "accept"}, "item/fileChange/requestApproval": {"decision": "accept"}}},
     {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
     {"kind": "notify", "method": "initialized"},
-    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
     {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "input": [{"type": "text", "text": "Create the file c04.txt here containing the single line hive, then run the shell command `type c04.txt` and tell me what it printed."}]}},
     {"kind": "turn", "timeout": 240}
   ]

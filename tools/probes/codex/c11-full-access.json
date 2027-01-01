@@ -4,7 +4,7 @@
     {"kind": "answers", "answers": {"item/commandExecution/requestApproval": {"decision": "accept"}, "item/fileChange/requestApproval": {"decision": "accept"}}},
     {"method": "initialize", "params": {"clientInfo": {"name": "hive-recorder", "version": "0"}}},
     {"kind": "notify", "method": "initialized"},
-    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
+    {"method": "thread/start", "params": {"model": "gpt-5.6-luna", "approvalPolicy": "on-request", "approvalsReviewer": "user", "sandbox": "workspace-write"}, "keep": {"thread": "result.thread.id"}},
     {"method": "turn/start", "params": {"threadId": "$thread", "effort": "low", "approvalPolicy": "never", "sandboxPolicy": {"type": "dangerFullAccess"}, "input": [{"type": "text", "text": "Run the shell command `echo hive` and tell me what it printed. Use the shell tool; do not answer from memory."}]}},
     {"kind": "turn", "timeout": 240}
   ]
