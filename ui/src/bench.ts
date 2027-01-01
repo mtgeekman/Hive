@@ -377,9 +377,11 @@ export async function runBench(): Promise<void> {
 
   // Each session's whole history is read behind its first screen: memory read before the last of
   // them is done says how far the reading had come, not what ten open sessions take (7b.55).
-  const whole = (c: { session: string }) => store.getState().sessions[c.session]?.complete === true;
-  await untilState(() => chosen.every(whole), 60_000);
-  const historiesUnread = chosen.filter((c) => !whole(c)).length;
+  const whole = (session: string) => store.getState().sessions[session]?.complete === true;
+  // One that failed to read never gets there.
+  const settled = (session: string) => whole(session) || (store.getState().sessions[session]?.error ?? null) !== null;
+  await untilState(() => chosen.every((c) => settled(c.session)), 60_000);
+  let historiesUnread = chosen.filter((c) => !whole(c.session)).length;
   await sleep(SETTLE_MS);
   const memoryTen = await invoke<Memory>("bench_memory");
   const pageTen = pageNow();
@@ -390,7 +392,8 @@ export async function runBench(): Promise<void> {
   let pageLargest: ReturnType<typeof pageNow> | null = null;
   if (largest) {
     largestOpenMs = await coldOpen(largest.project, largest.session);
-    await untilState(() => store.getState().sessions[largest.session]?.complete === true, 30_000);
+    await untilState(() => settled(largest.session), 60_000);
+    if (!whole(largest.session)) historiesUnread++;
     store.getState().back();
     await nextPaint();
     await sleep(SETTLE_MS);

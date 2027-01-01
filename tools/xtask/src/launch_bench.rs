@@ -42,7 +42,7 @@ pub const MEMORY_BUDGET_MB: f64 = 400.0;
 /// the memory a session read whole takes is to be looked at, not the budget raised again.
 pub const MEMORY_LARGEST_BUDGET_MB: f64 = 500.0;
 /// How long one run may take before it is killed.
-const RUN_TIMEOUT: Duration = Duration::from_secs(120);
+const RUN_TIMEOUT: Duration = Duration::from_secs(240);
 /// A memory reading this many times the runs' median is printed with its processes.
 pub const OUTLIER_FACTOR: f64 = 1.5;
 
@@ -91,8 +91,9 @@ pub struct Run {
     pub started_during_switches: u64,
     /// Cold opens whose newest row never showed.
     pub tail_missed: u64,
-    /// Sessions whose history was still being read when memory-ten was (7b.55).
-    pub histories_unread: u64,
+    /// Sessions whose history was still being read when the memory was (7b.55); `None` from a
+    /// build before it, which read memory-ten without waiting for them.
+    pub histories_unread: Option<u64>,
     /// Whether the row in view stayed in place when earlier rows came; `None` when no session
     /// had an earlier page to load.
     pub anchor_kept: Option<bool>,
@@ -299,7 +300,7 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.opened_during_switches = delta("opened");
             run.started_during_switches = delta("started");
             run.tail_missed = value["tailMissed"].as_u64().unwrap_or(0);
-            run.histories_unread = value["historiesUnread"].as_u64().unwrap_or(0);
+            run.histories_unread = value["historiesUnread"].as_u64();
             run.anchor_kept = value["anchorKept"].as_bool();
             run.anchor_shift_px = value["anchorShiftPx"].as_f64();
             run.anchor_why = value["anchorWhy"].as_str().map(str::to_owned);
@@ -483,11 +484,17 @@ pub fn problems(runs: &[Run]) -> Vec<String> {
     if missed > 0 {
         found.push(format!("{missed} cold opens never showed their newest row"));
     }
-    let unread: u64 = runs.iter().map(|r| r.histories_unread).sum();
+    let unread: u64 = runs.iter().filter_map(|r| r.histories_unread).sum();
     if unread > 0 {
         found.push(format!(
-            "memory-ten was read with {unread} sessions' histories still being read, so it reads low"
+            "the memory was read with {unread} sessions' histories still being read, so it reads low"
         ));
+    }
+    if runs.iter().any(|r| r.histories_unread.is_none()) {
+        found.push(
+            "this build does not wait for the histories (before 7b.55), so memory-ten can read low"
+                .to_owned(),
+        );
     }
     let moved: Vec<String> = runs
         .iter()
@@ -624,7 +631,7 @@ mod tests {
 
     const INTERACTIVE: &str =
         r#"{"event":"interactive","tiles":60,"styled":true,"sinceMainMs":500.0}"#;
-    const DONE: &str = r#"{"event":"done","coldOpenMs":[30.0],"tailMissed":0,"anchorKept":true,"anchorShiftPx":0.0,"memoryTen":{"bytes":209715200,"processes":6,"gone":0},"largest":"big","largestShown":true,"largestOpenMs":90.0,"memoryLargest":{"bytes":314572800,"processes":6,"gone":0},"switchMs":[33.0],"dragFrameMs":[16.7],"dragEngaged":true,"edgeFrameMs":[16.7],"edgeEngaged":true,"focusDragFrameMs":[16.8],"focusDragEngaged":true,"focusSessions":12,"before":{"opened":10,"started":4},"after":{"opened":10,"started":4}}"#;
+    const DONE: &str = r#"{"event":"done","coldOpenMs":[30.0],"tailMissed":0,"historiesUnread":0,"anchorKept":true,"anchorShiftPx":0.0,"memoryTen":{"bytes":209715200,"processes":6,"gone":0},"largest":"big","largestShown":true,"largestOpenMs":90.0,"memoryLargest":{"bytes":314572800,"processes":6,"gone":0},"switchMs":[33.0],"dragFrameMs":[16.7],"dragEngaged":true,"edgeFrameMs":[16.7],"edgeEngaged":true,"focusDragFrameMs":[16.8],"focusDragEngaged":true,"focusSessions":12,"before":{"opened":10,"started":4},"after":{"opened":10,"started":4}}"#;
 
     /// F10 and F15: a run counts only when its hive was styled, both drags engaged, and its
     /// switches parsed and started nothing.
@@ -693,9 +700,10 @@ mod tests {
         ));
         assert!(problems(&[missed])[0].contains("2 cold opens"));
         // 7b.55: memory read before the histories were in read 80 MB low, and nothing said so.
-        let early =
-            read(&DONE.replace(r#""tailMissed":0"#, r#""tailMissed":0,"historiesUnread":3"#));
+        let early = read(&DONE.replace(r#""historiesUnread":0"#, r#""historiesUnread":3"#));
         assert!(problems(&[early])[0].contains("3 sessions' histories"));
+        let older = read(&DONE.replace(r#""historiesUnread":0,"#, ""));
+        assert!(problems(&[older])[0].contains("does not wait"));
         assert!(problems(&[moved])[0].contains("-412.5 px"));
         assert!(
             problems(std::slice::from_ref(&hidden)).is_empty(),
