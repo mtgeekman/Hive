@@ -4,10 +4,7 @@
 //! into blocks of [`BLOCK`] bytes in the order read, each compressed once full, so the rows of a
 //! page, which were read together, unpack together.
 
-use std::io::Read;
-
-use ruzstd::decoding::StreamingDecoder;
-use ruzstd::encoding::{CompressionLevel, compress_to_vec};
+use lz4_flex::block::{compress_prepend_size, decompress_size_prepended};
 
 use super::{PayloadRef, Preview};
 
@@ -116,7 +113,7 @@ impl Texts {
     }
 
     fn seal(&mut self) {
-        let full = compress_to_vec(self.open.as_bytes(), CompressionLevel::Fastest);
+        let full = compress_prepend_size(self.open.as_bytes());
         self.full.push(full.into_boxed_slice());
         self.open.clear();
     }
@@ -131,12 +128,7 @@ impl Texts {
 }
 
 fn unpacked(full: &[u8]) -> Option<String> {
-    let mut text = String::with_capacity(BLOCK);
-    StreamingDecoder::new(full)
-        .ok()?
-        .read_to_string(&mut text)
-        .ok()?;
-    Some(text)
+    String::from_utf8(decompress_size_prepended(full).ok()?).ok()
 }
 
 #[cfg(test)]
@@ -228,7 +220,7 @@ mod tests {
         let mut texts = Texts::default();
         let kept = texts.pack(&preview("gone", 0));
         texts.seal();
-        texts.full[0] = Box::from(&b"not zstd"[..]);
+        texts.full[0] = Box::from(&b"\x08\0\0\0 not lz4"[..]);
         assert_eq!(texts.unpack(&kept, 900).text, LOST);
     }
 }

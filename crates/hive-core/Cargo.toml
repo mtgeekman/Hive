@@ -14,6 +14,10 @@ hive-platform = { path = "../hive-platform" }
 hive-protocol = { path = "../hive-protocol" }
 # What `.gitignore` names, for the file browser (item 154): ripgrep's own reader of those rules.
 ignore = "0.4"
+# Packs the tool texts an open session keeps (`render::texts`, 7b.55): pure Rust, no dependency of
+# its own, and unpacks fast enough that a search costs what it did with plain strings; zstd, here
+# already, took nearly twice as long. It has no `unsafe`.
+lz4_flex = { version = "1.0.1", default-features = false, features = ["std"] }
 memchr = "2"
 serde = { version = "1", features = ["derive"] }
 parking_lot = "=0.12.5"
