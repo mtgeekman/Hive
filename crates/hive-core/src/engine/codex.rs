@@ -440,8 +440,11 @@ impl CodexSession {
             sent_ms: now_ms(),
             joined_turn: false,
         });
-        // What went wrong before was said; the session goes on.
-        live.state.notice = None;
+        // What went wrong before was said; the session goes on. A message Hive itself sends is no
+        // sign the user read it, and a retry's notice waits for the turn to go on.
+        if !text.starts_with(crate::agent_runs::FROM_HIVE) && self.retrying != live.state.notice {
+            live.state.notice = None;
+        }
         live.changed = true;
         self.queued.push((uuid.to_owned(), text.to_owned()));
         self.flush(live)

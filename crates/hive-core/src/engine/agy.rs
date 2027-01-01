@@ -246,6 +246,11 @@ impl AgySession {
             .iter()
             .filter(|b| matches!(b, PromptBlock::Image { .. }))
             .count();
+        // What went wrong before was said; the session goes on. A message Hive itself sends is no
+        // sign the user read it.
+        if !text.starts_with(crate::agent_runs::FROM_HIVE) {
+            live.state.notice = None;
+        }
         live.state.sent.push(SentPrompt {
             uuid: uuid.to_owned(),
             told: crate::render::hive_line(&text),
@@ -254,8 +259,6 @@ impl AgySession {
             sent_ms: now_ms(),
             joined_turn: false,
         });
-        // What went wrong before was said; the session goes on.
-        live.state.notice = None;
         live.changed = true;
         self.queued.push((uuid.to_owned(), blocks));
         self.flush(live)

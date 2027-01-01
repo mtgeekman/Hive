@@ -293,6 +293,9 @@ fn a_message_sent_takes_the_last_notice() {
     let mut agy = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
     let mut live = LiveSession::new("t", now);
     live.state.notice = Some("Antigravity refused the message: busy".into());
+    let hives = format!("{}: news]", crate::agent_runs::FROM_HIVE);
+    let _ = agy.prompt(&mut live, "u0", vec![PromptBlock::Text(hives)], now);
+    assert!(live.state.notice.is_some(), "Hive's own message: unread");
     let _ = agy.prompt(
         &mut live,
         "u1",

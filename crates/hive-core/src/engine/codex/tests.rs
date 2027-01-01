@@ -503,8 +503,20 @@ fn a_message_sent_takes_the_last_notice() {
     let (mut codex, mut live) = ready();
     let _ = codex.on_message(&mut live, parse(&codex_error("stream lost", false)), now);
     assert_eq!(live.state.notice.as_deref(), Some("Codex: stream lost"));
+    let hives = format!("{}: news]", crate::agent_runs::FROM_HIVE);
+    let _ = codex.prompt(&mut live, "u0", &hives, now);
+    assert!(live.state.notice.is_some(), "Hive's own message: unread");
     let _ = codex.prompt(&mut live, "u1", "go on", now);
     assert_eq!(live.state.notice, None);
+
+    // Codex is still retrying: its notice waits for the turn to go on.
+    let _ = codex.on_message(
+        &mut live,
+        parse(&codex_error("Reconnecting... 1/5", true)),
+        now,
+    );
+    let _ = codex.prompt(&mut live, "u2", "and this", now);
+    assert!(live.state.notice.is_some(), "still reconnecting");
 }
 
 /// Codex goes on after a lost connection without saying so: its "Reconnecting" goes with the
@@ -587,6 +599,11 @@ fn a_subagents_error_is_not_its_parents() {
         let _ = codex.on_message(&mut live, parse(&codex_error("lost", will_retry)), now);
         assert_eq!(live.state.notice, None, "{will_retry}");
     }
+    // One that names no thread is the session's.
+    let (mut codex, mut live) = ready_on("parent");
+    let unnamed = codex_error("lost", false).replace("threadId", "other");
+    let _ = codex.on_message(&mut live, parse(&unnamed), now);
+    assert_eq!(live.state.notice.as_deref(), Some("Codex: lost"));
 }
 
 /// 7b.36 review finding 3: a turn's end takes the questions that turn asked, and leaves one asked
