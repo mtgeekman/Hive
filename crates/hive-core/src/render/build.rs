@@ -709,10 +709,16 @@ impl Transcript {
     /// Runs `read`, whose changes its caller drops, without making them: a row's texts are
     /// unpacked to make it, and reading a history would unpack all it had just packed.
     pub(crate) fn quietly<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        // Set back as the guard goes, a panic in `read` included: the transcript outlives one
+        // (`cache::Shared`), and a model left quiet would say nothing of what it reads after.
+        struct Quiet<'a>(&'a mut Transcript);
+        impl Drop for Quiet<'_> {
+            fn drop(&mut self) {
+                self.0.quiet = false;
+            }
+        }
         self.quiet = true;
-        let out = read(self);
-        self.quiet = false;
-        out
+        read(Quiet(self).0)
     }
 
     /// How many items there are.

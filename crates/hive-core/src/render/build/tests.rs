@@ -1686,3 +1686,27 @@ fn a_message_copied_from_the_parent_session_is_background_and_not_a_message_sent
     assert_eq!(t.messages(), 3);
     assert_eq!(t.search("YES PLEASE", true).total, 1);
 }
+
+/// A model that panicked while it read quietly still says what it reads after (7b.55): the
+/// transcript outlives a panic, and a live chat would stop without a word. Quiet, it makes none.
+#[test]
+fn a_panic_in_a_quiet_read_does_not_leave_the_model_quiet() {
+    let line = |id: &str| {
+        let line =
+            json!({"type": "user", "uuid": id, "parentUuid": null, "message": {"content": "hi"}});
+        format!("{line}\n").into_bytes()
+    };
+    let mut model = Transcript::new();
+    let first = Chunk::split(0, line("a"), MAX_LINE);
+    assert!(model.quietly(|model| model.add(&first)).is_empty());
+    let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        model.quietly(|_| panic!("a read that fails"))
+    }));
+    assert!(panicked.is_err());
+    let second = Chunk::split(1_000, line("b"), MAX_LINE);
+    assert!(
+        !model.add(&second).is_empty(),
+        "what it reads after is told"
+    );
+    assert_eq!(model.len(), 2, "what it read quietly is kept");
+}

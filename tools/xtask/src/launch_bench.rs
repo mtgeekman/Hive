@@ -487,7 +487,7 @@ pub fn problems(runs: &[Run]) -> Vec<String> {
     let unread: u64 = runs.iter().filter_map(|r| r.histories_unread).sum();
     if unread > 0 {
         found.push(format!(
-            "the memory was read with {unread} sessions' histories still being read, so it reads low"
+            "the memory was read with {unread} sessions' histories not read whole, so it reads low"
         ));
     }
     if runs.iter().any(|r| r.histories_unread.is_none()) {

@@ -141,8 +141,11 @@ impl OpenTranscript {
                 data.push(b'\n');
             }
             let mut model = Transcript::new_codex();
-            model.add(&crate::transcript::read::Chunk::split(0, data, MAX_LINE));
-            model.set_complete();
+            let whole = crate::transcript::read::Chunk::split(0, data, MAX_LINE);
+            model.quietly(|model| {
+                model.add(&whole);
+                model.set_complete();
+            });
             return Ok(Self {
                 path: path.to_owned(),
                 log: None,

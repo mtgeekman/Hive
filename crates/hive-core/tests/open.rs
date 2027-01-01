@@ -440,8 +440,7 @@ fn command_output_payloads_match_their_preview() {
     }
 }
 
-/// Skimming a history, whose changes nobody takes, leaves the same rows as reading it (7b.55),
-/// and a line read after it still says what changed.
+/// Skimming a history, whose changes nobody takes, leaves the same rows as reading it (7b.55).
 #[test]
 fn a_skimmed_history_leaves_the_rows_a_read_one_does() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

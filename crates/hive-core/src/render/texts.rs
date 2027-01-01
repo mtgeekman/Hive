@@ -215,6 +215,21 @@ mod tests {
         }
     }
 
+    /// A call's input in one block and its result in the next: both stay unpacked, so calls made
+    /// side by side do not unpack the two again and again.
+    #[test]
+    fn two_blocks_read_in_turn_both_stay_unpacked() {
+        let mut texts = Texts::default();
+        let long = "x".repeat(BLOCK);
+        let (input, result) = (texts.keep(&long), texts.keep(&long));
+        texts.seal();
+        for kept in [input, result, input, result] {
+            texts.text(kept);
+        }
+        let blocks: Vec<u32> = texts.last.lock().iter().map(|(block, _)| *block).collect();
+        assert_eq!(blocks, [input.block, result.block]);
+    }
+
     #[test]
     fn a_block_that_does_not_unpack_says_so() {
         let mut texts = Texts::default();
