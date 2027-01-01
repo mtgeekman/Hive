@@ -14,6 +14,10 @@ use super::{PayloadRef, Preview};
 /// Bytes of text a block holds before it is compressed.
 const BLOCK: usize = 64 * 1024;
 
+/// Blocks kept unpacked. More than one, since a call's input and its result are often in two, and
+/// calls made side by side go back and forth between them.
+const UNPACKED: usize = 4;
+
 /// Shown for a text whose block does not unpack, which only damaged memory could cause: the
 /// row's "Show all" still reads the payload from the transcript.
 const LOST: &str = "(Hive could not unpack this text; the transcript still has it)";
@@ -42,8 +46,9 @@ pub(super) struct Texts {
     full: Vec<Box<[u8]>>,
     /// The block being filled.
     open: String,
-    /// The block unpacked last: a page's texts, and a search's, are read block by block.
-    last: parking_lot::Mutex<Option<(u32, String)>>,
+    /// The blocks unpacked last, the newest last, at most [`UNPACKED`]: a page's texts, and a
+    /// search's, are read in about the order they were packed.
+    last: parking_lot::Mutex<Vec<(u32, String)>>,
 }
 
 impl Texts {
@@ -94,13 +99,20 @@ impl Texts {
             return self.open[range].to_owned();
         };
         let mut last = self.last.lock();
-        if last.as_ref().is_none_or(|(block, _)| *block != kept.block) {
-            *last = unpacked(full).map(|text| (kept.block, text));
-        }
-        last.as_ref()
-            .and_then(|(_, text)| text.get(range))
-            .unwrap_or(LOST)
-            .to_owned()
+        let at = match last.iter().position(|(block, _)| *block == kept.block) {
+            Some(at) => at,
+            None => {
+                let Some(text) = unpacked(full) else {
+                    return LOST.to_owned();
+                };
+                if last.len() == UNPACKED {
+                    last.remove(0);
+                }
+                last.push((kept.block, text));
+                last.len() - 1
+            }
+        };
+        last[at].1.get(range).unwrap_or(LOST).to_owned()
     }
 
     fn seal(&mut self) {
@@ -114,7 +126,7 @@ impl Texts {
     pub(super) fn shrink(&mut self) {
         self.full.shrink_to_fit();
         self.open.shrink_to_fit();
-        *self.last.get_mut() = None;
+        *self.last.get_mut() = Vec::new();
     }
 }
 
@@ -195,6 +207,20 @@ mod tests {
         assert_eq!(texts.unpack(&kept, 900), long);
         assert_eq!(texts.unpack(&first, 900).text, "before");
         assert_eq!(texts.unpack(&after, 900).text, "after");
+    }
+
+    /// What is kept unpacked is bounded, however the blocks are read.
+    #[test]
+    fn at_most_a_few_blocks_stay_unpacked() {
+        let mut texts = Texts::default();
+        let kept: Vec<Packed> = (0..400)
+            .map(|i| texts.pack(&preview(&format!("line {i}\n").repeat(200), 0)))
+            .collect();
+        assert!(texts.full.len() > UNPACKED + 2);
+        for packed in kept.iter().chain(kept.iter().rev()) {
+            texts.unpack(packed, 900);
+            assert!(texts.last.lock().len() <= UNPACKED);
+        }
     }
 
     #[test]

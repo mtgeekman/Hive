@@ -273,7 +273,7 @@ struct SessionRead {
 fn read_session(file: &Path) -> io::Result<SessionRead> {
     let mut open = OpenTranscript::open(file)?;
     while !open.history_done() {
-        open.read_history()?;
+        open.skim_history()?;
     }
     open.read_growth()?;
     let items = open.model().items();

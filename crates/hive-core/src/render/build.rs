@@ -493,6 +493,8 @@ pub struct Transcript {
     handbacks: HashMap<u32, Vec<usize>>,
     unreadable: HashMap<u64, Unreadable>,
     complete: bool,
+    /// Set while lines are read whose changes nobody takes: no row is made of them.
+    quiet: bool,
     meta: SessionMeta,
     diagnostics: Diagnostics,
     /// Set for a session that is not Claude Code's (7b.28 Codex's, whose lines are a rollout's;
@@ -702,6 +704,15 @@ impl Transcript {
         self.call_agents.shrink_to_fit();
         self.handbacks.shrink_to_fit();
         changes
+    }
+
+    /// Runs `read`, whose changes its caller drops, without making them: a row's texts are
+    /// unpacked to make it, and reading a history would unpack all it had just packed.
+    pub(crate) fn quietly<T>(&mut self, read: impl FnOnce(&mut Self) -> T) -> T {
+        self.quiet = true;
+        let out = read(self);
+        self.quiet = false;
+        out
     }
 
     /// How many items there are.
@@ -991,7 +1002,8 @@ impl Transcript {
                 None => self.instructions.remove(&tool),
             };
         }
-        // A retired copy is never read again; keep its slot, not its content (a hand-back's list
+        // A retired copy is never read again; keep its slot, not its content, but for its calls'
+        // texts, which stay packed with their block's others (a hand-back's list
         // skips it, and the earlier copy files itself).
         self.recs[index].body = RecBody::Hidden;
         self.recs[index].time = None;
@@ -1396,6 +1408,9 @@ impl Transcript {
             {
                 touched.keys.insert(key);
             }
+        }
+        if self.quiet {
+            return Vec::new();
         }
         let mut changes: Vec<Change> = touched
             .emptied

@@ -3620,7 +3620,7 @@ pub fn read_history(shared: &Shared) -> io::Result<()> {
         if open.history_done() {
             return Ok(());
         }
-        open.read_history()?;
+        open.skim_history()?;
         // Hand the transcript to a reader waiting for it, if any, before the next chunk: a plain
         // release let this loop take it straight back, and a reader waited for the whole history
         // (F6: 1,482 ms on the 276 MB session).
@@ -3651,7 +3651,7 @@ fn whole_as(
     // and the history read after it makes it whole (re-review RR6).
     open.read_growth().map_err(unread)?;
     while !open.history_done() {
-        open.read_history().map_err(unread)?;
+        open.skim_history().map_err(unread)?;
     }
     let items = open.model().items();
     Ok(page(id, &open, items))

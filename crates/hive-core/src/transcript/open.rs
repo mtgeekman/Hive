@@ -223,7 +223,7 @@ impl OpenTranscript {
         };
         let mut read = 0;
         while open.history.is_some() && open.model.messages() < messages && read < bytes {
-            read += open.history_step()?.1;
+            read += open.history_step(true)?.1;
         }
         Ok(open)
     }
@@ -248,22 +248,38 @@ impl OpenTranscript {
 
     /// Reads one more chunk of history. Returns nothing once the start of the file is read.
     pub fn read_history(&mut self) -> io::Result<Vec<Change>> {
-        Ok(self.history_step()?.0)
+        Ok(self.history_step(false)?.0)
     }
 
-    /// One chunk back, and how many bytes it held.
-    fn history_step(&mut self) -> io::Result<(Vec<Change>, u64)> {
+    /// [`OpenTranscript::read_history`] for a caller that wants no changes, which costs less:
+    /// none are made.
+    pub fn skim_history(&mut self) -> io::Result<()> {
+        self.history_step(true).map(|_| ())
+    }
+
+    /// One chunk back, and how many bytes it held; no changes when `quiet`.
+    fn history_step(&mut self, quiet: bool) -> io::Result<(Vec<Change>, u64)> {
         let Some(history) = &mut self.history else {
             return Ok((Vec::new(), 0));
         };
         match history.next_chunk()? {
             Some(chunk) => {
                 let read = chunk.data.len() as u64;
-                Ok((self.model.add(&chunk), read))
+                let changes = if quiet {
+                    self.model.quietly(|model| model.add(&chunk))
+                } else {
+                    self.model.add(&chunk)
+                };
+                Ok((changes, read))
             }
             None => {
                 self.history = None;
-                Ok((self.model.set_complete(), 0))
+                let changes = if quiet {
+                    self.model.quietly(Transcript::set_complete)
+                } else {
+                    self.model.set_complete()
+                };
+                Ok((changes, 0))
             }
         }
     }

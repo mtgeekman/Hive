@@ -357,7 +357,7 @@ fn rescan(claude: &ClaudeRoot, previous: &Index) -> io::Result<String> {
 fn whole(path: &Path) -> io::Result<OpenTranscript> {
     let mut open = OpenTranscript::open(path)?;
     while !open.history_done() {
-        open.read_history()?;
+        open.skim_history()?;
     }
     Ok(open)
 }
@@ -496,7 +496,7 @@ fn history(path: &Path) -> io::Result<String> {
     let before = alloc::current();
     let mut open = OpenTranscript::open(path)?;
     while !open.history_done() {
-        open.read_history()?;
+        open.skim_history()?;
     }
     let kept = alloc::current().saturating_sub(before);
     let len = fs::metadata(path)?.len();

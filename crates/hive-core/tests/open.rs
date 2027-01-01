@@ -439,3 +439,31 @@ fn command_output_payloads_match_their_preview() {
         );
     }
 }
+
+/// Skimming a history, whose changes nobody takes, leaves the same rows as reading it (7b.55),
+/// and a line read after it still says what changed.
+#[test]
+fn a_skimmed_history_leaves_the_rows_a_read_one_does() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/cli-2.1.358/transcripts");
+    let mut compared = 0;
+    let probes = std::fs::read_dir(path).unwrap().flatten();
+    for entry in probes.flat_map(|probe| std::fs::read_dir(probe.path()).unwrap().flatten()) {
+        let file = entry.path();
+        if file.extension().is_none_or(|e| e != "jsonl") {
+            continue;
+        }
+        let open = || OpenTranscript::open_with(&file, 700, 1, 1).unwrap();
+        let (mut read, mut skimmed) = (open(), open());
+        while !read.history_done() {
+            read.read_history().unwrap();
+        }
+        while !skimmed.history_done() {
+            skimmed.skim_history().unwrap();
+        }
+        assert_eq!(read.model().items(), skimmed.model().items(), "{file:?}");
+        assert_eq!(read.model().facts(), skimmed.model().facts(), "{file:?}");
+        compared += 1;
+    }
+    assert!(compared > 5, "only {compared} transcripts compared");
+}
