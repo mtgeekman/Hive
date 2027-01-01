@@ -129,11 +129,11 @@ fn every_fixture_process_replays_its_recorded_output() {
     // 2026-11-14, on Fable); 2.1.325: the same 46 (recorded 2026-11-16) and p54 (added
     // 2026-11-19, an MCP server's elicitation); 2.1.332: the same 47 (recorded 2026-11-26); 2.1.346: the same 47 (recorded 2026-12-11) and p55 (added 2026-12-12, prompt suggestions);
     // 2.1.353: the same 48 (recorded 2026-12-20) and p56 (added 2026-12-20, a local agent's tool); 2.1.356: the
-    // same 49 (recorded 2026-12-22). In
+    // same 49 (recorded 2026-12-22); 2.1.358: the same 49 (recorded 2027-01-01). In
     // each, p21 recorded three processes and p22 two.
     assert_eq!(
         replayed,
-        24 + 31 + 38 + 42 + 44 + 44 + 49 + 50 + 50 + 51 + 52 + 52
+        24 + 31 + 38 + 42 + 44 + 44 + 49 + 50 + 50 + 51 + 52 + 52 + 52
     );
 }
 
