@@ -53,7 +53,8 @@ pub struct Index {
     pub child_threads: Vec<ChildThread>,
 }
 
-/// A Codex subagent's thread, and the thread that spawned it.
+/// A Codex subagent's thread, and the thread that spawned it (for Codex's own reviewer, the one
+/// it reviews).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChildThread {
     pub session: Session,

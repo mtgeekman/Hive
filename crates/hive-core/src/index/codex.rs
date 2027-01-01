@@ -4,8 +4,9 @@
 //! A thread joins the project whose folder name is its working directory's encoding
 //! ([`super::encode`]), the rule the Claude CLI's own folders follow, so a Codex session and a
 //! Claude session in the same folder share a tile; a folder with only Codex sessions gets a project
-//! of its own. A subagent's thread (one whose `session_meta` names a parent) is its parent's side
-//! job, not a session of the list.
+//! of its own. A subagent's thread (one whose `session_meta` names a parent) is not a session of
+//! the list: one a call spawned is its parent's side job, and Codex's own reviewer's (0.180.0),
+//! which no call spawned, is not shown.
 //!
 //! From each rollout: its first line (`session_meta`: the thread id, the folder, when it started)
 //! and its first prompt, which sits after the model's instructions and the tool lists (about
