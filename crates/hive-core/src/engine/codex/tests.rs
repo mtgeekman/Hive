@@ -488,6 +488,66 @@ fn turn_ends(turn: &str) -> String {
     )
 }
 
+/// Codex's `error` notification, as 0.180.0's c22 recorded it.
+fn codex_error(message: &str, will_retry: bool) -> String {
+    json!({"method": "error", "params": {"error": {"message": message,
+        "codexErrorInfo": {"responseStreamDisconnected": {"httpStatusCode": 429}}},
+        "willRetry": will_retry, "threadId": "th-1", "turnId": "tu-1"}})
+    .to_string()
+}
+
+/// Codex goes on after a lost connection without saying so: its "Reconnecting" goes with the
+/// turn's next sign of life, and an error it does not retry stays.
+#[test]
+fn a_reconnecting_notice_goes_once_the_turn_goes_on() {
+    let now = Instant::now();
+    let item = r#"{"method":"item/started","params":{"threadId":"th-1","turnId":"tu-1","item":{"type":"agentMessage","id":"m1","text":""}}}"#;
+    let delta = r#"{"method":"item/agentMessage/delta","params":{"threadId":"th-1","turnId":"tu-1","itemId":"m1","delta":"Hi"}}"#;
+    let end = turn_ends("tu-1");
+    for next in [item, delta, end.as_str()] {
+        let (mut codex, mut live) = ready();
+        let _ = codex.on_message(
+            &mut live,
+            parse(&codex_error("Reconnecting... 1/5", true)),
+            now,
+        );
+        assert_eq!(
+            live.state.notice.as_deref(),
+            Some("Codex: Reconnecting... 1/5")
+        );
+        let _ = codex.on_message(
+            &mut live,
+            parse(&codex_error("Reconnecting... 2/5", true)),
+            now,
+        );
+        live.changed = false;
+        let _ = codex.on_message(&mut live, parse(next), now);
+        assert_eq!(live.state.notice, None, "{next}");
+        assert!(live.changed, "{next}");
+    }
+
+    let (mut codex, mut live) = ready();
+    let _ = codex.on_message(
+        &mut live,
+        parse(&codex_error("Reconnecting... 5/5", true)),
+        now,
+    );
+    let _ = codex.on_message(&mut live, parse(&codex_error("stream lost", false)), now);
+    let _ = codex.on_message(&mut live, parse(item), now);
+    assert_eq!(live.state.notice.as_deref(), Some("Codex: stream lost"));
+
+    // Another notice that came since is not the retry's to take.
+    let (mut codex, mut live) = ready();
+    let _ = codex.on_message(
+        &mut live,
+        parse(&codex_error("Reconnecting... 1/5", true)),
+        now,
+    );
+    live.state.notice = Some("another".into());
+    let _ = codex.on_message(&mut live, parse(item), now);
+    assert_eq!(live.state.notice.as_deref(), Some("another"));
+}
+
 /// 7b.36 review finding 3: a turn's end takes the questions that turn asked, and leaves one asked
 /// outside any turn (c19's request 0, turnId null) waiting for the user's answer; a question
 /// taken away is cancelled, so its server is not left waiting.

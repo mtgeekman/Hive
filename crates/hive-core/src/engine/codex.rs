@@ -185,6 +185,8 @@ pub(super) struct CodexSession {
     stop_held: bool,
     /// A turn that refused a steer: the messages after wait for the next turn.
     unsteerable: Option<String>,
+    /// The notice of an error Codex is retrying: it goes once the turn goes on.
+    retrying: Option<String>,
     /// The settings the running turn started on: a message after a change waits for the next
     /// turn, which takes the change (7b.48 review finding 1). Hive's own compaction's turn has
     /// none, so it takes no steer though Codex answers its request before it starts (c21; review
@@ -240,6 +242,7 @@ impl CodexSession {
             stop_held: false,
             unnamed: Vec::new(),
             unsteerable: None,
+            retrying: None,
             running: None,
             taken: Vec::new(),
             changes: HashMap::new(),
@@ -946,6 +949,18 @@ impl CodexSession {
         notification: Notification,
         now: Instant,
     ) -> Vec<CodexEffect> {
+        // Codex says it is reconnecting, never that it has: the turn going on is the sign.
+        if matches!(
+            notification,
+            Notification::ItemStarted { .. }
+                | Notification::AgentMessageDelta { .. }
+                | Notification::TurnCompleted { .. }
+        ) && let Some(said) = self.retrying.take()
+            && live.state.notice.as_ref() == Some(&said)
+        {
+            live.state.notice = None;
+            live.changed = true;
+        }
         match notification {
             Notification::TurnStarted { turn, .. } => {
                 self.turn = Some(turn.id.clone());
@@ -1176,7 +1191,10 @@ impl CodexSession {
                     .pointer("/error/message")
                     .and_then(Value::as_str)
                     .unwrap_or("no reason given");
-                live.state.notice = Some(format!("Codex: {why}"));
+                let notice = format!("Codex: {why}");
+                let retries = params.get("willRetry").and_then(Value::as_bool) == Some(true);
+                self.retrying = retries.then(|| notice.clone());
+                live.state.notice = Some(notice);
                 live.changed = true;
                 Vec::new()
             }
@@ -1478,6 +1496,7 @@ impl CodexSession {
         self.turn = None;
         self.stop_held = false;
         self.unsteerable = None;
+        self.retrying = None;
         self.running = None;
         self.taken.clear();
         self.pending.clear();
