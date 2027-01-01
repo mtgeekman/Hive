@@ -440,6 +440,8 @@ impl CodexSession {
             sent_ms: now_ms(),
             joined_turn: false,
         });
+        // What went wrong before was said; the session goes on.
+        live.state.notice = None;
         live.changed = true;
         self.queued.push((uuid.to_owned(), text.to_owned()));
         self.flush(live)

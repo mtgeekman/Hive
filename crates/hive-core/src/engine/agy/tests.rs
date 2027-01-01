@@ -286,6 +286,22 @@ fn a11_another_apps_conversation_fails_with_agys_why() {
     assert!(why.contains("belongs to another app"), "{why}");
 }
 
+/// A message sent ends what went wrong before, as on a Claude session.
+#[test]
+fn a_message_sent_takes_the_last_notice() {
+    let now = Instant::now();
+    let mut agy = AgySession::new(Begin::New, "E:/p", AgySettings::default(), Log::new());
+    let mut live = LiveSession::new("t", now);
+    live.state.notice = Some("Antigravity refused the message: busy".into());
+    let _ = agy.prompt(
+        &mut live,
+        "u1",
+        vec![PromptBlock::Text("go on".into())],
+        now,
+    );
+    assert_eq!(live.state.notice, None);
+}
+
 /// 7b.50: a prompt agy ends with an error (a spent quota, say) leaves why as the session's last
 /// reply, with what had come of its own, which an agent's caller is told.
 #[test]

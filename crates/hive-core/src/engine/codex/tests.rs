@@ -496,6 +496,17 @@ fn codex_error(message: &str, will_retry: bool) -> String {
     .to_string()
 }
 
+/// A message sent ends what went wrong before, as on a Claude session.
+#[test]
+fn a_message_sent_takes_the_last_notice() {
+    let now = Instant::now();
+    let (mut codex, mut live) = ready();
+    let _ = codex.on_message(&mut live, parse(&codex_error("stream lost", false)), now);
+    assert_eq!(live.state.notice.as_deref(), Some("Codex: stream lost"));
+    let _ = codex.prompt(&mut live, "u1", "go on", now);
+    assert_eq!(live.state.notice, None);
+}
+
 /// Codex goes on after a lost connection without saying so: its "Reconnecting" goes with the
 /// turn's next sign of life, and an error it does not retry stays.
 #[test]
