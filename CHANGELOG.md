@@ -3,6 +3,26 @@
 What each release of Hive brought, newest first. Each entry is that release's notes, the
 message of its annotated tag, which is also the GitHub release's text.
 
+## 0.26.2 (2027-01-01)
+
+Hive 0.26.2 makes sure Codex asks you, and not its own AI reviewer, before it acts. Update if you use Codex 0.180.0.
+
+- **Codex asks you again**. Codex 0.180.0 lets its own AI reviewer answer a permission request in some sessions, so a command could run without a card in Hive. Hive now tells Codex that you're the one who answers
+- **A message you sent no longer stays at the bottom as "Sending"**, or stacks up there with others, in a session with a long history
+- **Codex's "Reconnecting" notice clears** once Codex carries on, and an error from a Codex subagent no longer shows on the session that started it
+- **Sending a message clears the last error** above the message box in Codex and Antigravity sessions, as it already did for Claude
+- Tested on Claude Code 2.1.358, Codex 0.180.0 and Antigravity 1.6.7
+
+---
+
+**About this build**
+
+- This is a single portable file, with no installer. Put it in a folder of its own: it keeps your layout, settings, notes, task lists and browser profile in `HiveData` beside it. A Hive you ran before keeps `%APPDATA%\Hive` until you click Make portable in Settings › About.
+- Hive writes outside its own folders only on your own act: Save in the CLAUDE.md, skills or agents editor, or Accept & Save on a session's card for one of those files, a change in the file browser, moving sessions to the Recycle Bin, turning on hive:// links, the git pane's buttons, and a local server's key, which Save in Settings' Local models keeps in the Windows Credential Manager. It never writes Claude Code's, Codex's or Antigravity's files.
+- It needs Windows with the WebView2 runtime (Windows 11 includes it) and Claude Code installed and logged in. The git pane needs `git` on your PATH, Codex sessions need OpenAI's Codex CLI and Antigravity sessions Google's `agy`, each installed and logged in.
+- The file isn't code-signed yet, so Windows SmartScreen may warn you the first time you run it.
+- Hive is tested on Claude Code 2.1.296, 2.1.305, 2.1.311, 2.1.316, 2.1.318, 2.1.321, 2.1.322, 2.1.325, 2.1.332, 2.1.346, 2.1.353, 2.1.356 and 2.1.358, and shows a banner on any other version. It is tested on Codex 0.167.2, 0.169.0, 0.177.3, 0.179.0 and 0.180.0, and on Antigravity 1.5.18, 1.5.21, 1.5.23, 1.5.24, 1.5.30, 1.6.1, 1.6.2 and 1.6.7.
+
 ## 0.26.1 (2026-12-30)
 
 Hive 0.26.1 brings its window back when the page inside it crashes or hangs, without ending your sessions.

@@ -124,12 +124,12 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 638 ms | 800 ms |
-| Switching view | 38 ms | 50 ms |
-| Opening a session, to its newest row | 160 ms | 300 ms |
-| Memory with 10 sessions open | 372 MB | 400 MB |
+| Launch to interactive | 851 ms | 800 ms |
+| Switching view | 39 ms | 50 ms |
+| Opening a session, to its newest row | 155 ms | 300 ms |
+| Memory with 10 sessions open | 405 MB | 400 MB |
 
-These times were taken on an idle PC. The largest session, a very long one, goes slightly over its own memory budget, at 513 MB of 500.
+These were taken with other work running on the machine, and launch and memory are over their budgets. On an idle PC the release before took 638 ms to launch, and the two launched about equally fast when measured side by side. The largest session, a very long one, is over its own memory budget too, at 535 MB of 500. Memory is next to be looked at.
 
 ## Getting started
 
