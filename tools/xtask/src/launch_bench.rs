@@ -91,6 +91,8 @@ pub struct Run {
     pub started_during_switches: u64,
     /// Cold opens whose newest row never showed.
     pub tail_missed: u64,
+    /// Sessions whose history was still being read when memory-ten was (7b.55).
+    pub histories_unread: u64,
     /// Whether the row in view stayed in place when earlier rows came; `None` when no session
     /// had an earlier page to load.
     pub anchor_kept: Option<bool>,
@@ -297,6 +299,7 @@ pub fn take(run: &mut Run, line: &str, launch_ms: f64) -> Result<bool, String> {
             run.opened_during_switches = delta("opened");
             run.started_during_switches = delta("started");
             run.tail_missed = value["tailMissed"].as_u64().unwrap_or(0);
+            run.histories_unread = value["historiesUnread"].as_u64().unwrap_or(0);
             run.anchor_kept = value["anchorKept"].as_bool();
             run.anchor_shift_px = value["anchorShiftPx"].as_f64();
             run.anchor_why = value["anchorWhy"].as_str().map(str::to_owned);
@@ -470,7 +473,8 @@ pub fn outliers(runs: &[Run]) -> Vec<String> {
 
 /// What the runs got wrong apart from the budgets: a switch that parsed a transcript or started a
 /// process (pillar 2), a cold open whose newest row never showed, a row that moved when earlier
-/// rows came, and a largest session that was shown and not opened.
+/// rows came, a memory reading taken while histories were still being read, and a largest session
+/// that was shown and not opened.
 pub fn problems(runs: &[Run]) -> Vec<String> {
     let opened: u64 = runs.iter().map(|r| r.opened_during_switches).sum();
     let started: u64 = runs.iter().map(|r| r.started_during_switches).sum();
@@ -478,6 +482,12 @@ pub fn problems(runs: &[Run]) -> Vec<String> {
     let missed: u64 = runs.iter().map(|r| r.tail_missed).sum();
     if missed > 0 {
         found.push(format!("{missed} cold opens never showed their newest row"));
+    }
+    let unread: u64 = runs.iter().map(|r| r.histories_unread).sum();
+    if unread > 0 {
+        found.push(format!(
+            "memory-ten was read with {unread} sessions' histories still being read, so it reads low"
+        ));
     }
     let moved: Vec<String> = runs
         .iter()
@@ -682,6 +692,10 @@ mod tests {
             r#""largest":null,"largestShown":false,"largestOpenMs":null"#,
         ));
         assert!(problems(&[missed])[0].contains("2 cold opens"));
+        // 7b.55: memory read before the histories were in read 80 MB low, and nothing said so.
+        let early =
+            read(&DONE.replace(r#""tailMissed":0"#, r#""tailMissed":0,"historiesUnread":3"#));
+        assert!(problems(&[early])[0].contains("3 sessions' histories"));
         assert!(problems(&[moved])[0].contains("-412.5 px"));
         assert!(
             problems(std::slice::from_ref(&hidden)).is_empty(),

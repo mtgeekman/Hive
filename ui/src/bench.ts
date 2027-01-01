@@ -375,6 +375,11 @@ export async function runBench(): Promise<void> {
     await nextPaint();
   }
 
+  // Each session's whole history is read behind its first screen: memory read before the last of
+  // them is done says how far the reading had come, not what ten open sessions take (7b.55).
+  const whole = (c: { session: string }) => store.getState().sessions[c.session]?.complete === true;
+  await untilState(() => chosen.every(whole), 60_000);
+  const historiesUnread = chosen.filter((c) => !whole(c)).length;
   await sleep(SETTLE_MS);
   const memoryTen = await invoke<Memory>("bench_memory");
   const pageTen = pageNow();
@@ -438,6 +443,7 @@ export async function runBench(): Promise<void> {
       event: "done",
       coldOpenMs,
       tailMissed,
+      historiesUnread,
       anchorKept: anchor?.kept ?? null,
       anchorShiftPx: anchor?.shiftPx ?? null,
       anchorWhy: anchor?.why ?? null,
