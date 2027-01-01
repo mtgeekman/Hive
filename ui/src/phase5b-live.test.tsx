@@ -261,9 +261,15 @@ describe("the live chat", () => {
       useHive.getState().loadSession(session);
     });
     await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(3));
-    fake.earlier = async (s) => ({ session: s, items: [], more: true, complete: false, sentBefore: sent });
+    const before = useHive.getState().sessions[session]!.items[0]!;
+    fake.earlier = async (s) => ({ session: s, items: [{ ...before, id: "reply:above", pos: before.pos - 1 }], more: true, complete: false, sentBefore: sent });
     await act(() => useHive.getState().earlier(session));
     await waitFor(() => expect(screen.getAllByText("Sending…")).toHaveLength(1));
+    // A page with nothing in it yet names none, and takes back nothing said before.
+    fake.earlier = async (s) => ({ session: s, items: [], more: true, complete: false });
+    await act(() => useHive.getState().earlier(session));
+    expect(useHive.getState().sessions[session]!.waiting).toBe(true);
+    expect(screen.getAllByText("Sending…")).toHaveLength(1);
   });
 
   test("Shift and Enter starts a new line instead of sending", async () => {

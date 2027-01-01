@@ -325,12 +325,26 @@ fn a_page_names_the_sent_messages_above_it() {
 #[test]
 fn a_page_looks_a_bounded_way_up_for_sent_messages() {
     let r = Root::new();
-    r.session("E--long", "long", &prompts("E:\\long", 5_010));
+    // Two prompts, then replies: the page is the last reply, the second prompt the 5,000th item
+    // above it and the first the 5,001st. The items looked at count, not the messages found.
+    let replies: String = (0..5_000)
+        .map(|i| {
+            let parent = if i == 0 { "u1".to_owned() } else { format!("a{}", i - 1) };
+            line(
+                json!({"type": "assistant", "uuid": format!("a{i}"), "parentUuid": parent,
+                        "isSidechain": false, "cwd": "E:\\long",
+                        "timestamp": "2026-10-18T10:00:00.000Z",
+                        "message": {"id": format!("m{i}"), "role": "assistant", "model": "claude-test",
+                                    "content": [{"type": "text", "text": "ok"}]}}),
+            )
+        })
+        .collect();
+    r.session("E--long", "long", &(prompts("E:\\long", 2) + &replies));
     let state = r.open();
     let (_, shared) = state.open_session("long").unwrap();
     read_history(&shared).unwrap();
-    let above = state.latest("long", 1).unwrap().sent_before;
-    assert_eq!((above.len(), above[0].as_str()), (5_000, "u5008"));
+    assert_eq!(state.latest("long", 5_002).unwrap().items.len(), 5_002);
+    assert_eq!(state.latest("long", 1).unwrap().sent_before, ["u1"]);
 }
 
 #[test]
