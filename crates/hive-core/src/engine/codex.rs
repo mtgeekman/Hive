@@ -690,9 +690,19 @@ impl CodexSession {
         Ok(vec![CodexEffect::Send(Outbound::Answer { id, result })])
     }
 
+    /// Codex retries no more: its notice goes, unless another has come since.
+    fn retry_over(&mut self, live: &mut LiveSession) {
+        if let Some(said) = self.retrying.take()
+            && live.state.notice.as_ref() == Some(&said)
+        {
+            live.state.notice = None;
+            live.changed = true;
+        }
+    }
+
     /// Whether `n` is about another thread than the session's, once it has one.
     fn foreign(&self, n: &Notification) -> bool {
-        let thread_id = match n {
+        let thread_id: &str = match n {
             Notification::TurnStarted { thread_id, .. }
             | Notification::TurnCompleted { thread_id, .. }
             | Notification::ItemStarted { thread_id, .. }
@@ -700,6 +710,12 @@ impl CodexSession {
             | Notification::AgentMessageDelta { thread_id, .. }
             | Notification::CommandOutputDelta { thread_id, .. }
             | Notification::TokenUsage { thread_id, .. } => thread_id,
+            Notification::Other { method, params, .. } if method == "error" => {
+                match params.get("threadId").and_then(Value::as_str) {
+                    Some(thread_id) => thread_id,
+                    None => return false,
+                }
+            }
             Notification::ThreadStarted { .. }
             | Notification::RateLimits { .. }
             | Notification::Other { .. } => return false,
@@ -957,11 +973,8 @@ impl CodexSession {
             Notification::ItemStarted { .. }
                 | Notification::AgentMessageDelta { .. }
                 | Notification::TurnCompleted { .. }
-        ) && let Some(said) = self.retrying.take()
-            && live.state.notice.as_ref() == Some(&said)
-        {
-            live.state.notice = None;
-            live.changed = true;
+        ) {
+            self.retry_over(live);
         }
         match notification {
             Notification::TurnStarted { turn, .. } => {
@@ -1498,7 +1511,7 @@ impl CodexSession {
         self.turn = None;
         self.stop_held = false;
         self.unsteerable = None;
-        self.retrying = None;
+        self.retry_over(live);
         self.running = None;
         self.taken.clear();
         self.pending.clear();

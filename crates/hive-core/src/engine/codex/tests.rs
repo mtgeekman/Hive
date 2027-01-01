@@ -559,6 +559,36 @@ fn a_reconnecting_notice_goes_once_the_turn_goes_on() {
     assert_eq!(live.state.notice.as_deref(), Some("another"));
 }
 
+/// A process Hive ends says nothing of its own, so the retry's notice goes with it.
+#[test]
+fn a_reconnecting_notice_goes_with_its_process() {
+    let now = Instant::now();
+    let (mut codex, mut live) = ready();
+    let _ = codex.on_message(
+        &mut live,
+        parse(&codex_error("Reconnecting... 2/5", true)),
+        now,
+    );
+    codex.exited(&mut live);
+    assert_eq!(live.state.notice, None);
+
+    let (mut codex, mut live) = ready();
+    let _ = codex.on_message(&mut live, parse(&codex_error("stream lost", false)), now);
+    codex.exited(&mut live);
+    assert_eq!(live.state.notice.as_deref(), Some("Codex: stream lost"));
+}
+
+/// A subagent's thread runs on its parent's process: its errors are not the parent's.
+#[test]
+fn a_subagents_error_is_not_its_parents() {
+    let now = Instant::now();
+    for will_retry in [true, false] {
+        let (mut codex, mut live) = ready_on("parent");
+        let _ = codex.on_message(&mut live, parse(&codex_error("lost", will_retry)), now);
+        assert_eq!(live.state.notice, None, "{will_retry}");
+    }
+}
+
 /// 7b.36 review finding 3: a turn's end takes the questions that turn asked, and leaves one asked
 /// outside any turn (c19's request 0, turnId null) waiting for the user's answer; a question
 /// taken away is cancelled, so its server is not left waiting.
