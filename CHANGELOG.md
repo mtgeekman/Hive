@@ -5,12 +5,14 @@ message of its annotated tag, which is also the GitHub release's text.
 
 ## 0.26.2 (2027-01-01)
 
-Hive 0.26.2 makes sure Codex asks you, and not its own AI reviewer, before it acts. Update if you use Codex 0.180.0.
+Hive 0.26.2 makes sure Codex asks you, and not its own AI reviewer, before it acts, and uses less memory with many sessions open. Update if you use Codex 0.180.0.
 
 - **Codex asks you again**. Codex 0.180.0 lets its own AI reviewer answer a permission request in some sessions, so a command could run without a card in Hive. Hive now tells Codex that you're the one who answers
 - **A message you sent no longer stays at the bottom as "Sending"**, or stacks up there with others, in a session with a long history
 - **Codex's "Reconnecting" notice clears** once Codex carries on, and an error from a Codex subagent no longer shows on the session that started it
 - **Sending a message clears the last error** above the message box in Codex and Antigravity sessions, as it already did for Claude
+- **Less memory with many sessions open**: 372 MB instead of 455 with ten open on the author's PC, by keeping the text of tool calls compressed
+- **Codex's own reviewer no longer shows as a session**, or makes the folder it worked in show up as a project you didn't add
 - Tested on Claude Code 2.1.358, Codex 0.180.0 and Antigravity 1.6.7
 
 ---

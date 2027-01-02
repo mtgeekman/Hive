@@ -124,12 +124,12 @@ Hive is meant to stay quick with thousands of sessions on disk, and it has budge
 
 | | Measured (p90) | Budget |
 | --- | --- | --- |
-| Launch to interactive | 851 ms | 800 ms |
-| Switching view | 39 ms | 50 ms |
-| Opening a session, to its newest row | 155 ms | 300 ms |
-| Memory with 10 sessions open | 405 MB | 400 MB |
+| Launch to interactive | 1,054 ms | 800 ms |
+| Switching view | 46 ms | 50 ms |
+| Opening a session, to its newest row | 176 ms | 300 ms |
+| Memory with 10 sessions open | 381 MB | 400 MB |
 
-These were taken with other work running on the machine, and launch and memory are over their budgets. On an idle PC the release before took 638 ms to launch, and the two launched about equally fast when measured side by side. The largest session, a very long one, is over its own memory budget too, at 535 MB of 500. Memory is next to be looked at.
+These were taken with a game engine and Blender working on the same machine, and launch is over its budget: half the launches took 815 ms or less. On an idle PC 0.26.1 took 638 ms. This release launches about as fast as the build before its memory work when the two take turns. With the largest session, a very long one, open as well, memory is 416 MB of its own budget of 500.
 
 ## Getting started
 
